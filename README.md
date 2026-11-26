@@ -1,6 +1,9 @@
 # antigravity-hakimi (`哈基米.app`)
 
 > 面向 **macOS Apple Silicon (ARM64)**，直接从官方更新源拉取并验签最新版 Antigravity（无需预先安装原版，也可离线基于本地只读 `/Applications/Antigravity.app`）构建独立增强版桌面客户端 **`/Applications/哈基米.app`**。与官方客户端共享 Google 登录态、历史对话与设置，同时严格保持官方 `/Applications/Antigravity.app`（及 `.orig`）只读不改。
+>
+> Windows 版客户端另有独立的地区解锁补丁（不复制第二份客户端、可一键回退），见 [`windows/README.md`](windows/README.md)。
+
 
 ---
 
@@ -51,6 +54,24 @@
 - **只读官方守卫 (`assertNotOfficialAntigravityApp`)**：构建、签名、图标替换与冷切换重启全链路强制校验目标路径绝非 `/Applications/Antigravity.app`、`/Applications/Antigravity.app.orig` 或其符号链接。
 - **Bundle 身份保留**：`/Applications/哈基米.app` 保留内部 `CFBundleIdentifier` (`com.google.antigravity`) 与可执行文件名 `Antigravity`，与官方客户端共享登录态与本地会话目录。
 - **零提示词与零外发请求篡改**：不修改任何系统提示词、工具声明或会话消息正文，预加载脚本与渲染层不包含任何 `fetch` / `WebSocket` / `XMLHttpRequest` 外发请求拦截钩子。
+
+---
+
+## Windows 支持（地区解锁）
+
+Windows 版走另一条实现路径：**不动 `language_server.exe`**，只把语言服务的接口端点重定向到本机反代。
+
+- **原理**：Go 语言服务通过 `--cloud_code_endpoint` / `--api_server_url` 请求 `v1internal:loadCodeAssist`，响应里的 `ineligibleTiers[].reasonCode = UNSUPPORTED_LOCATION` 会让 `authclient.ValidateAndOnboardAccount` 判为不合格。Windows 侧改写 `dist/lsDefaults.js` 的端点指向 `127.0.0.1`，由主进程内反代转发并清掉该标记。
+- **与 macOS 的差异**：macOS 构建独立 `哈基米.app` 副本并只读官方包；Windows 没有 `codesign` / `ElectronAsarIntegrity` 约束，采用原地打补丁 + 首次备份 + 一键回退，不复制第二份客户端。
+- **范围**：仅 Electron 桌面客户端的地区拦截；macOS 侧的余额卡片、多账号冷切换、图标与汉化等模块不在此列。
+
+```powershell
+node windows/apply-region-fix.js --status   # 只读状态
+node windows/apply-region-fix.js            # 打补丁
+node windows/apply-region-fix.js --rollback # 回退官方原版
+```
+
+详见 [`windows/README.md`](windows/README.md)。
 
 ---
 

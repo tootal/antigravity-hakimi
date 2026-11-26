@@ -1,7 +1,7 @@
 {
   "name": "antigravity-hakimi",
   "version": "1.0.0",
-  "description": "macOS Apple Silicon (ARM64) standalone 哈基米.app patcher with region unlock, context & token viewer, and UI localization",
+  "description": "macOS Apple Silicon (ARM64) standalone 哈基米.app patcher with region unlock, context & token viewer, and UI localization; plus a Windows in-place region unlock patch (windows/)",
   "engines": {
     "node": ">=22.4.0"
   },
@@ -12,6 +12,9 @@
     "build:hakimi": "bash ./build-hakimi.sh",
     "set-icon": "bash ./set-hakimi-icon.sh",
     "unlock:cli": "node scripts/cli-unlock.js --apply",
+    "win:apply": "node windows/apply-region-fix.js",
+    "win:status": "node windows/apply-region-fix.js --status",
+    "win:rollback": "node windows/apply-region-fix.js --rollback",
     "doctor": "node scripts/doctor.js"
   },
   "keywords": [
