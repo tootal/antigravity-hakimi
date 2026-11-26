@@ -57,18 +57,21 @@
 
 ---
 
-## Windows 支持（地区解锁）
+## Windows 支持（地区解锁 + 用量统计 + 汉化）
 
-Windows 版走另一条实现路径：**不动 `language_server.exe`**，只把语言服务的接口端点重定向到本机反代。
+Windows 版走另一条实现路径：**不动 `language_server.exe`**，只把语言服务的接口端点重定向到本机反代；用量统计与汉化复用上游同一套 Electron 注入（`dist/utils.js` + `dist/preload.js` 的锚点在 Windows 包内一致）。
 
-- **原理**：Go 语言服务通过 `--cloud_code_endpoint` / `--api_server_url` 请求 `v1internal:loadCodeAssist`，响应里的 `ineligibleTiers[].reasonCode = UNSUPPORTED_LOCATION` 会让 `authclient.ValidateAndOnboardAccount` 判为不合格。Windows 侧改写 `dist/lsDefaults.js` 的端点指向 `127.0.0.1`，由主进程内反代转发并清掉该标记。
+- **地区解锁**：Go 语言服务通过 `--cloud_code_endpoint` / `--api_server_url` 请求 `v1internal:loadCodeAssist`，响应里的 `ineligibleTiers[].reasonCode = UNSUPPORTED_LOCATION` 会让 `authclient.ValidateAndOnboardAccount` 判为不合格。Windows 侧改写 `dist/lsDefaults.js` 指向 `127.0.0.1`，由主进程内反代转发并清掉该标记。
+- **用量统计**：注入 `dist/meter-main.js` 等 20+ 模块，左下角模型额度卡片、顶栏 Context Meter 胶囊与 Token 历史看板与 macOS 版一致。
+- **界面汉化**：预加载注入 `zh-CN.json` 词表与 `i18n-runtime.js` DOM 翻译引擎。
 - **与 macOS 的差异**：macOS 构建独立 `哈基米.app` 副本并只读官方包；Windows 没有 `codesign` / `ElectronAsarIntegrity` 约束，采用原地打补丁 + 首次备份 + 一键回退，不复制第二份客户端。
-- **范围**：仅 Electron 桌面客户端的地区拦截；macOS 侧的余额卡片、多账号冷切换、图标与汉化等模块不在此列。
+- **不在 Windows 范围**：钥匙串多账号冷切换、应用内换图标、Squirrel 自动更新接管、Remote SSH（这些依赖 macOS / Linux 侧能力）。
 
 ```powershell
-node windows/apply-region-fix.js --status   # 只读状态
-node windows/apply-region-fix.js            # 打补丁
-node windows/apply-region-fix.js --rollback # 回退官方原版
+node windows/apply-hakimi-win.js --status     # 只读状态
+node windows/apply-hakimi-win.js              # 一条命令：地区解锁 + 用量统计 + 汉化
+node windows/apply-hakimi-win.js --region-only  # 只打地区解锁
+node windows/apply-hakimi-win.js --rollback   # 回退官方原版
 ```
 
 详见 [`windows/README.md`](windows/README.md)。
