@@ -8,7 +8,8 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
 const core = require(path.join(ROOT, 'windows', 'proxy-core.js'));
-const winFix = require(path.join(ROOT, 'windows', 'apply-region-fix.js'));
+const winFix = require(path.join(ROOT, 'windows', 'apply-hakimi-win.js'));
+const packer = require(path.join(ROOT, 'windows', 'pack-hakimi-win.js'));
 const asarEngine = require(path.join(ROOT, 'payload', 'dist', 'asar-engine.js'));
 
 const LS_DEFAULTS_SAMPLE = `"use strict";
@@ -129,23 +130,34 @@ test('注入的反代源码不含任何外发请求拦截钩子（遵守仓库�
   }
 });
 
-test('apply/status/rollback 在合成 asar 上闭环，且不触碰源文件布局', async () => {
+test('apply/status/rollback 在合成 asar 上闭环（region-only）', async () => {
   const resourcesPath = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-win-'));
-  const srcDir = path.join(resourcesPath, 'src');
-  fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
-  fs.writeFileSync(path.join(srcDir, 'dist', 'lsDefaults.js'), LS_DEFAULTS_SAMPLE, 'utf8');
-  fs.writeFileSync(path.join(srcDir, 'dist', 'main.js'), '"use strict";\nrequire("./patchProxy");\nconst boot = 1;\n', 'utf8');
-  fs.writeFileSync(path.join(srcDir, 'dist', 'patchProxy.js'), '/* legacy injection */\n', 'utf8');
-  fs.writeFileSync(path.join(srcDir, 'package.json'), '{"name":"antigravity"}\n', 'utf8');
+
+  // 官方原版：只有 lsDefaults + main，没有旧注入
+  const cleanDir = path.join(resourcesPath, 'clean');
+  fs.mkdirSync(path.join(cleanDir, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(cleanDir, 'dist', 'lsDefaults.js'), LS_DEFAULTS_SAMPLE, 'utf8');
+  fs.writeFileSync(path.join(cleanDir, 'dist', 'main.js'), '"use strict";\nconst boot = 1;\n', 'utf8');
+  fs.writeFileSync(path.join(cleanDir, 'package.json'), '{"name":"antigravity"}\n', 'utf8');
+
+  // 早期临时方案打过的 asar：带 require("./patchProxy")
+  const dirtyDir = path.join(resourcesPath, 'dirty');
+  fs.mkdirSync(path.join(dirtyDir, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(dirtyDir, 'dist', 'lsDefaults.js'), LS_DEFAULTS_SAMPLE, 'utf8');
+  fs.writeFileSync(path.join(dirtyDir, 'dist', 'main.js'), '"use strict";\nrequire("./patchProxy");\nconst boot = 1;\n', 'utf8');
+  fs.writeFileSync(path.join(dirtyDir, 'dist', 'patchProxy.js'), '/* legacy injection */\n', 'utf8');
+  fs.writeFileSync(path.join(dirtyDir, 'package.json'), '{"name":"antigravity"}\n', 'utf8');
 
   const asarPath = path.join(resourcesPath, 'app.asar');
-  asarEngine.builtinAsar.createPackageWithOptions(srcDir, asarPath);
+  asarEngine.builtinAsar.createPackageWithOptions(cleanDir, `${asarPath}.bak`);
+  asarEngine.builtinAsar.createPackageWithOptions(dirtyDir, asarPath);
+  assert.equal(winFix.isClean(`${asarPath}.bak`), true);
+  assert.equal(winFix.isClean(asarPath), false);
 
-  const applied = await winFix.applyRegionFix({ resourcesPath, platform: 'win32', skipPortCheck: true });
+  const applied = await winFix.applyPatch({ resourcesPath, platform: 'win32', skipPortCheck: true, regionOnly: true });
   assert.equal(applied.ok, true);
-  assert.equal(applied.endpointsChanged, true);
-  assert.equal(applied.requireChanged, true);
-  assert.equal(applied.legacyCleaned, true);
+  assert.equal(applied.modules.region, true);
+  assert.equal(applied.sourceAsar, `${asarPath}.bak`);
   assert.ok(fs.existsSync(applied.backupPath));
 
   const files = asarEngine.builtinAsar.listPackage(asarPath);
@@ -153,32 +165,46 @@ test('apply/status/rollback 在合成 asar 上闭环，且不触碰源文件布�
   assert.ok(files.includes('/dist/hakimiRegionProxyCore.js'));
   assert.ok(!files.includes('/dist/patchProxy.js'));
 
-  const status = winFix.statusRegionFix({ resourcesPath, platform: 'win32' });
-  assert.equal(status.patched, true);
-
   const mainText = asarEngine.builtinAsar.extractFile(asarPath, 'dist/main.js').toString('utf8');
   assert.match(mainText, /require\("\.\/hakimiRegionProxy"\)/);
   assert.doesNotMatch(mainText, /patchProxy/);
+  const lsText = asarEngine.builtinAsar.extractFile(asarPath, 'dist/lsDefaults.js').toString('utf8');
+  assert.match(lsText, /127\.0\.0\.1:28888/);
 
-  const rolled = winFix.rollbackRegionFix({ resourcesPath, platform: 'win32' });
+  const status = winFix.statusPatch({ resourcesPath, platform: 'win32' });
+  assert.equal(status.patched, true);
+  assert.equal(status.modules.region, true);
+  assert.equal(status.modules.meter, false);
+
+  const rolled = winFix.rollbackPatch({ resourcesPath, platform: 'win32' });
   assert.equal(rolled.status, 'rolled-back');
-  const restored = asarEngine.builtinAsar.extractFile(asarPath, 'dist/main.js').toString('utf8');
-  assert.equal(restored, '"use strict";\nrequire("./patchProxy");\nconst boot = 1;\n');
-  assert.equal(winFix.statusRegionFix({ resourcesPath, platform: 'win32' }).patched, false);
+  assert.equal(winFix.statusPatch({ resourcesPath, platform: 'win32' }).patched, false);
 
   fs.rmSync(resourcesPath, { recursive: true, force: true });
 });
 
-test('非 Windows 平台拒绝打补丁', async () => {
-  await assert.rejects(
-    () => winFix.applyRegionFix({ platform: 'darwin', resourcesPath: os.tmpdir() }),
-    /仅适用于 Windows/
+test('打包器在源 asar 缺少 dist/utils.js 时给出明确报错（防止选错源）', () => {
+  const resourcesPath = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-win-bad-'));
+  const srcDir = path.join(resourcesPath, 'src');
+  fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'dist', 'main.js'), '"use strict";\n', 'utf8');
+  const asarPath = path.join(resourcesPath, 'app.asar');
+  asarEngine.builtinAsar.createPackageWithOptions(srcDir, asarPath);
+
+  assert.throws(
+    () => packer.packHakimiWinAsar({ srcAsar: asarPath, destAsar: path.join(resourcesPath, 'out.asar') }),
+    /缺少 dist\/utils\.js/
   );
+  fs.rmSync(resourcesPath, { recursive: true, force: true });
+});
+
+test('非 Windows 平台拒绝打补丁', async () => {
+  await assert.rejects(() => winFix.applyPatch({ platform: 'darwin', resourcesPath: os.tmpdir() }), /仅适用于 Windows/);
 });
 
 test('--rollback 在没有备份时明确失败', () => {
   const resourcesPath = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-win-empty-'));
   fs.writeFileSync(path.join(resourcesPath, 'app.asar'), '');
-  assert.throws(() => winFix.rollbackRegionFix({ resourcesPath, platform: 'win32' }), /无法自动回退/);
+  assert.throws(() => winFix.rollbackPatch({ resourcesPath, platform: 'win32' }), /无法自动回退/);
   fs.rmSync(resourcesPath, { recursive: true, force: true });
 });
