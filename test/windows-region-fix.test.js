@@ -51,6 +51,15 @@ test('ensureMainRequire 幂等注入，兼容单双引号严格模式', () => {
   assert.ok(plain.text.startsWith('require("./hakimiRegionProxy");\n'));
 });
 
+test('stripLegacyRequires 清掉旧注入，避免与新模块抢端口', () => {
+  const legacy = '"use strict";\nrequire("./patchProxy");\nconst boot = 1;\n';
+  const stripped = core.stripLegacyRequires(legacy);
+  assert.equal(stripped.changed, true);
+  assert.equal(stripped.text, '"use strict";\nconst boot = 1;\n');
+  assert.equal(core.stripLegacyRequires('"use strict";\nconst boot = 1;\n').changed, false);
+  assert.equal(core.stripLegacyRequires('').changed, false);
+});
+
 test('rewriteLoadCodeAssist 清掉 ineligibleTiers 并保留其余字段', () => {
   const payload = {
     currentTier: { id: 'standard-tier', name: 'Antigravity' },
@@ -125,7 +134,8 @@ test('apply/status/rollback 在合成 asar 上闭环，且不触碰源文件布�
   const srcDir = path.join(resourcesPath, 'src');
   fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
   fs.writeFileSync(path.join(srcDir, 'dist', 'lsDefaults.js'), LS_DEFAULTS_SAMPLE, 'utf8');
-  fs.writeFileSync(path.join(srcDir, 'dist', 'main.js'), '"use strict";\nconst boot = 1;\n', 'utf8');
+  fs.writeFileSync(path.join(srcDir, 'dist', 'main.js'), '"use strict";\nrequire("./patchProxy");\nconst boot = 1;\n', 'utf8');
+  fs.writeFileSync(path.join(srcDir, 'dist', 'patchProxy.js'), '/* legacy injection */\n', 'utf8');
   fs.writeFileSync(path.join(srcDir, 'package.json'), '{"name":"antigravity"}\n', 'utf8');
 
   const asarPath = path.join(resourcesPath, 'app.asar');
@@ -135,22 +145,25 @@ test('apply/status/rollback 在合成 asar 上闭环，且不触碰源文件布�
   assert.equal(applied.ok, true);
   assert.equal(applied.endpointsChanged, true);
   assert.equal(applied.requireChanged, true);
+  assert.equal(applied.legacyCleaned, true);
   assert.ok(fs.existsSync(applied.backupPath));
 
   const files = asarEngine.builtinAsar.listPackage(asarPath);
   assert.ok(files.includes('/dist/hakimiRegionProxy.js'));
   assert.ok(files.includes('/dist/hakimiRegionProxyCore.js'));
+  assert.ok(!files.includes('/dist/patchProxy.js'));
 
   const status = winFix.statusRegionFix({ resourcesPath, platform: 'win32' });
   assert.equal(status.patched, true);
 
   const mainText = asarEngine.builtinAsar.extractFile(asarPath, 'dist/main.js').toString('utf8');
   assert.match(mainText, /require\("\.\/hakimiRegionProxy"\)/);
+  assert.doesNotMatch(mainText, /patchProxy/);
 
   const rolled = winFix.rollbackRegionFix({ resourcesPath, platform: 'win32' });
   assert.equal(rolled.status, 'rolled-back');
   const restored = asarEngine.builtinAsar.extractFile(asarPath, 'dist/main.js').toString('utf8');
-  assert.equal(restored, '"use strict";\nconst boot = 1;\n');
+  assert.equal(restored, '"use strict";\nrequire("./patchProxy");\nconst boot = 1;\n');
   assert.equal(winFix.statusRegionFix({ resourcesPath, platform: 'win32' }).patched, false);
 
   fs.rmSync(resourcesPath, { recursive: true, force: true });

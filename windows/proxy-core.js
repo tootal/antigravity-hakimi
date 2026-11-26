@@ -17,6 +17,9 @@ const DEFAULT_PORTS = Object.freeze({
 const INJECTED_PROXY = 'dist/hakimiRegionProxy.js';
 const INJECTED_CORE = 'dist/hakimiRegionProxyCore.js';
 
+/** 早期临时验证版本注入的模块名；打补丁时清理，避免和新模块抢同一组端口。 */
+const LEGACY_PROXY = 'dist/patchProxy.js';
+
 /** 反代日志文件名，落在 %LOCALAPPDATA%\Antigravity\logs 下。 */
 const LOG_FILE_NAME = 'region-proxy.log';
 
@@ -74,6 +77,20 @@ function isRewriteTarget(url) {
   return typeof url === 'string' && url.includes(REWRITE_RPC);
 }
 
+/**
+ * 清掉早期临时方案留下的 `require("./patchProxy")` 调用（两者会抢同一组本地端口）。
+ * @param {string} text dist/main.js 内容
+ */
+function stripLegacyRequires(text) {
+  if (typeof text !== 'string' || !text) {
+    return { text: text, changed: false };
+  }
+  const stripped = text
+    .replace(/[ \t]*require\(["']\.\/patchProxy["']\);[ \t]*\r?\n?/g, '')
+    .replace(/[ \t]*require\(["']\.\/patchProxy["']\)[ \t]*\r?\n?/g, '');
+  return { text: stripped, changed: stripped !== text };
+}
+
 function tierIdOf(tier) {
   if (!tier || typeof tier !== 'object') return undefined;
   return tier.tierId || tier.tier_id || tier.id;
@@ -110,6 +127,7 @@ module.exports = {
   DEFAULT_PORTS,
   INJECTED_PROXY,
   INJECTED_CORE,
+  LEGACY_PROXY,
   LOG_FILE_NAME,
   CLOUD_CODE_HOST,
   API_HOST,
@@ -118,6 +136,7 @@ module.exports = {
   MAIN_REL,
   rewriteLsDefaults,
   ensureMainRequire,
+  stripLegacyRequires,
   isRewriteTarget,
   rewriteLoadCodeAssist,
   tierIdOf,
