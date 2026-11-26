@@ -171,6 +171,13 @@ async function applyRegionFix(options = {}) {
     fs.copyFileSync(CORE_SOURCE, path.join(tmpDir, ...core.INJECTED_CORE.split('/')));
     const proxyMoved = true;
 
+    const legacyFile = path.join(tmpDir, ...core.LEGACY_PROXY.split('/'));
+    let legacyCleaned = false;
+    if (fs.existsSync(legacyFile)) {
+      fs.rmSync(legacyFile, { force: true });
+      legacyCleaned = true;
+    }
+
     const lsRel = core.LS_DEFAULTS_REL.split('/');
     const lsFile = path.join(tmpDir, ...lsRel);
     const lsText = fs.readFileSync(lsFile, 'utf8');
@@ -183,8 +190,9 @@ async function applyRegionFix(options = {}) {
     const mainRel = core.MAIN_REL.split('/');
     const mainFile = path.join(tmpDir, ...mainRel);
     const mainText = fs.readFileSync(mainFile, 'utf8');
-    const mainRewritten = core.ensureMainRequire(mainText);
-    if (mainRewritten.changed) {
+    const legacyStrip = core.stripLegacyRequires(mainText);
+    const mainRewritten = core.ensureMainRequire(legacyStrip.text);
+    if (legacyStrip.changed || mainRewritten.changed) {
       fs.writeFileSync(mainFile, mainRewritten.text, 'utf8');
     }
     const requireChanged = mainRewritten.changed;
@@ -205,6 +213,7 @@ async function applyRegionFix(options = {}) {
       archivedBackup: backup.archived,
       endpointsChanged,
       requireChanged,
+      legacyCleaned,
       proxyInjected: proxyMoved,
       ports,
     };
@@ -292,6 +301,7 @@ function formatResult(mode, result) {
   if (result.archivedBackup) lines.push(`[i] 检测到官方更新，旧备份已归档: ${path.basename(result.archivedBackup)}`);
   if (result.backupCreated) lines.push('[i] 已备份原始 app.asar -> app.asar.bak');
   if (result.proxyInjected) lines.push('[✓] 已注入 dist/hakimiRegionProxy.js + dist/hakimiRegionProxyCore.js');
+  if (result.legacyCleaned) lines.push('[i] 已清理旧的 dist/patchProxy.js 注入（避免端口冲突）');
   lines.push(result.endpointsChanged ? '[✓] dist/lsDefaults.js 端点已指向本地反代' : '[i] dist/lsDefaults.js 已是本地端点，跳过');
   lines.push(result.requireChanged ? '[✓] dist/main.js 已加载反代模块' : '[i] dist/main.js 已包含反代模块，跳过');
   lines.push(`[✓] 补丁完成（端口 ${result.ports.cloudCode}/${result.ports.apiServer}），启动 Antigravity 即可`);
