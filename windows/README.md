@@ -9,6 +9,7 @@ node windows/apply-hakimi-win.js             # 地区解锁 + 用量统计（Con
 node windows/apply-hakimi-win.js --status    # 只读：看各模块是否已注入、备份在哪
 node windows/apply-hakimi-win.js --rollback  # 恢复官方原版 app.asar
 node windows/apply-hakimi-win.js --region-only   # 只要地区解锁，不注入 meter / 汉化
+node windows/build-standalone-win.js             # 构建独立副本（官方安装保持原版）
 ```
 
 `npm run win:apply` / `win:status` / `win:rollback` 等价。执行前请**完全退出 Antigravity**（含托盘与残留 `language_server.exe`），脚本会检查 `28888` / `28889` 是否被占用。
@@ -38,7 +39,7 @@ node windows/apply-hakimi-win.js --region-only   # 只要地区解锁，不注�
 | `dist/preload.js` 注入 | ✅ | Context Meter API + Markdown 修复 + `zh-CN` 词表与 `i18n-runtime.js` |
 | payload 模块拷贝 | ✅ | `meter-main` 等 23 个文件；macOS 专属模块一并拷入，但它们都是惰性 `require`，不会被调用 |
 | Remote SSH 注入 | ❌ | Windows 端不用这条通道 |
-| `dist/updater.js` 包装 | ❌ | 那是 Squirrel.Mac 接管；Windows 走 Squirrel.Windows，包装会打断原生更新 |
+| `dist/updater.js` 更新接管 | ✅（方式不同） | Windows 是 `electron-updater` + NSIS：只关自动下载/自动安装，保留版本检查；不包装 Squirrel |
 | 图标替换 | ❌ | `.icns` / `sips` / `codesign` 属 macOS |
 
 已知限制：渲染层的「账号切换 / 换图标 / 自动更新」卡片是编译产物里的固定 UI（仓库红线不允许手改 `payload/dist/meter-renderer.js`），Windows 上仍会显示，但点击会失败，忽略即可。
@@ -50,6 +51,49 @@ node windows/apply-hakimi-win.js --region-only   # 只要地区解锁，不注�
 - **产物保持官方布局**：`unpackDir: '**/chrome-devtools-mcp'` + `skipUnpackedWrite: true`，asar 6.7MB → 8.1MB（不是把 unpacked 塞进包里的 20MB）。
 - **原子写入**：先写 `.hakimi-win-<pid>.app.asar` 再覆盖，并留一份 `app.asar.prev-<时间戳>` 兜底。
 
+## 更新接管（check-only）
+
+Windows 的官方更新链路与 macOS 完全不同：`dist/updater.js` 用 `electron-updater` + generic provider（`app-update.yml` 指向 Google 的 manifest 服务），下载的是 **NSIS 安装器**，安装时整目录替换 —— `app.asar` 里的补丁会被直接覆盖，用户会毫无提示地掉回未打补丁状态。
+
+所以 Windows 侧不接管下载源，只做一件事：在 `dist/updater.js` 里 `require("electron-updater")` 之后立刻关掉两个开关：
+
+```js
+autoUpdater.autoDownload = false;
+autoUpdater.autoInstallOnAppQuit = false;
+```
+
+效果：
+- 版本检查照常（启动日志仍是 `Checking for update` → `Up to date (2.35.2)`），设置面板能看到新版本号；
+- 不会自动下载，因此永远不会进入 `Ready` 态，`quitAndInstall` 不会被真正触发；
+- `--no-updater-guard` 可以关掉这个守卫（不推荐，除非你打算手动管版本）。
+
+守卫是幂等的（`windows/updater-guard.js` 带 Start/End 标记），重复打补丁不会叠加。
+
+## 独立副本模式（`哈基米.exe` 等价）
+
+macOS 是复制官方包成 `哈基米.app`；Windows 可以用同一思路，把整个安装目录复制一份，只在副本里打补丁：
+
+```powershell
+node windows/build-standalone-win.js              # 默认 %LOCALAPPDATA%\Programs\hakimi
+node windows/build-standalone-win.js --dest "D:\hakimi" --force
+node windows/build-standalone-win.js --status
+node windows/build-standalone-win.js --rollback   # 只删带 marker 的副本，防误删
+```
+
+流程：
+
+1. `robocopy /MIR` 复制官方安装目录（约 800MB，含 `resources\bin` 的 208MB 语言服务）；
+2. 清掉复制过来的补丁残留（`app.asar.prev-*`、`.hakimi-win-*.app.asar`）；
+3. 用**官方原版 asar**（优先官方安装的 `app.asar.bak`，没有就用未打补丁的 `app.asar`，都没有就要求 `--clean-asar`）重新打包到副本；
+4. 注入更新守卫，写 `.hakimi-standalone.json` 标记（记录构建时间、官方版本、模块状态）。
+
+注意：
+
+- 副本与官方安装共享 userData（`%APPDATA%\Antigravity`），登录态与会话通用 —— 和 macOS 共用 `com.google.antigravity` 的身份是一个道理；
+- 两份**不要同时启动**（Electron 单实例锁会挡第二个）；
+- 副本里同样能自检：`--status` 会读 asar 判断地区解锁/用量/汉化/更新守卫四项；
+- 官方升级后，重建副本（`--force`）即可，官方安装不受影响。
+
 ## 状态与回退
 
 `--status` 读当前 asar 判断三类注入：
@@ -60,6 +104,7 @@ node windows/apply-hakimi-win.js --region-only   # 只要地区解锁，不注�
 地区解锁  : 已启用
 用量统计  : 已启用
 界面汉化  : 已启用
+更新接管  : 已启用
 备份      : ...\resources\app.asar.bak
 app.asar  : 8.07 MB
 ```

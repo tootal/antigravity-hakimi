@@ -208,3 +208,85 @@ test('--rollback 在没有备份时明确失败', () => {
   assert.throws(() => winFix.rollbackPatch({ resourcesPath, platform: 'win32' }), /无法自动回退/);
   fs.rmSync(resourcesPath, { recursive: true, force: true });
 });
+
+const updaterGuard = require(path.join(ROOT, 'windows', 'updater-guard.js'));
+const standalone = require(path.join(ROOT, 'windows', 'build-standalone-win.js'));
+
+test('更新守卫注入幂等，且锚点不唯一时拒绝', () => {
+  const src = 'const a = 1;\nconst electron_updater_1 = require("electron-updater");\nconst b = 2;\n';
+  const first = updaterGuard.injectUpdaterGuard(src);
+  assert.equal(first.changed, true);
+  assert.equal(updaterGuard.isUpdaterGuarded(first.text), true);
+  assert.match(first.text, /autoDownload = false/);
+  assert.match(first.text, /autoInstallOnAppQuit = false/);
+
+  const second = updaterGuard.injectUpdaterGuard(first.text);
+  assert.equal(second.changed, false);
+
+  const cleaned = updaterGuard.cleanUpdaterGuard(first.text);
+  assert.equal(cleaned.changed, true);
+  assert.equal(updaterGuard.isUpdaterGuarded(cleaned.text), false);
+
+  assert.throws(
+    () => updaterGuard.injectUpdaterGuard('require("electron-updater");\nrequire("electron-updater");\n'),
+    /锚点必须唯一命中/
+  );
+});
+
+test('更新守卫不碰请求层（遵守仓库红线）', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'windows', 'updater-guard.js'), 'utf8');
+  const injectStart = text.indexOf('function injectUpdaterGuard');
+  const modStart = text.indexOf('module.exports');
+  const body = text.slice(injectStart, modStart);
+  for (const pattern of [/XMLHttpRequest/, /WebSocket/, /\bfetch\s*\(/]) {
+    assert.doesNotMatch(body, pattern);
+  }
+});
+
+test('独立副本构建器：参数解析与目标目录默认值', () => {
+  const parsed = standalone.parseArgs(['--dest', 'D:\\hakimi', '--force', '--no-updater-guard', '--json']);
+  assert.equal(parsed.mode, 'build');
+  assert.equal(parsed.dest, 'D:\\hakimi');
+  assert.equal(parsed.force, true);
+  assert.equal(parsed.updaterGuard, false);
+  assert.equal(parsed.json, true);
+
+  assert.equal(standalone.parseArgs(['--status']).mode, 'status');
+  assert.equal(standalone.parseArgs(['--rollback']).mode, 'rollback');
+  assert.throws(() => standalone.parseArgs(['--nope']), /未知参数/);
+
+  assert.equal(
+    standalone.defaultDestInstall({ localAppData: 'C:\\Users\\x\\AppData\\Local' }),
+    path.join('C:\\Users\\x\\AppData\\Local', 'Programs', 'hakimi')
+  );
+});
+
+test('独立副本构建器拒绝拿已打补丁的 asar 当源', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-standalone-'));
+  const resources = path.join(dir, 'resources');
+  fs.mkdirSync(resources, { recursive: true });
+
+  const cleanDir = path.join(dir, 'clean');
+  fs.mkdirSync(path.join(cleanDir, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(cleanDir, 'dist', 'lsDefaults.js'), LS_DEFAULTS_SAMPLE, 'utf8');
+  fs.writeFileSync(path.join(cleanDir, 'dist', 'updater.js'), 'const x = 1;\n', 'utf8');
+  fs.writeFileSync(path.join(cleanDir, 'package.json'), '{"name":"antigravity"}\n', 'utf8');
+
+  const asarPath = path.join(resources, 'app.asar');
+  asarEngine.builtinAsar.createPackageWithOptions(cleanDir, asarPath);
+  assert.equal(winFix.isClean(asarPath), true);
+  assert.equal(standalone.resolveCleanAsar(dir), asarPath);
+
+  // 把 asar 改成注入态、且没有干净 bak：必须报错而不是拿脏源继续
+  fs.writeFileSync(
+    path.join(cleanDir, 'dist', 'updater.js'),
+    `${updaterGuard.TAGS.START}\nconst electron_updater_1 = require("electron-updater");\n${updaterGuard.TAGS.END}\n`,
+    'utf8'
+  );
+  fs.rmSync(asarPath, { force: true });
+  asarEngine.builtinAsar.createPackageWithOptions(cleanDir, asarPath);
+  assert.equal(winFix.isClean(asarPath), false);
+  assert.throws(() => standalone.resolveCleanAsar(dir), /无法作为独立副本的源/);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});

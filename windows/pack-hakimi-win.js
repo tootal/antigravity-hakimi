@@ -20,6 +20,7 @@ const installer = require('../payload/dist/modular-installer');
 const { TAGS } = installer;
 const { PAYLOAD_FILES } = require('../payload/dist/hakimi-asar-packer');
 const core = require('./proxy-core.js');
+const updaterGuard = require('./updater-guard.js');
 
 const PAYLOAD_DIR = path.resolve(__dirname, '..', 'payload', 'dist');
 
@@ -29,6 +30,7 @@ const MUTATED_FILES = new Set([
   'dist/preload.js',
   'dist/main.js',
   'dist/lsDefaults.js',
+  'dist/updater.js',
   `${core.INJECTED_PROXY}`,
   `${core.INJECTED_CORE}`,
 ]);
@@ -154,8 +156,23 @@ function injectRegionProxy(workDir, ports) {
   return { mainChanged: legacyStrip.changed || withProxy.changed, endpointsChanged: rewritten.changed };
 }
 
+/** 注入更新守卫：关掉 electron-updater 的自动下载/自动安装，保留版本检查 */
+function injectUpdater(workDir) {
+  const file = path.join(workDir, 'dist', 'updater.js');
+  if (!fs.existsSync(file)) return { changed: false, skipped: true };
+  const res = updaterGuard.injectUpdaterGuard(fs.readFileSync(file, 'utf8'));
+  if (res.changed) {
+    if (!installer.validateSyntax(res.text, 'dist/updater.js')) {
+      throw new Error('注入更新守卫后的 dist/updater.js 语法校验失败');
+    }
+    fs.writeFileSync(file, res.text, 'utf8');
+  }
+  return { changed: res.changed, skipped: false };
+}
+
 /** 校验打好的 asar：tag 是否齐全、注入了哪些文件 */
-function verifyPacked(asarPath) {
+function verifyPacked(asarPath, opts = {}) {
+  const expectUpdaterGuard = opts.expectUpdaterGuard !== false;
   const text = (rel) => {
     try {
       return builtinAsar.extractFile(asarPath, rel).toString('utf8');
@@ -167,6 +184,7 @@ function verifyPacked(asarPath) {
   const preload = text('dist/preload.js');
   const main = text('dist/main.js');
   const lsDefaults = text('dist/lsDefaults.js');
+  const updaterJs = text('dist/updater.js');
   const files = builtinAsar.listPackage(asarPath);
 
   const checks = {
@@ -177,6 +195,7 @@ function verifyPacked(asarPath) {
     meterPreload: preload.includes(TAGS.METER_PRELOAD_START) && preload.includes('contextMeterAPI'),
     markdownFix: preload.includes(TAGS.MARKDOWN_PRELOAD_START),
     chinese: preload.includes(TAGS.CHINESE_START) && preload.includes('context-meter:get-chinese-config-sync'),
+    updaterGuard: expectUpdaterGuard ? updaterGuard.isUpdaterGuarded(updaterJs) : true,
     regionProxy:
       files.includes(`/${core.INJECTED_PROXY}`) &&
       files.includes(`/${core.INJECTED_CORE}`) &&
@@ -273,6 +292,9 @@ function packHakimiWinAsar(opts = {}) {
 
     // 先复制 payload，再注入反代：injectRegionProxy 只改 main.js / lsDefaults.js 并额外写两个文件
     const copied = copyPayload(workDir, payloadDir);
+    const updater = opts.updaterGuard === false
+      ? { changed: false, skipped: true }
+      : injectUpdater(workDir);
     const region = injectRegionProxy(workDir, ports);
 
     builtinAsar.createPackageWithOptions(workDir, destAsar, {
@@ -281,7 +303,7 @@ function packHakimiWinAsar(opts = {}) {
     });
 
     verifyStructure(realSrc, destAsar, MUTATED_FILES);
-    const checks = verifyPacked(destAsar);
+    const checks = verifyPacked(destAsar, { expectUpdaterGuard: opts.updaterGuard !== false });
     const sha256 = computeAsarHeaderSha256(destAsar);
 
     return {
@@ -291,6 +313,7 @@ function packHakimiWinAsar(opts = {}) {
       sha256,
       checks,
       endpointsChanged: region.endpointsChanged,
+      updaterGuarded: opts.updaterGuard !== false && !updater.skipped,
       payloadFiles: copied.length,
       ports,
     };
@@ -384,6 +407,7 @@ module.exports = {
   injectUtils,
   injectPreload,
   copyPayload,
+  injectUpdater,
   injectRegionProxy,
   verifyStructure,
   verifyPacked,

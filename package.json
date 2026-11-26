@@ -15,6 +15,9 @@
     "win:apply": "node windows/apply-hakimi-win.js",
     "win:status": "node windows/apply-hakimi-win.js --status",
     "win:rollback": "node windows/apply-hakimi-win.js --rollback",
+    "win:build": "node windows/build-standalone-win.js",
+    "win:build:status": "node windows/build-standalone-win.js --status",
+    "win:build:rm": "node windows/build-standalone-win.js --rollback",
     "doctor": "node scripts/doctor.js"
   },
   "keywords": [

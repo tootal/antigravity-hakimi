@@ -25,6 +25,7 @@ const installer = require('../payload/dist/modular-installer.js');
 const { TAGS } = installer;
 const core = require('./proxy-core.js');
 const packer = require('./pack-hakimi-win.js');
+const updaterGuard = require('./updater-guard.js');
 
 const BACKUP_SUFFIX = '.bak';
 const ROLLBACK_COPY_PREFIX = 'app.asar.prev-';
@@ -111,6 +112,7 @@ function detectInjection(asarPath) {
   const utils = readAsarText(asarPath, 'dist/utils.js');
   const preload = readAsarText(asarPath, 'dist/preload.js');
   const lsDefaults = readAsarText(asarPath, core.LS_DEFAULTS_REL);
+  const updaterJs = readAsarText(asarPath, 'dist/updater.js');
   const files = (() => {
     try {
       return asarEngine.builtinAsar.listPackage(asarPath);
@@ -123,6 +125,7 @@ function detectInjection(asarPath) {
     meter: utils.includes(TAGS.METER_UTILS_START),
     meterPreload: preload.includes(TAGS.METER_PRELOAD_START),
     chinese: preload.includes(TAGS.CHINESE_START),
+    updaterGuard: updaterGuard.isUpdaterGuarded(updaterJs),
     region: lsDefaults.includes('127.0.0.1:'),
     regionProxyFile: files.includes(`/${core.INJECTED_PROXY}`),
     legacyProxyFile: files.includes(`/${core.LEGACY_PROXY}`),
@@ -131,7 +134,15 @@ function detectInjection(asarPath) {
 
 function isClean(asarPath) {
   const inj = detectInjection(asarPath);
-  return !inj.meter && !inj.meterPreload && !inj.chinese && !inj.region && !inj.regionProxyFile && !inj.legacyProxyFile;
+  return (
+    !inj.meter &&
+    !inj.meterPreload &&
+    !inj.chinese &&
+    !inj.updaterGuard &&
+    !inj.region &&
+    !inj.regionProxyFile &&
+    !inj.legacyProxyFile
+  );
 }
 
 /**
@@ -248,7 +259,12 @@ async function applyPatch(options = {}) {
   writeAsarAtomically(resourcesPath, asarPath, (tmpAsar) => {
     packed = regionOnly
       ? packer.packRegionOnly({ srcAsar: sourceAsar, destAsar: tmpAsar, ports })
-      : packer.packHakimiWinAsar({ srcAsar: sourceAsar, destAsar: tmpAsar, ports });
+      : packer.packHakimiWinAsar({
+          srcAsar: sourceAsar,
+          destAsar: tmpAsar,
+          ports,
+          updaterGuard: options.updaterGuard !== false,
+        });
   });
 
   const inj = detectInjection(asarPath);
@@ -263,7 +279,12 @@ async function applyPatch(options = {}) {
     backupCreated,
     archivedBackup: archived,
     ports,
-    modules: { meter: inj.meter && inj.meterPreload, chinese: inj.chinese, region: inj.region && inj.regionProxyFile },
+    modules: {
+      meter: inj.meter && inj.meterPreload,
+      chinese: inj.chinese,
+      region: inj.region && inj.regionProxyFile,
+      updaterGuard: inj.updaterGuard,
+    },
     checks: packed ? packed.checks : undefined,
     sha256: packed ? packed.sha256 : undefined,
   };
@@ -298,14 +319,27 @@ function statusPatch(options = {}) {
     asarPath,
     patched: any,
     backupPath: fs.existsSync(bakPath) ? bakPath : null,
-    modules: { meter: inj.meter && inj.meterPreload, chinese: inj.chinese, region: inj.region && inj.regionProxyFile },
+    modules: {
+      meter: inj.meter && inj.meterPreload,
+      chinese: inj.chinese,
+      region: inj.region && inj.regionProxyFile,
+      updaterGuard: inj.updaterGuard,
+    },
     legacyInjection: inj.legacyProxyFile,
     asarSize: fs.statSync(asarPath).size,
   };
 }
 
 function parseArgs(argv) {
-  const out = { mode: 'apply', json: false, resourcesPath: null, sourceAsar: null, skipPortCheck: false, regionOnly: false };
+  const out = {
+    mode: 'apply',
+    json: false,
+    resourcesPath: null,
+    sourceAsar: null,
+    skipPortCheck: false,
+    regionOnly: false,
+    updaterGuard: true,
+  };
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === '--rollback') out.mode = 'rollback';
@@ -313,6 +347,7 @@ function parseArgs(argv) {
     else if (arg === '--json') out.json = true;
     else if (arg === '--skip-port-check') out.skipPortCheck = true;
     else if (arg === '--region-only') out.regionOnly = true;
+    else if (arg === '--no-updater-guard') out.updaterGuard = false;
     else if (arg === '--resources-path') out.resourcesPath = argv[++i];
     else if (arg.startsWith('--resources-path=')) out.resourcesPath = arg.split('=').slice(1).join('=');
     else if (arg === '--source-asar') out.sourceAsar = argv[++i];
@@ -333,6 +368,7 @@ function formatResult(mode, result) {
       `地区解锁  : ${on(mods.region)}`,
       `用量统计  : ${on(mods.meter)}`,
       `界面汉化  : ${on(mods.chinese)}`,
+      `更新接管  : ${on(mods.updaterGuard)}`,
       result.legacyInjection ? '遗留注入  : 检测到旧版 dist/patchProxy.js，建议重跑一次补丁清理' : null,
       `备份      : ${result.backupPath || '无'}`,
       `app.asar  : ${(result.asarSize / 1024 / 1024).toFixed(2)} MB`,
@@ -350,6 +386,7 @@ function formatResult(mode, result) {
   if (result.modules?.region) lines.push(`[✓] 地区解锁：dist/lsDefaults.js 已指向本地反代（端口 ${result.ports.cloudCode}/${result.ports.apiServer}）`);
   if (result.modules?.meter) lines.push('[✓] 用量统计：Context Meter 已注入（dist/meter-main.js 等 20+ 模块）');
   if (result.modules?.chinese) lines.push('[✓] 界面汉化：简体中文词表已注入 preload');
+  if (result.modules?.updaterGuard) lines.push('[✓] 更新接管：保留版本检查，关闭自动下载/自动安装（避免 NSIS 覆盖 asar 补丁）');
   lines.push('[✓] 补丁完成，启动 Antigravity 即可（首次启动稍慢，meter 要初始化状态目录）');
   lines.push('[i] 反代日志: %LOCALAPPDATA%\\Antigravity\\logs\\region-proxy.log');
   return lines.join('\n');
@@ -365,7 +402,7 @@ if (require.main === module) {
   }
 
   if (parsed.mode === 'help') {
-    console.log('用法: node windows/apply-hakimi-win.js [--status|--rollback] [--region-only] [--json] [--resources-path <dir>] [--skip-port-check]');
+    console.log('用法: node windows/apply-hakimi-win.js [--status|--rollback] [--region-only] [--no-updater-guard] [--json] [--resources-path <dir>] [--skip-port-check]');
     process.exit(0);
   }
 
@@ -374,6 +411,7 @@ if (require.main === module) {
     sourceAsar: parsed.sourceAsar,
     skipPortCheck: parsed.skipPortCheck,
     regionOnly: parsed.regionOnly,
+    updaterGuard: parsed.updaterGuard,
   };
 
   (async () => {

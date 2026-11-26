@@ -64,14 +64,19 @@ Windows 版走另一条实现路径：**不动 `language_server.exe`**，只把�
 - **地区解锁**：Go 语言服务通过 `--cloud_code_endpoint` / `--api_server_url` 请求 `v1internal:loadCodeAssist`，响应里的 `ineligibleTiers[].reasonCode = UNSUPPORTED_LOCATION` 会让 `authclient.ValidateAndOnboardAccount` 判为不合格。Windows 侧改写 `dist/lsDefaults.js` 指向 `127.0.0.1`，由主进程内反代转发并清掉该标记。
 - **用量统计**：注入 `dist/meter-main.js` 等 20+ 模块，左下角模型额度卡片、顶栏 Context Meter 胶囊与 Token 历史看板与 macOS 版一致。
 - **界面汉化**：预加载注入 `zh-CN.json` 词表与 `i18n-runtime.js` DOM 翻译引擎。
-- **与 macOS 的差异**：macOS 构建独立 `哈基米.app` 副本并只读官方包；Windows 没有 `codesign` / `ElectronAsarIntegrity` 约束，采用原地打补丁 + 首次备份 + 一键回退，不复制第二份客户端。
-- **不在 Windows 范围**：钥匙串多账号冷切换、应用内换图标、Squirrel 自动更新接管、Remote SSH（这些依赖 macOS / Linux 侧能力）。
+- **更新接管**：Windows 官方更新走 `electron-updater` 的 NSIS 安装器，会整目录替换、把 asar 补丁覆盖掉。这里保留版本检查，但关掉 `autoDownload` / `autoInstallOnAppQuit`，新版提示仍可见，不会静默把补丁冲掉。
+- **与 macOS 的差异**：macOS 构建独立 `哈基米.app` 副本并只读官方包；Windows 默认原地打补丁（原地补丁 + 首次备份 + 一键回退），也可以选独立副本模式：把整个安装目录复制到 `%LOCALAPPDATA%\Programs\hakimi`，只在副本里打补丁，官方安装保持原版，两份共享 userData（登录态/会话通用）。
+- **不在 Windows 范围**：钥匙串多账号冷切换、应用内换图标、Remote SSH（这些依赖 macOS / Linux 侧能力）。
 
 ```powershell
 node windows/apply-hakimi-win.js --status     # 只读状态
-node windows/apply-hakimi-win.js              # 一条命令：地区解锁 + 用量统计 + 汉化
+node windows/apply-hakimi-win.js              # 一条命令：地区解锁 + 用量统计 + 汉化 + 更新接管
 node windows/apply-hakimi-win.js --region-only  # 只打地区解锁
 node windows/apply-hakimi-win.js --rollback   # 回退官方原版
+
+node windows/build-standalone-win.js --status # 独立副本状态
+node windows/build-standalone-win.js          # 构建独立副本（默认 %LOCALAPPDATA%\Programs\hakimi）
+node windows/build-standalone-win.js --rollback  # 删除独立副本
 ```
 
 详见 [`windows/README.md`](windows/README.md)。
