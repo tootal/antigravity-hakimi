@@ -21,6 +21,7 @@ const { TAGS } = installer;
 const { PAYLOAD_FILES } = require('../payload/dist/hakimi-asar-packer');
 const core = require('./proxy-core.js');
 const updaterGuard = require('./updater-guard.js');
+const updaterTakeover = require('./updater-takeover.js');
 
 const PAYLOAD_DIR = path.resolve(__dirname, '..', 'payload', 'dist');
 
@@ -156,18 +157,38 @@ function injectRegionProxy(workDir, ports) {
   return { mainChanged: legacyStrip.changed || withProxy.changed, endpointsChanged: rewritten.changed };
 }
 
-/** 注入更新守卫：关掉 electron-updater 的自动下载/自动安装，保留版本检查 */
+/**
+ * 注入更新守卫 + 更新接管：
+ *  - guard：把官方 autoDownload / autoInstallOnAppQuit 改成 false（不做后台自动更新）；
+ *  - takeover：包一层 quitAndInstall，用户主动点「重启以更新」时改走
+ *    「安装 → 重打补丁 → 拉起新版」的 runner，而不是让 NSIS 直接冲掉 asar。
+ */
 function injectUpdater(workDir) {
   const file = path.join(workDir, 'dist', 'updater.js');
   if (!fs.existsSync(file)) return { changed: false, skipped: true };
-  const res = updaterGuard.injectUpdaterGuard(fs.readFileSync(file, 'utf8'));
-  if (res.changed) {
-    if (!installer.validateSyntax(res.text, 'dist/updater.js')) {
-      throw new Error('注入更新守卫后的 dist/updater.js 语法校验失败');
-    }
-    fs.writeFileSync(file, res.text, 'utf8');
+
+  let text = fs.readFileSync(file, 'utf8');
+  let changed = false;
+
+  const guard = updaterGuard.injectUpdaterGuard(text);
+  if (guard.changed) {
+    text = guard.text;
+    changed = true;
   }
-  return { changed: res.changed, skipped: false };
+
+  const takeover = updaterTakeover.injectUpdaterTakeover(text);
+  if (takeover.changed) {
+    text = takeover.text;
+    changed = true;
+  }
+
+  if (changed) {
+    if (!installer.validateSyntax(text, 'dist/updater.js')) {
+      throw new Error('注入更新守卫/接管后的 dist/updater.js 语法校验失败');
+    }
+    fs.writeFileSync(file, text, 'utf8');
+  }
+  return { changed, skipped: false, guard: guard.changed, takeover: takeover.changed };
 }
 
 /** 校验打好的 asar：tag 是否齐全、注入了哪些文件 */
@@ -196,6 +217,7 @@ function verifyPacked(asarPath, opts = {}) {
     markdownFix: preload.includes(TAGS.MARKDOWN_PRELOAD_START),
     chinese: preload.includes(TAGS.CHINESE_START) && preload.includes('context-meter:get-chinese-config-sync'),
     updaterGuard: expectUpdaterGuard ? updaterGuard.isUpdaterGuarded(updaterJs) : true,
+    updaterTakeover: expectUpdaterGuard ? updaterTakeover.isUpdaterTakeoverInstalled(updaterJs) : true,
     regionProxy:
       files.includes(`/${core.INJECTED_PROXY}`) &&
       files.includes(`/${core.INJECTED_CORE}`) &&

@@ -26,6 +26,8 @@ const { TAGS } = installer;
 const core = require('./proxy-core.js');
 const packer = require('./pack-hakimi-win.js');
 const updaterGuard = require('./updater-guard.js');
+const updaterTakeover = require('./updater-takeover.js');
+const deployer = require('./deploy-repatch.js');
 
 const BACKUP_SUFFIX = '.bak';
 const ROLLBACK_COPY_PREFIX = 'app.asar.prev-';
@@ -126,6 +128,7 @@ function detectInjection(asarPath) {
     meterPreload: preload.includes(TAGS.METER_PRELOAD_START),
     chinese: preload.includes(TAGS.CHINESE_START),
     updaterGuard: updaterGuard.isUpdaterGuarded(updaterJs),
+    updaterTakeover: updaterTakeover.isUpdaterTakeoverInstalled(updaterJs),
     region: lsDefaults.includes('127.0.0.1:'),
     regionProxyFile: files.includes(`/${core.INJECTED_PROXY}`),
     legacyProxyFile: files.includes(`/${core.LEGACY_PROXY}`),
@@ -139,6 +142,7 @@ function isClean(asarPath) {
     !inj.meterPreload &&
     !inj.chinese &&
     !inj.updaterGuard &&
+    !inj.updaterTakeover &&
     !inj.region &&
     !inj.regionProxyFile &&
     !inj.legacyProxyFile
@@ -269,6 +273,28 @@ async function applyPatch(options = {}) {
 
   const inj = detectInjection(asarPath);
 
+  // 部署「补丁自恢复」目录：官方更新后由 update-runner.ps1 调用它重打。
+  // 没有 Antigravity.exe 的目录（例如单测用的临时 resources）直接跳过，避免污染。
+  let repatch = null;
+  if (options.deployRepatch !== false) {
+    try {
+      const installDir = path.dirname(resourcesPath);
+      if (fs.existsSync(path.join(installDir, 'Antigravity.exe'))) {
+        repatch = deployer.deployRepatch({
+          installDir,
+          baseDir: options.repatchBaseDir,
+          ports,
+          updaterGuard: options.updaterGuard !== false,
+          regionOnly,
+        });
+      } else {
+        repatch = { ok: false, skipped: true, reason: '安装目录没有 Antigravity.exe' };
+      }
+    } catch (err) {
+      repatch = { ok: false, error: err.message };
+    }
+  }
+
   return {
     ok: true,
     status: 'patched',
@@ -284,7 +310,9 @@ async function applyPatch(options = {}) {
       chinese: inj.chinese,
       region: inj.region && inj.regionProxyFile,
       updaterGuard: inj.updaterGuard,
+      updaterTakeover: inj.updaterTakeover,
     },
+    repatch,
     checks: packed ? packed.checks : undefined,
     sha256: packed ? packed.sha256 : undefined,
   };
@@ -310,7 +338,14 @@ function statusPatch(options = {}) {
 
   const bakPath = asarPath + BACKUP_SUFFIX;
   const inj = detectInjection(asarPath);
-  const any = inj.meter || inj.meterPreload || inj.chinese || inj.region || inj.regionProxyFile || inj.legacyProxyFile;
+  const any =
+    inj.meter ||
+    inj.meterPreload ||
+    inj.chinese ||
+    inj.region ||
+    inj.regionProxyFile ||
+    inj.legacyProxyFile ||
+    inj.updaterTakeover;
 
   return {
     ok: true,
@@ -324,7 +359,15 @@ function statusPatch(options = {}) {
       chinese: inj.chinese,
       region: inj.region && inj.regionProxyFile,
       updaterGuard: inj.updaterGuard,
+      updaterTakeover: inj.updaterTakeover,
     },
+    repatchDeployed: (() => {
+      try {
+        return deployer.isDeployed(options.repatchBaseDir);
+      } catch {
+        return false;
+      }
+    })(),
     legacyInjection: inj.legacyProxyFile,
     asarSize: fs.statSync(asarPath).size,
   };
@@ -368,7 +411,9 @@ function formatResult(mode, result) {
       `地区解锁  : ${on(mods.region)}`,
       `用量统计  : ${on(mods.meter)}`,
       `界面汉化  : ${on(mods.chinese)}`,
-      `更新接管  : ${on(mods.updaterGuard)}`,
+      `更新守卫  : ${on(mods.updaterGuard)}`,
+      `更新接管  : ${on(mods.updaterTakeover)}`,
+      `自恢复    : ${on(result.repatchDeployed)}`,
       result.legacyInjection ? '遗留注入  : 检测到旧版 dist/patchProxy.js，建议重跑一次补丁清理' : null,
       `备份      : ${result.backupPath || '无'}`,
       `app.asar  : ${(result.asarSize / 1024 / 1024).toFixed(2)} MB`,
@@ -386,7 +431,13 @@ function formatResult(mode, result) {
   if (result.modules?.region) lines.push(`[✓] 地区解锁：dist/lsDefaults.js 已指向本地反代（端口 ${result.ports.cloudCode}/${result.ports.apiServer}）`);
   if (result.modules?.meter) lines.push('[✓] 用量统计：Context Meter 已注入（dist/meter-main.js 等 20+ 模块）');
   if (result.modules?.chinese) lines.push('[✓] 界面汉化：简体中文词表已注入 preload');
-  if (result.modules?.updaterGuard) lines.push('[✓] 更新接管：保留版本检查，关闭自动下载/自动安装（避免 NSIS 覆盖 asar 补丁）');
+  if (result.modules?.updaterGuard) lines.push('[✓] 更新守卫：保留版本检查，关闭后台自动下载/退出自动安装');
+  if (result.modules?.updaterTakeover) lines.push('[✓] 更新接管：点「重启以更新」时自动「安装 → 重打补丁 → 拉起新版」，不会再掉补丁');
+  if (result.repatch && result.repatch.ok) {
+    lines.push(`[✓] 自恢复已部署: ${result.repatch.baseDir}`);
+  } else if (result.repatch && result.repatch.error) {
+    lines.push(`[!] 自恢复部署失败（更新后会掉补丁，需手动重跑）: ${result.repatch.error}`);
+  }
   lines.push('[✓] 补丁完成，启动 Antigravity 即可（首次启动稍慢，meter 要初始化状态目录）');
   lines.push('[i] 反代日志: %LOCALAPPDATA%\\Antigravity\\logs\\region-proxy.log');
   return lines.join('\n');

@@ -317,3 +317,69 @@ test('独立副本构建器拒绝拿已打补丁的 asar 当源', () => {
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+const updaterTakeover = require(path.join(ROOT, 'windows', 'updater-takeover.js'));
+const deployer = require(path.join(ROOT, 'windows', 'deploy-repatch.js'));
+
+test('更新接管：包 quitAndInstall 且与守卫共存，幂等', () => {
+  const guarded = updaterGuard.injectUpdaterGuard(UPDATER_SAMPLE).text;
+  const first = updaterTakeover.injectUpdaterTakeover(guarded);
+  assert.equal(first.changed, true);
+  assert.equal(updaterTakeover.isUpdaterTakeoverInstalled(first.text), true);
+  assert.match(first.text, /_hakimiUpdater\.quitAndInstall = function/);
+  assert.match(first.text, /pending-update\.json/);
+  // 守卫不能被接管注入破坏
+  assert.equal(updaterGuard.isUpdaterGuarded(first.text), true);
+  // 语法必须仍然有效
+  assert.doesNotThrow(() => new Function(first.text));
+  // 幂等
+  assert.equal(updaterTakeover.injectUpdaterTakeover(first.text).changed, false);
+});
+
+test('更新接管锚点缺失时明确报错', () => {
+  assert.throws(
+    () => updaterTakeover.injectUpdaterTakeover('const a = 1;\n'),
+    /更新接管锚点必须唯一命中/
+  );
+});
+
+test('更新接管不碰请求层（遵守仓库红线）', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'windows', 'updater-takeover.js'), 'utf8');
+  const body = text.slice(text.indexOf('const TAKEOVER_BODY'), text.indexOf('function injectUpdaterTakeover'));
+  for (const pattern of [/XMLHttpRequest/, /WebSocket/, /\bfetch\s*\(/]) {
+    assert.doesNotMatch(body, pattern);
+  }
+});
+
+test('自恢复部署：文件齐全、config 正确、isDeployed 可用', () => {
+  const installDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-install-'));
+  fs.writeFileSync(path.join(installDir, 'Antigravity.exe'), '', 'utf8');
+  const baseDir = path.join(installDir, 'repatch');
+
+  const res = deployer.deployRepatch({
+    installDir,
+    baseDir,
+    ports: { cloudCode: 28888, apiServer: 28889 },
+  });
+
+  assert.equal(res.ok, true);
+  assert.equal(deployer.isDeployed(baseDir), true);
+  for (const name of deployer.WINDOWS_FILES) {
+    assert.equal(fs.existsSync(path.join(baseDir, 'windows', name)), true, `缺少 ${name}`);
+  }
+  assert.equal(fs.existsSync(path.join(baseDir, 'payload', 'dist', 'asar-engine.js')), true);
+
+  const cfg = JSON.parse(fs.readFileSync(res.configPath, 'utf8'));
+  assert.equal(cfg.installDir, installDir);
+  assert.equal(cfg.ports.cloudCode, 28888);
+  assert.equal(cfg.updaterGuard, true);
+
+  fs.rmSync(installDir, { recursive: true, force: true });
+});
+
+test('自恢复部署要求安装目录真实存在', () => {
+  assert.throws(
+    () => deployer.deployRepatch({ installDir: path.join(os.tmpdir(), 'no-such-dir-hakimi'), baseDir: path.join(os.tmpdir(), 'x') }),
+    /安装目录不存在/
+  );
+});
