@@ -3248,6 +3248,38 @@
       'accounts.err.addFail': { 'zh-CN': '发起新增账号冷切换失败', 'zh-TW': '發起新增帳號冷切換失敗', en: 'Failed to prepare new account' },
       'accounts.err.renameFail': { 'zh-CN': '更新账号备注失败', 'zh-TW': '更新帳號備註失敗', en: 'Failed to rename account' },
       'accounts.err.removeFail': { 'zh-CN': '删除账号快照失败', 'zh-TW': '刪除帳號快照失敗', en: 'Failed to remove snapshot' },
+      'accounts.ssh.title': { 'zh-CN': '远端账号切换', 'zh-TW': '遠端帳號切換', en: 'Remote Account Switch' },
+      'accounts.ssh.loginPill': { 'zh-CN': '切换远端账号', 'zh-TW': '切換遠端帳號', en: 'Switch remote account' },
+      'accounts.ssh.settingsTitle': { 'zh-CN': '👤 远端 SSH 账号冷切换（{host}）', 'zh-TW': '👤 遠端 SSH 帳號冷切換（{host}）', en: '👤 Remote SSH Account Switch ({host})' },
+      'accounts.ssh.settingsDesc': {
+        'zh-CN': '从本机 macOS 钥匙串选择已保存账号并安全同步到当前远端 SSH 主机，自动重启远端服务并原地重连（不影响本机桌面端登录态；新增、保存或删除账号快照请在本地桌面窗口操作）。',
+        'zh-TW': '從本機 macOS 鑰匙圈選擇已儲存帳號並安全同步至目前遠端 SSH 主機，自動重啟遠端服務並原地重連（不影響本機桌面端登入態；新增、儲存或刪除帳號快照請在本機桌面視窗操作）。',
+        en: 'Select a locally saved macOS Keychain account to sync to this SSH host, automatically restarting the remote service and reconnecting in place. Your local desktop sign-in is untouched; manage saved snapshots from a local desktop window.'
+      },
+      'accounts.ssh.btnTitle': { 'zh-CN': '远端账号切换（{host}）', 'zh-TW': '遠端帳號切換（{host}）', en: 'Remote account switch ({host})' },
+      'accounts.ssh.btnTitleCount': { 'zh-CN': '远端（{host}）：{email} · 本机已存 {n} 个账号（点击切换）', 'zh-TW': '遠端（{host}）：{email} · 本機已存 {n} 個帳號（點擊切換）', en: 'Remote ({host}): {email} · {n} local saved (click to switch)' },
+      'accounts.ssh.currentLabel': { 'zh-CN': '远端当前登录', 'zh-TW': '遠端目前登入', en: 'Remote active' },
+      'accounts.ssh.savedHeading': { 'zh-CN': '本机已保存账号（钥匙串）', 'zh-TW': '本機已儲存帳號（鑰匙圈）', en: 'Locally saved accounts (Keychain)' },
+      'accounts.ssh.pill.unsavedLocal': { 'zh-CN': '未存本机', 'zh-TW': '未存本機', en: 'Not saved locally' },
+      'accounts.ssh.switchConfirmText': {
+        'zh-CN': '即将重启远端主机「{host}」的 Antigravity 服务并自动原地重连，切换到「{name}」（该远端运行中的 Agent 与终端任务会中断，本机桌面端账号不受影响）。',
+        'zh-TW': '即將重啟遠端主機「{host}」的 Antigravity 服務並自動原地重連，切換至「{name}」（該遠端執行中的 Agent 與終端任務會中斷，本機桌面端帳號不受影響）。',
+        en: 'Restarts the Antigravity server on "{host}" and reconnects in place as "{name}". Running remote agents/terminals on this host will be interrupted; your local desktop account is untouched.'
+      },
+      'accounts.ssh.switchConfirmGo': { 'zh-CN': '确认切换并重连', 'zh-TW': '確認切換並重連', en: 'Switch & Reconnect' },
+      'accounts.ssh.footerNote': { 'zh-CN': 'SSH 远端冷切（{host}）· 仅选本机快照', 'zh-TW': 'SSH 遠端冷切（{host}）· 僅選本機快照', en: 'SSH cold switch ({host}) · Local Vault only' },
+      'accounts.ssh.notSignedIn': { 'zh-CN': '远端当前未登录', 'zh-TW': '遠端目前未登入', en: 'Remote not signed in' },
+      'accounts.ssh.notSignedInSummary': { 'zh-CN': '当前远端主机未登录，可选择本机已保存账号一键切换并重连', 'zh-TW': '目前遠端主機未登入，可選擇本機已儲存帳號一鍵切換並重連', en: 'Remote host is not signed in; pick a locally saved account below to switch and reconnect' },
+      'accounts.ssh.statusUnknown': { 'zh-CN': '暂未读取到远端登录状态', 'zh-TW': '暫未讀取到遠端登入狀態', en: 'Remote sign-in status unavailable' },
+      'accounts.ssh.emptyHint': {
+        'zh-CN': '本机钥匙串暂无已保存账号。请先在本地桌面窗口点击「保存当前」备份账号，再回到 SSH 窗口切换。',
+        'zh-TW': '本機鑰匙圈暫無已儲存帳號。請先在本機桌面視窗點擊「儲存目前」備份帳號，再回到 SSH 視窗切換。',
+        en: 'No locally saved accounts in macOS Keychain yet. Save an account from a local desktop window first, then switch here.'
+      },
+      'accounts.ssh.switching': { 'zh-CN': '正在重启远端主机「{host}」服务并切换至「{name}」，即将自动重连…', 'zh-TW': '正在重啟遠端主機「{host}」服務並切換至「{name}」，即將自動重連…', en: 'Restarting remote service on "{host}" and switching to "{name}"; reconnecting shortly…' },
+      'accounts.ssh.switched': { 'zh-CN': '已切换远端主机「{host}」账号：{name}', 'zh-TW': '已切換遠端主機「{host}」帳號：{name}', en: 'Switched remote host "{host}" to: {name}' },
+      'accounts.ssh.toastSwitched': { 'zh-CN': '已切换远端账号（{host}）：{name}', 'zh-TW': '已切換遠端帳號（{host}）：{name}', en: 'Switched remote ({host}): {name}' },
+      'accounts.ssh.coldFailed': { 'zh-CN': '上次远端账号切换未完成：{err}', 'zh-TW': '上次遠端帳號切換未完成：{err}', en: 'Last remote account switch failed: {err}' },
 
       // 订阅与额度详情
       'plan.detail.toggleOpen': { 'zh-CN': '详情 ▼', 'zh-TW': '詳情 ▼', en: 'Details ▼' },
@@ -8716,7 +8748,11 @@
       display:flex;align-items:center;justify-content:space-between;gap:8px;
       padding:9px 11px 8px;border-bottom:1px solid var(--ag-acc-border-subtle);
     }
-    .acc-title{font-size:12px;font-weight:600;color:var(--ag-acc-text)}
+    .acc-title-wrap{min-width:0;display:inline-flex;align-items:center;gap:6px}
+    .acc-title{font-size:12px;font-weight:600;color:var(--ag-acc-text);white-space:nowrap}
+    .acc-host-pill{
+      max-width:128px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    }
     .acc-header-actions{display:inline-flex;align-items:center;gap:3px}
     .acc-icon-btn{
       display:inline-flex;align-items:center;justify-content:center;
@@ -8840,7 +8876,10 @@
   </button>
   <div id="accounts-popover" hidden role="dialog" aria-label="账号快捷切换">
     <div class="acc-header">
-      <span id="acc-title" class="acc-title" data-i18n="accounts.title">账号快捷切换</span>
+      <div class="acc-title-wrap">
+        <span id="acc-title" class="acc-title" data-i18n="accounts.title">账号快捷切换</span>
+        <span id="acc-host-pill" class="acc-pill is-accent acc-host-pill" hidden></span>
+      </div>
       <div class="acc-header-actions">
         <button id="acc-btn-refresh" class="acc-icon-btn" type="button" title="刷新账号状态" aria-label="刷新账号状态">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -8855,7 +8894,7 @@
       <div class="acc-current-box">
         <div class="acc-current-info">
           <div class="acc-current-top">
-            <span class="acc-current-label" data-i18n="accounts.currentLabel">当前登录</span>
+            <span id="acc-current-label" class="acc-current-label" data-i18n="accounts.currentLabel">当前登录</span>
             <span id="acc-current-pill" class="acc-pill" hidden></span>
             <span id="acc-current-tier" class="acc-pill is-accent" hidden></span>
           </div>
@@ -8867,7 +8906,7 @@
       <div id="acc-agy-warn" class="acc-agy-warn" hidden></div>
 
       <div class="acc-section-head">
-        <span class="acc-section-title" data-i18n="accounts.savedHeading">已保存账号（系统钥匙串）</span>
+        <span id="acc-saved-heading" class="acc-section-title" data-i18n="accounts.savedHeading">已保存账号（系统钥匙串）</span>
         <span id="acc-saved-count" class="acc-pill">0</span>
       </div>
       <div id="acc-list" class="acc-list"></div>
@@ -8893,7 +8932,7 @@
       </div>
     </div>
     <div class="acc-footer">
-      <span class="acc-footer-note" data-i18n="accounts.footerNote">钥匙串冷切 · 共享历史对话</span>
+      <span id="acc-footer-note" class="acc-footer-note" data-i18n="accounts.footerNote">钥匙串冷切 · 共享历史对话</span>
       <button id="acc-btn-add" class="acc-btn" type="button" data-i18n="accounts.addBtn">+ 添加新账号</button>
     </div>
   </div>`;
@@ -8904,13 +8943,16 @@
     loginPillText: accEl('acc-login-pill-text'),
     popover: accEl('accounts-popover'),
     title: accEl('acc-title'),
+    hostPill: accEl('acc-host-pill'),
     refreshBtn: accEl('acc-btn-refresh'),
     closeBtn: accEl('acc-btn-close'),
+    currentLabel: accEl('acc-current-label'),
     currentEmail: accEl('acc-current-email'),
     currentPill: accEl('acc-current-pill'),
     currentTier: accEl('acc-current-tier'),
     saveCurrentBtn: accEl('acc-btn-save-current'),
     agyWarn: accEl('acc-agy-warn'),
+    savedHeading: accEl('acc-saved-heading'),
     savedCount: accEl('acc-saved-count'),
     list: accEl('acc-list'),
     switchConfirm: accEl('acc-switch-confirm'),
@@ -8923,6 +8965,7 @@
     addGoBtn: accEl('acc-btn-add-go'),
     statusBox: accEl('acc-status'),
     statusText: accEl('acc-status-text'),
+    footerNote: accEl('acc-footer-note'),
     addBtn: accEl('acc-btn-add')
   };
 
@@ -8938,8 +8981,24 @@
   let accountsConsumedLastResultAt = '';
   let accountsShowingMismatchWarn = false;
 
+  function getAccountRemoteMeta() {
+    const winMeta = typeof getRemoteSshMeta === 'function' ? getRemoteSshMeta() : null;
+    if (winMeta) {
+      return {
+        hostId: String(accountsState?.remoteHostId || winMeta.hostId || ''),
+        label: String(accountsState?.remoteLabel || winMeta.label || winMeta.hostId || 'SSH')
+      };
+    }
+    if (accountsState && accountsState.scope === 'ssh') {
+      return {
+        hostId: String(accountsState.remoteHostId || ''),
+        label: String(accountsState.remoteLabel || accountsState.remoteHostId || 'SSH')
+      };
+    }
+    return null;
+  }
+
   function isAccountSwitcherAvailable() {
-    if (typeof isSshRemoteWindow === 'function' && isSshRemoteWindow()) return false;
     if (accountsState && accountsState.supported === false) return false;
     return Boolean(typeof window !== 'undefined' && window.contextMeterAPI?.getAccountsStatus);
   }
@@ -9035,12 +9094,18 @@
   function syncLoginPageFallbackPill() {
     if (!accDom.loginPill) return;
     const available = isAccountSwitcherAvailable();
+    const remoteMeta = getAccountRemoteMeta();
+    const isRemote = Boolean(remoteMeta);
+    if (accDom.loginPillText) {
+      accDom.loginPillText.textContent = isRemote ? t('accounts.ssh.loginPill') : t('accounts.loginPill');
+    }
     const profiles = Array.isArray(accountsState?.profiles) ? accountsState.profiles : [];
     const quotaHidden = typeof quotaHost === 'undefined' ? true : Boolean(quotaHost.hidden);
     const shouldShow = Boolean(
       available &&
       accountsState &&
       accountsState.hasActiveToken === false &&
+      accountsState.remoteStatusKnown !== false &&
       profiles.length > 0 &&
       quotaHidden
     );
@@ -9058,6 +9123,12 @@
     card.hidden = !available;
     if (!available) return;
 
+    const remoteMeta = getAccountRemoteMeta();
+    const isRemote = Boolean(remoteMeta);
+    const remoteLabel = remoteMeta?.label || 'SSH';
+
+    const titleEl = card.querySelector('.ctx-settings-card-title');
+    const descEl = card.querySelector('.ctx-settings-card-desc');
     const badge = el('accounts-settings-badge');
     const summaryEl = el('accounts-settings-summary');
     const listEl = el('accounts-settings-list');
@@ -9066,11 +9137,23 @@
     const statusBox = el('accounts-settings-result');
     const statusText = el('accounts-settings-result-text');
 
+    if (titleEl) {
+      titleEl.textContent = isRemote
+        ? t('accounts.ssh.settingsTitle', { host: remoteLabel })
+        : t('accounts.settingsTitle');
+    }
+    if (descEl) {
+      descEl.textContent = isRemote ? t('accounts.ssh.settingsDesc') : t('accounts.settingsDesc');
+    }
+
     const st = accountsState;
     const profiles = Array.isArray(st?.profiles) ? st.profiles : [];
     const hint = getLiveAccountIdentityHint();
-    const activeEmail = st?.activeEmail || hint.currentEmail || '';
-    const agyBlocked = Boolean(st?.agyCliRunning);
+    const activeEmail = st
+      ? (st.hasActiveToken ? (st.activeEmail || hint.currentEmail || '') : '')
+      : (hint.currentEmail || '');
+    const agyBlocked = Boolean(!isRemote && st?.agyCliRunning);
+    const remoteSwitchBusy = Boolean(isRemote && st?.remoteSwitchInFlight);
 
     if (badge) {
       badge.textContent = t('accounts.savedCountBadge', { n: profiles.length });
@@ -9081,26 +9164,32 @@
         summaryEl.textContent = t('accounts.loading');
       } else if (agyBlocked) {
         summaryEl.textContent = t('accounts.agyBlockedShort', { pids: (st.agyCliPids || []).join(', ') });
+      } else if (isRemote && st.remoteStatusKnown === false && !st.hasActiveToken) {
+        summaryEl.textContent = t('accounts.ssh.statusUnknown');
       } else if (!st.hasActiveToken) {
-        summaryEl.textContent = t('accounts.notSignedInSummary');
+        summaryEl.textContent = isRemote ? t('accounts.ssh.notSignedInSummary') : t('accounts.notSignedInSummary');
       } else {
-        const stateTag = st.currentUnsaved ? t('accounts.pill.unsaved') : t('accounts.pill.saved');
+        const stateTag = st.currentUnsaved
+          ? (isRemote ? t('accounts.ssh.pill.unsavedLocal') : t('accounts.pill.unsaved'))
+          : t('accounts.pill.saved');
         summaryEl.textContent = `${activeEmail || t('accounts.unknownEmail')} (${stateTag})`;
       }
     }
     if (saveBtn) {
-      saveBtn.disabled = accountsBusy || !st?.hasActiveToken;
+      saveBtn.hidden = isRemote;
+      saveBtn.disabled = isRemote || accountsBusy || !st?.hasActiveToken;
       saveBtn.textContent = st?.currentUnsaved ? t('accounts.saveCurrent') : t('accounts.updateSnapshot');
     }
     if (addBtn) {
-      addBtn.disabled = accountsBusy || agyBlocked;
+      addBtn.hidden = isRemote;
+      addBtn.disabled = isRemote || accountsBusy || agyBlocked;
     }
     if (listEl) {
       listEl.replaceChildren();
       if (profiles.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'ctx-client-lang-note';
-        empty.textContent = t('accounts.emptyHint');
+        empty.textContent = isRemote ? t('accounts.ssh.emptyHint') : t('accounts.emptyHint');
         listEl.appendChild(empty);
       } else {
         for (const p of profiles) {
@@ -9130,8 +9219,10 @@
             const swBtn = document.createElement('button');
             swBtn.type = 'button';
             swBtn.className = 'unlock-btn unlock-btn-primary acc-settings-mini-btn';
-            swBtn.textContent = accountsPendingSwitchId === p.id ? t('accounts.switchConfirmGo') : t('accounts.switchBtn');
-            swBtn.disabled = accountsBusy || agyBlocked || p.vaultPresent === false;
+            swBtn.textContent = accountsPendingSwitchId === p.id
+              ? (isRemote ? t('accounts.ssh.switchConfirmGo') : t('accounts.switchConfirmGo'))
+              : t('accounts.switchBtn');
+            swBtn.disabled = accountsBusy || agyBlocked || remoteSwitchBusy || p.vaultPresent === false;
             swBtn.addEventListener('click', () => {
               if (accountsPendingSwitchId === p.id) {
                 accountsPendingSwitchId = null;
@@ -9145,22 +9236,24 @@
             });
             right.appendChild(swBtn);
           }
-          const delBtn = document.createElement('button');
-          delBtn.type = 'button';
-          delBtn.className = 'unlock-btn unlock-btn-secondary acc-settings-mini-btn';
-          delBtn.textContent = accountsPendingDeleteId === p.id ? t('accounts.confirmDelete') : t('accounts.deleteBtn');
-          delBtn.disabled = accountsBusy;
-          delBtn.addEventListener('click', () => {
-            if (accountsPendingDeleteId === p.id) {
-              accountsPendingDeleteId = null;
-              void handleRemoveAccountAction(p.id);
-            } else {
-              accountsPendingDeleteId = p.id;
-              accountsPendingSwitchId = null;
-              renderAccountsUI();
-            }
-          });
-          right.appendChild(delBtn);
+          if (!isRemote) {
+            const delBtn = document.createElement('button');
+            delBtn.type = 'button';
+            delBtn.className = 'unlock-btn unlock-btn-secondary acc-settings-mini-btn';
+            delBtn.textContent = accountsPendingDeleteId === p.id ? t('accounts.confirmDelete') : t('accounts.deleteBtn');
+            delBtn.disabled = accountsBusy;
+            delBtn.addEventListener('click', () => {
+              if (accountsPendingDeleteId === p.id) {
+                accountsPendingDeleteId = null;
+                void handleRemoveAccountAction(p.id);
+              } else {
+                accountsPendingDeleteId = p.id;
+                accountsPendingSwitchId = null;
+                renderAccountsUI();
+              }
+            });
+            right.appendChild(delBtn);
+          }
 
           row.appendChild(left);
           row.appendChild(right);
@@ -9186,12 +9279,24 @@
     const available = isAccountSwitcherAvailable();
     qDom.accountsBtn.hidden = !available;
     if (!available) return;
+    const remoteMeta = getAccountRemoteMeta();
+    const isRemote = Boolean(remoteMeta);
+    const remoteLabel = remoteMeta?.label || 'SSH';
     const count = Array.isArray(accountsState?.profiles) ? accountsState.profiles.length : 0;
     const hint = getLiveAccountIdentityHint();
-    const email = accountsState?.activeEmail || hint.currentEmail || '';
-    const tip = count > 0
-      ? t('accounts.btnTitleCount', { email: email || t('accounts.unknownEmail'), n: count })
-      : t('accounts.btnTitle');
+    const email = accountsState
+      ? (accountsState.hasActiveToken ? (accountsState.activeEmail || hint.currentEmail || '') : '')
+      : (hint.currentEmail || '');
+    let tip;
+    if (isRemote) {
+      tip = count > 0
+        ? t('accounts.ssh.btnTitleCount', { host: remoteLabel, email: email || t('accounts.ssh.notSignedIn'), n: count })
+        : t('accounts.ssh.btnTitle', { host: remoteLabel });
+    } else {
+      tip = count > 0
+        ? t('accounts.btnTitleCount', { email: email || t('accounts.unknownEmail'), n: count })
+        : t('accounts.btnTitle');
+    }
     qDom.accountsBtn.setAttribute('aria-label', tip);
     qDom.accountsBtn.setAttribute('title', tip);
     qDom.accountsBtn.setAttribute('aria-expanded', String(accountsPopoverOpen));
@@ -9200,18 +9305,47 @@
 
   function renderAccountsPopover() {
     if (!accDom.popover) return;
+    const remoteMeta = getAccountRemoteMeta();
+    const isRemote = Boolean(remoteMeta);
+    const remoteLabel = remoteMeta?.label || 'SSH';
     const st = accountsState;
     const profiles = Array.isArray(st?.profiles) ? st.profiles : [];
     const hint = getLiveAccountIdentityHint();
-    const activeEmail = st?.activeEmail || hint.currentEmail || '';
+    const activeEmail = st
+      ? (st.hasActiveToken ? (st.activeEmail || hint.currentEmail || '') : '')
+      : (hint.currentEmail || '');
     const activeTier = st?.keychainLiveMismatch
       ? (st?.activeTierName || '')
-      : (st?.activeTierName || hint.currentTierName || '');
-    const agyBlocked = Boolean(st?.agyCliRunning);
+      : (st?.activeTierName || (st?.hasActiveToken !== false ? hint.currentTierName : '') || '');
+    const agyBlocked = Boolean(!isRemote && st?.agyCliRunning);
+    const remoteSwitchBusy = Boolean(isRemote && st?.remoteSwitchInFlight);
+
+    if (accDom.title) {
+      accDom.title.textContent = isRemote ? t('accounts.ssh.title') : t('accounts.title');
+    }
+    accDom.popover.setAttribute('aria-label', isRemote ? t('accounts.ssh.title') : t('accounts.title'));
+    if (accDom.hostPill) {
+      accDom.hostPill.hidden = !isRemote;
+      accDom.hostPill.textContent = isRemote ? remoteLabel : '';
+      if (isRemote) accDom.hostPill.setAttribute('title', remoteLabel);
+      else accDom.hostPill.removeAttribute('title');
+    }
+    if (accDom.currentLabel) {
+      accDom.currentLabel.textContent = isRemote ? t('accounts.ssh.currentLabel') : t('accounts.currentLabel');
+    }
+    if (accDom.savedHeading) {
+      accDom.savedHeading.textContent = isRemote ? t('accounts.ssh.savedHeading') : t('accounts.savedHeading');
+    }
+    if (accDom.footerNote) {
+      accDom.footerNote.textContent = isRemote
+        ? t('accounts.ssh.footerNote', { host: remoteLabel })
+        : t('accounts.footerNote');
+    }
 
     if (accDom.currentEmail) {
       if (!st) accDom.currentEmail.textContent = t('accounts.loading');
-      else if (!st.hasActiveToken) accDom.currentEmail.textContent = t('accounts.notSignedIn');
+      else if (isRemote && st.remoteStatusKnown === false && !st.hasActiveToken) accDom.currentEmail.textContent = t('accounts.ssh.statusUnknown');
+      else if (!st.hasActiveToken) accDom.currentEmail.textContent = isRemote ? t('accounts.ssh.notSignedIn') : t('accounts.notSignedIn');
       else accDom.currentEmail.textContent = activeEmail || t('accounts.unknownEmail');
     }
     if (accDom.currentPill) {
@@ -9220,7 +9354,9 @@
       } else {
         accDom.currentPill.hidden = false;
         accDom.currentPill.className = `acc-pill ${st.currentUnsaved ? 'is-warn' : 'is-ok'}`;
-        accDom.currentPill.textContent = st.currentUnsaved ? t('accounts.pill.unsaved') : t('accounts.pill.saved');
+        accDom.currentPill.textContent = st.currentUnsaved
+          ? (isRemote ? t('accounts.ssh.pill.unsavedLocal') : t('accounts.pill.unsaved'))
+          : t('accounts.pill.saved');
       }
     }
     if (accDom.currentTier) {
@@ -9232,7 +9368,8 @@
       }
     }
     if (accDom.saveCurrentBtn) {
-      accDom.saveCurrentBtn.disabled = accountsBusy || !st?.hasActiveToken;
+      accDom.saveCurrentBtn.hidden = isRemote;
+      accDom.saveCurrentBtn.disabled = isRemote || accountsBusy || !st?.hasActiveToken;
       accDom.saveCurrentBtn.textContent = st?.currentUnsaved ? t('accounts.saveCurrent') : t('accounts.updateSnapshot');
       accDom.saveCurrentBtn.className = st?.currentUnsaved ? 'acc-btn acc-btn-primary' : 'acc-btn';
     }
@@ -9254,23 +9391,30 @@
     if (accDom.switchConfirm) {
       accDom.switchConfirm.hidden = !pendingTarget;
       if (pendingTarget && accDom.switchConfirmText) {
-        accDom.switchConfirmText.textContent = t('accounts.switchConfirmText', {
-          name: formatAccountPrimaryName(pendingTarget)
-        });
+        accDom.switchConfirmText.textContent = isRemote
+          ? t('accounts.ssh.switchConfirmText', {
+              host: remoteLabel,
+              name: formatAccountPrimaryName(pendingTarget)
+            })
+          : t('accounts.switchConfirmText', {
+              name: formatAccountPrimaryName(pendingTarget)
+            });
       }
     }
     if (accDom.switchGoBtn) {
-      accDom.switchGoBtn.disabled = accountsBusy || agyBlocked;
+      accDom.switchGoBtn.textContent = isRemote ? t('accounts.ssh.switchConfirmGo') : t('accounts.switchConfirmGo');
+      accDom.switchGoBtn.disabled = accountsBusy || agyBlocked || remoteSwitchBusy;
     }
 
     if (accDom.addConfirm) {
-      accDom.addConfirm.hidden = !accountsAddConfirmOpen;
+      accDom.addConfirm.hidden = isRemote || !accountsAddConfirmOpen;
     }
     if (accDom.addBtn) {
-      accDom.addBtn.disabled = accountsBusy || agyBlocked;
+      accDom.addBtn.hidden = isRemote;
+      accDom.addBtn.disabled = isRemote || accountsBusy || agyBlocked;
     }
     if (accDom.addGoBtn) {
-      accDom.addGoBtn.disabled = accountsBusy || agyBlocked;
+      accDom.addGoBtn.disabled = isRemote || accountsBusy || agyBlocked;
     }
 
     if (accDom.list) {
@@ -9278,12 +9422,12 @@
       if (profiles.length === 0) {
         const empty = document.createElement('div');
         empty.className = 'acc-empty';
-        empty.textContent = t('accounts.emptyHint');
+        empty.textContent = isRemote ? t('accounts.ssh.emptyHint') : t('accounts.emptyHint');
         accDom.list.appendChild(empty);
       } else {
         for (const p of profiles) {
-          const isEditing = accountsEditingId === p.id;
-          const canSwitch = !p.isActive && !accountsBusy && !agyBlocked && p.vaultPresent !== false && !isEditing;
+          const isEditing = !isRemote && accountsEditingId === p.id;
+          const canSwitch = !p.isActive && !accountsBusy && !agyBlocked && !remoteSwitchBusy && p.vaultPresent !== false && !isEditing;
           const row = document.createElement('div');
           row.className = `acc-row${p.isActive ? ' is-active' : ''}${canSwitch ? ' is-clickable' : ''}`;
           row.setAttribute('data-account-id', p.id);
@@ -9382,52 +9526,54 @@
               actions.appendChild(swBtn);
             }
 
-            const renameBtn = document.createElement('button');
-            renameBtn.type = 'button';
-            renameBtn.className = 'acc-mini-icon-btn';
-            renameBtn.textContent = '✎';
-            renameBtn.title = t('accounts.renameTip');
-            renameBtn.setAttribute('aria-label', t('accounts.renameTip'));
-            renameBtn.disabled = accountsBusy;
-            renameBtn.addEventListener('click', (e) => {
-              e?.stopPropagation?.();
-              accountsEditingId = p.id;
-              accountsEditingValue = p.label || '';
-              accountsPendingSwitchId = null;
-              accountsAddConfirmOpen = false;
-              accountsPendingDeleteId = null;
-              renderAccountsUI();
-            });
-            actions.appendChild(renameBtn);
-
-            if (accountsPendingDeleteId === p.id) {
-              const confirmDel = document.createElement('button');
-              confirmDel.type = 'button';
-              confirmDel.className = 'acc-btn acc-btn-danger';
-              confirmDel.textContent = t('accounts.confirmDelete');
-              confirmDel.disabled = accountsBusy;
-              confirmDel.addEventListener('click', (e) => {
+            if (!isRemote) {
+              const renameBtn = document.createElement('button');
+              renameBtn.type = 'button';
+              renameBtn.className = 'acc-mini-icon-btn';
+              renameBtn.textContent = '✎';
+              renameBtn.title = t('accounts.renameTip');
+              renameBtn.setAttribute('aria-label', t('accounts.renameTip'));
+              renameBtn.disabled = accountsBusy;
+              renameBtn.addEventListener('click', (e) => {
                 e?.stopPropagation?.();
-                accountsPendingDeleteId = null;
-                void handleRemoveAccountAction(p.id);
-              });
-              actions.appendChild(confirmDel);
-            } else {
-              const delBtn = document.createElement('button');
-              delBtn.type = 'button';
-              delBtn.className = 'acc-mini-icon-btn is-danger';
-              delBtn.textContent = '×';
-              delBtn.title = t('accounts.deleteTip');
-              delBtn.setAttribute('aria-label', t('accounts.deleteTip'));
-              delBtn.disabled = accountsBusy;
-              delBtn.addEventListener('click', (e) => {
-                e?.stopPropagation?.();
-                accountsPendingDeleteId = p.id;
+                accountsEditingId = p.id;
+                accountsEditingValue = p.label || '';
                 accountsPendingSwitchId = null;
                 accountsAddConfirmOpen = false;
+                accountsPendingDeleteId = null;
                 renderAccountsUI();
               });
-              actions.appendChild(delBtn);
+              actions.appendChild(renameBtn);
+
+              if (accountsPendingDeleteId === p.id) {
+                const confirmDel = document.createElement('button');
+                confirmDel.type = 'button';
+                confirmDel.className = 'acc-btn acc-btn-danger';
+                confirmDel.textContent = t('accounts.confirmDelete');
+                confirmDel.disabled = accountsBusy;
+                confirmDel.addEventListener('click', (e) => {
+                  e?.stopPropagation?.();
+                  accountsPendingDeleteId = null;
+                  void handleRemoveAccountAction(p.id);
+                });
+                actions.appendChild(confirmDel);
+              } else {
+                const delBtn = document.createElement('button');
+                delBtn.type = 'button';
+                delBtn.className = 'acc-mini-icon-btn is-danger';
+                delBtn.textContent = '×';
+                delBtn.title = t('accounts.deleteTip');
+                delBtn.setAttribute('aria-label', t('accounts.deleteTip'));
+                delBtn.disabled = accountsBusy;
+                delBtn.addEventListener('click', (e) => {
+                  e?.stopPropagation?.();
+                  accountsPendingDeleteId = p.id;
+                  accountsPendingSwitchId = null;
+                  accountsAddConfirmOpen = false;
+                  renderAccountsUI();
+                });
+                actions.appendChild(delBtn);
+              }
             }
           }
 
@@ -9530,6 +9676,23 @@
     const completedMs = Date.parse(lastRes.completedAt);
     if (!Number.isFinite(completedMs) || Math.abs(Date.now() - completedMs) > 120000) return;
     accountsConsumedLastResultAt = lastRes.completedAt;
+    if (lastRes.action === 'ssh-switch') {
+      const host = lastRes.label || getAccountRemoteMeta()?.label || 'SSH';
+      if (lastRes.ok === false && lastRes.error) {
+        const msg = t('accounts.ssh.coldFailed', { err: lastRes.error });
+        showAccountsStatus(msg, 'danger');
+        if (typeof showModelSwitchToast === 'function') {
+          showModelSwitchToast(msg);
+        }
+      } else if (lastRes.ok === true && lastRes.switchedTo) {
+        const name = formatAccountPrimaryName(lastRes.switchedTo);
+        showAccountsStatus(t('accounts.ssh.switched', { host, name }), 'ok');
+        if (typeof showModelSwitchToast === 'function') {
+          showModelSwitchToast(t('accounts.ssh.toastSwitched', { host, name }));
+        }
+      }
+      return;
+    }
     if (lastRes.ok === false && lastRes.error) {
       showAccountsStatus(t('accounts.msg.coldFailed', { err: lastRes.error }), 'danger');
       if (typeof showModelSwitchToast === 'function') {
@@ -9590,7 +9753,7 @@
   }
 
   async function handleSaveCurrentAccountAction() {
-    if (accountsBusy) return;
+    if (accountsBusy || getAccountRemoteMeta()) return;
     accountsBusy = true;
     accountsPendingDeleteId = null;
     accountsPendingSwitchId = null;
@@ -9633,9 +9796,17 @@
         currentEmail: hint.currentEmail,
         currentTierName: hint.currentTierName
       });
+      if (res && res.ok && res.remoteSwitching) {
+        const name = formatAccountPrimaryName(res.targetProfile);
+        const host = res.hostLabel || getAccountRemoteMeta()?.label || 'SSH';
+        showAccountsStatus(t('accounts.ssh.switching', { host, name }), 'ok');
+        renderAccountsUI();
+        return;
+      }
       if (res && res.ok && res.coldSwitching) {
         const name = formatAccountPrimaryName(res.targetProfile);
         showAccountsStatus(t('accounts.msg.coldSwitching', { name }), 'ok');
+        renderAccountsUI();
         return;
       }
       showAccountsStatus(res?.error || t('accounts.err.switchFail'), 'danger');
@@ -9649,7 +9820,7 @@
   }
 
   async function handlePrepareAddAccountAction() {
-    if (accountsBusy) return;
+    if (accountsBusy || getAccountRemoteMeta()) return;
     accountsBusy = true;
     accountsAddConfirmOpen = false;
     accountsPendingSwitchId = null;
@@ -9676,7 +9847,7 @@
   }
 
   async function handleRenameAccountAction(targetId, nextLabel) {
-    if (accountsBusy || !targetId) return;
+    if (accountsBusy || !targetId || getAccountRemoteMeta()) return;
     accountsBusy = true;
     renderAccountsUI();
     try {
@@ -9698,7 +9869,7 @@
   }
 
   async function handleRemoveAccountAction(targetId) {
-    if (accountsBusy || !targetId) return;
+    if (accountsBusy || !targetId || getAccountRemoteMeta()) return;
     accountsBusy = true;
     renderAccountsUI();
     try {
@@ -9775,6 +9946,7 @@
   });
   accDom.addBtn?.addEventListener('click', (e) => {
     e?.stopPropagation?.();
+    if (getAccountRemoteMeta()) return;
     accountsAddConfirmOpen = !accountsAddConfirmOpen;
     accountsPendingSwitchId = null;
     accountsPendingDeleteId = null;
@@ -9796,6 +9968,7 @@
     void handleSaveCurrentAccountAction();
   });
   el('btn-accounts-settings-add')?.addEventListener('click', () => {
+    if (getAccountRemoteMeta()) return;
     openAccountsPopover(el('btn-accounts-settings-add'));
     accountsAddConfirmOpen = true;
     renderAccountsUI();
@@ -9805,10 +9978,26 @@
   });
 
   function getAccountsUiSnapshotForTest() {
+    const remoteMeta = getAccountRemoteMeta();
+    const listRows = accDom.list?.querySelectorAll ? accDom.list.querySelectorAll('.acc-row') : [];
+    const miniBtns = accDom.list?.querySelectorAll ? accDom.list.querySelectorAll('.acc-mini-icon-btn') : [];
+    const settingsSaveBtn = el('btn-accounts-settings-save');
+    const settingsAddBtn = el('btn-accounts-settings-add');
     return {
       available: isAccountSwitcherAvailable(),
+      isRemote: Boolean(remoteMeta),
+      hostLabel: remoteMeta?.label || '',
+      titleText: accDom.title?.textContent || '',
+      hostPillText: accDom.hostPill?.hidden ? '' : (accDom.hostPill?.textContent || ''),
       popoverOpen: accountsPopoverOpen,
       loginPillVisible: Boolean(accDom.loginPill && !accDom.loginPill.hidden),
+      loginPillText: accDom.loginPillText?.textContent || '',
+      saveBtnHidden: Boolean(accDom.saveCurrentBtn?.hidden),
+      addBtnHidden: Boolean(accDom.addBtn?.hidden),
+      settingsSaveBtnHidden: Boolean(settingsSaveBtn?.hidden),
+      settingsAddBtnHidden: Boolean(settingsAddBtn?.hidden),
+      rowCount: listRows.length || 0,
+      miniActionBtnCount: miniBtns.length || 0,
       addConfirmOpen: accountsAddConfirmOpen,
       pendingSwitchId: accountsPendingSwitchId,
       pendingDeleteId: accountsPendingDeleteId,
@@ -13963,6 +14152,7 @@
         const nextEmailNorm = String(nextPlanEmail || '').trim().toLowerCase();
         if (
           (nextEmailNorm && nextEmailNorm !== activeEmailNorm) ||
+          (accountsState.scope === 'ssh' && (nextEmailNorm !== activeEmailNorm || accountsState.remoteStatusKnown === false)) ||
           accountsState.keychainLiveMismatch === true ||
           (typeof accountsPopoverOpen !== 'undefined' && accountsPopoverOpen)
         ) {

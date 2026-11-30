@@ -960,6 +960,13 @@ function invalidateLocalAccountCaches() {
   pendingQuotaForceRefreshHosts.add('local');
 }
 
+function invalidateRemoteAccountCaches(hostId) {
+  const key = normalizeQuotaHostKey(hostId || 'ssh');
+  remoteHostUserStatusCache.delete(key);
+  lastQuotaForceRefreshAtByHost.delete(key);
+  pendingQuotaForceRefreshHosts.add(key);
+}
+
 function pickTrimmedString(...values) {
   for (const v of values) {
     if (typeof v === 'string' && v.trim()) return v.trim();
@@ -1070,7 +1077,11 @@ async function fetchUserStatusFromHost(options = {}) {
       if (shouldForceQuota) {
         setBoundedMap(lastQuotaForceRefreshAtByHost, cacheKey, now, MAX_REMOTE_HOST_STATUS_CACHE);
       }
-      setBoundedMap(remoteHostUserStatusCache, cacheKey, { data: parsed, at: now }, MAX_REMOTE_HOST_STATUS_CACHE);
+      if (parsed && (parsed.email || parsed.status === 'identified')) {
+        setBoundedMap(remoteHostUserStatusCache, cacheKey, { data: parsed, at: now }, MAX_REMOTE_HOST_STATUS_CACHE);
+      } else {
+        remoteHostUserStatusCache.delete(cacheKey);
+      }
       return parsed;
     } catch {
       return cached?.data || null;
@@ -1123,23 +1134,31 @@ async function collectTokenHistoryAsync(options = {}) {
         const currentAccountKey = remoteLive?.email || null;
         const currentCustom = resolveAccountCustomPlan(customSettingsAll, currentAccountKey);
         const effectivePlanStatus = resolveEffectivePlanStatus(remoteLive, currentCustom, {
-          cachedLivePlan: base?.rawPlanStatus || null,
+          cachedLivePlan: null,
           currentEmail: currentAccountKey
         });
         const compactModelConfigs = Array.isArray(remoteLive?.cascadeModelConfigs)
           ? remoteLive.cascadeModelConfigs.map(sanitizeCascadeModelConfig).filter(Boolean)
-          : (base.cascadeModelConfigs || []);
+          : [];
         return {
           ...base,
           cascadeModelConfigs: compactModelConfigs,
-          modelCapabilitiesById: remoteLive?.availableModelDetails || base.modelCapabilitiesById || null,
+          modelCapabilitiesById: remoteLive?.availableModelDetails || null,
           planStatus: effectivePlanStatus,
           rawPlanStatus: remoteLive,
           customPlanSettings: currentCustom
         };
       }
     } catch {}
-    return base;
+    const emptyRemotePlan = parseUserPlanStatus(null);
+    return {
+      ...base,
+      cascadeModelConfigs: [],
+      modelCapabilitiesById: null,
+      planStatus: emptyRemotePlan,
+      rawPlanStatus: emptyRemotePlan,
+      customPlanSettings: null
+    };
   }
   const hasPendingLocalQuotaRefresh = !options.agDir && pendingQuotaForceRefreshHosts.has('local');
   if (!options.force && !hasPendingLocalQuotaRefresh && !options.agDir && cachedTokenHistory && Date.now() - cachedTokenHistoryAt < TOKEN_HISTORY_CACHE_TTL_MS) {
@@ -1694,6 +1713,7 @@ module.exports = {
   recordModelCalls,
   markConversationTurnCompleted,
   invalidateLocalAccountCaches,
+  invalidateRemoteAccountCaches,
   QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS,
   flushPricingLedger,
   loadPricingLedger,

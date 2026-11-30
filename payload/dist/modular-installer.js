@@ -297,7 +297,7 @@ function injectSshBootstrapSource(source) {
   if (parts.length !== 2) {
     throw new Error(`Expected unique anchor "${anchor}" in dist/remote/bootstrapScript.js (matches=${parts.length - 1})`);
   }
-  const replacement = `${TAGS.SSH_BOOTSTRAP_START}\n    return require("../meter-ssh").decorateBootstrapScript(header + SCRIPT_BODY);\n    ${TAGS.SSH_BOOTSTRAP_END}`;
+  const replacement = `${TAGS.SSH_BOOTSTRAP_START}\n    return require("../meter-ssh").decorateBootstrapScript(header + SCRIPT_BODY, typeof p !== "undefined" ? p : undefined);\n    ${TAGS.SSH_BOOTSTRAP_END}`;
   return parts[0] + replacement + parts[1];
 }
 
@@ -319,7 +319,7 @@ function injectRemoteManagerSource(source) {
   }
   code =
     onConnParts[0] +
-    `${onConnectedAnchor}\n        ${TAGS.SSH_MANAGER_START}\n        try { require("../meter-ssh").recordRemoteSession(entry, sshSession); } catch {}\n        ${TAGS.SSH_MANAGER_END}` +
+    `${onConnectedAnchor}\n        ${TAGS.SSH_MANAGER_START}\n        try { require("../meter-ssh").recordRemoteSession(entry, sshSession, this); } catch {}\n        ${TAGS.SSH_MANAGER_END}` +
     onConnParts[1];
 
   const disposeAnchor = '    disposeHost(entry) {';

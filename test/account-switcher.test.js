@@ -1520,3 +1520,574 @@ test('executeColdAccountJob switch aborts with VAULT_IDENTITY_MISMATCH when targ
     assert.equal(kc.get('gemini', 'antigravity'), secretAliceValid);
   });
 });
+
+test('Remote SSH switcher unwraps portable tokens, syncs per-host onboarding storage, probes metadata-only Vault, and guards mismatches', () => {
+  withTempDir((tmp) => {
+    const stateDir = path.join(tmp, 'state');
+    const userDataDir = path.join(tmp, 'userData');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    // 1. unwrapStoredTokenJson
+    const rawTokenObj = {
+      token: {
+        access_token: 'ya29.access-a',
+        refresh_token: '1//0g-refresh-a',
+      },
+      id_token_email: 'Alice.Work@Corp.COM',
+      auth_method: 'gcp',
+    };
+    const secretAlice = encodeGoKeyringSecret(rawTokenObj);
+    const unwrapped = switcher.unwrapStoredTokenJson(secretAlice);
+    assert.equal(unwrapped.ok, true);
+    assert.deepEqual(JSON.parse(unwrapped.jsonText), rawTokenObj);
+    assert.equal(Buffer.from(unwrapped.tokenJsonB64, 'base64').toString('utf8'), unwrapped.jsonText);
+
+    const rawJsonRes = switcher.unwrapStoredTokenJson(JSON.stringify({ refresh_token: 'rt-raw' }));
+    assert.equal(rawJsonRes.ok, true);
+
+    const adcOnlySecret = encodeGoKeyringSecret({ id_token_email: 'adc@corp.com', auth_method: 'adc' });
+    const adcRes = switcher.unwrapStoredTokenJson(adcOnlySecret);
+    assert.equal(adcRes.ok, false);
+    assert.equal(adcRes.code, 'NON_PORTABLE_CREDENTIAL');
+
+    // 2. syncRemoteHostOnboardingStorage
+    const hostId = '0123456789ab';
+    const hostStoragePath = path.join(userDataDir, `app_storage.ssh-${hostId}.json`);
+    fs.writeFileSync(
+      hostStoragePath,
+      JSON.stringify({
+        keepWorkspace: '/home/dev/proj',
+        'agy.onboarding.lastLoginUsername': 'old@gmail.com',
+        'agy.onboarding.lastLoginIsGcpTos': 'false',
+        'jetski.onboarding.lastLoginUsername': 'legacy@gmail.com',
+        'jetski.onboarding.lastLoginIsGcpTos': 'false',
+        'enable-wcv-three-layer-stack': 'true',
+        'enable-remote-control-hub-browser-stream': 'true',
+        'enable-agy-hub-cua-macos': 'true',
+      })
+    );
+    const syncRes = switcher.syncRemoteHostOnboardingStorage(
+      hostId,
+      { username: 'Alice.Work@Corp.COM', isGcpTos: 'true' },
+      { userDataDir }
+    );
+    assert.equal(syncRes.ok, true);
+    const syncedData = JSON.parse(fs.readFileSync(hostStoragePath, 'utf8'));
+    assert.deepEqual(syncedData, {
+      keepWorkspace: '/home/dev/proj',
+      'agy.onboarding.lastLoginUsername': 'Alice.Work@Corp.COM',
+      'agy.onboarding.lastLoginIsGcpTos': 'true',
+    });
+
+    assert.equal(switcher.syncRemoteHostOnboardingStorage('../evil', null, { userDataDir }).ok, false);
+    assert.equal(switcher.syncRemoteHostOnboardingStorage('not-12-hex', null, { userDataDir }).ok, false);
+
+    // 3. getRemoteAccountsStatus: ZERO `-w` reads and ZERO local active-slot reads
+    const secretBob = encodeGoKeyringSecret({
+      token: { refresh_token: 'rt-bob' },
+      id_token_email: 'bob@gmail.com',
+    });
+    const secretPoisoned = encodeGoKeyringSecret({
+      token: { refresh_token: 'rt-other' },
+      id_token_email: 'intruder@gmail.com',
+    });
+    const kc = makeMockKeychain({
+      'gemini::antigravity': secretBob,
+      'antigravity-hakimi-accounts::alice.work@corp.com': secretAlice,
+      'antigravity-hakimi-accounts::bob@gmail.com': secretBob,
+      'antigravity-hakimi-accounts::poisoned@gmail.com': secretPoisoned,
+      'antigravity-hakimi-accounts::adc@corp.com': adcOnlySecret,
+    });
+    switcher.saveProfilesRegistry(
+      {
+        profiles: [
+          { id: 'alice.work@corp.com', email: 'alice.work@corp.com', label: 'Work GCP', tierName: 'Google AI Pro' },
+          { id: 'bob@gmail.com', email: 'bob@gmail.com', label: 'Personal', tierName: 'Google AI Ultra 20x' },
+          { id: 'poisoned@gmail.com', email: 'poisoned@gmail.com', label: 'Broken' },
+          { id: 'adc@corp.com', email: 'adc@corp.com', label: 'ADC Only' },
+        ],
+      },
+      { stateDir }
+    );
+
+    const stSignedIn = switcher.getRemoteAccountsStatus({
+      platform: 'darwin',
+      stateDir,
+      keychain: kc,
+      remoteHostId: hostId,
+      remoteLabel: 'devbox-sg',
+      currentEmail: 'bob@gmail.com',
+      currentTierName: 'Google AI Ultra 20x',
+      remoteSignedIn: true,
+      remoteStatusKnown: true,
+    });
+    assert.equal(stSignedIn.ok, true);
+    assert.equal(stSignedIn.scope, 'ssh');
+    assert.equal(stSignedIn.remoteHostId, hostId);
+    assert.equal(stSignedIn.remoteLabel, 'devbox-sg');
+    assert.equal(stSignedIn.activeEmail, 'bob@gmail.com');
+    assert.equal(stSignedIn.activeProfileId, 'bob@gmail.com');
+    assert.equal(stSignedIn.currentUnsaved, false);
+    assert.equal(kc.calls.get.length, 0, 'getRemoteAccountsStatus must never call -w get()');
+    assert.equal(
+      kc.calls.has.some(([svc]) => svc === 'gemini'),
+      false,
+      'getRemoteAccountsStatus must never inspect local active slot'
+    );
+    assert.equal(stSignedIn.profiles.find((p) => p.id === 'bob@gmail.com').isActive, true);
+    assert.equal(stSignedIn.profiles.find((p) => p.id === 'alice.work@corp.com').isActive, false);
+
+    // Remote signed out
+    const stSignedOut = switcher.getRemoteAccountsStatus({
+      platform: 'darwin',
+      stateDir,
+      keychain: kc,
+      remoteHostId: hostId,
+      remoteLabel: 'devbox-sg',
+      currentEmail: '',
+      remoteSignedIn: false,
+      remoteStatusKnown: true,
+    });
+    assert.equal(stSignedOut.hasActiveToken, false);
+    assert.equal(stSignedOut.activeEmail, null);
+    assert.equal(stSignedOut.profiles.every((p) => p.isActive === false), true);
+
+    // 4. prepareRemoteSwitchAccountPayload: happy path, same-email block, VAULT_IDENTITY_MISMATCH, NON_PORTABLE_CREDENTIAL
+    const prepOk = switcher.prepareRemoteSwitchAccountPayload(
+      { targetId: 'alice.work@corp.com', currentEmail: 'bob@gmail.com' },
+      { platform: 'darwin', stateDir, keychain: kc }
+    );
+    assert.equal(prepOk.ok, true);
+    assert.equal(prepOk.targetProfile.id, 'alice.work@corp.com');
+    assert.deepEqual(JSON.parse(Buffer.from(prepOk.tokenJsonB64, 'base64').toString('utf8')), rawTokenObj);
+    assert.deepEqual(prepOk.onboardingTarget, { username: 'Alice.Work@Corp.COM', isGcpTos: 'true' });
+    assert.equal(kc.calls.set.length, 0, 'prepareRemoteSwitchAccountPayload must never mutate local Keychain');
+
+    const prepSame = switcher.prepareRemoteSwitchAccountPayload(
+      { targetId: 'bob@gmail.com', currentEmail: 'BOB@gmail.com' },
+      { platform: 'darwin', stateDir, keychain: kc }
+    );
+    assert.equal(prepSame.ok, false);
+    assert.match(prepSame.error, /已经登录/);
+
+    const prepMismatch = switcher.prepareRemoteSwitchAccountPayload(
+      { targetId: 'poisoned@gmail.com', currentEmail: 'bob@gmail.com' },
+      { platform: 'darwin', stateDir, keychain: kc }
+    );
+    assert.equal(prepMismatch.ok, false);
+    assert.equal(prepMismatch.code, 'VAULT_IDENTITY_MISMATCH');
+
+    const prepAdc = switcher.prepareRemoteSwitchAccountPayload(
+      { targetId: 'adc@corp.com', currentEmail: 'bob@gmail.com' },
+      { platform: 'darwin', stateDir, keychain: kc }
+    );
+    assert.equal(prepAdc.ok, false);
+    assert.equal(prepAdc.code, 'NON_PORTABLE_CREDENTIAL');
+  });
+});
+
+test('meter-main routes SSH accounts status & switch while keeping local Vault mutations blocked on SSH', async () => {
+  const meterMain = require(path.join(ROOT, 'payload', 'dist', 'meter-main.js'));
+  const meterMainSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-main.js'), 'utf8');
+  // Verify all 4 Vault-mutation IPC handlers keep the SSH guard
+  assert.ok(meterMainSrc.includes('rejectIfRemoteAccountMutationSender'));
+
+  // 1. probeRemoteAccountIdentity: GetUserStatus signed-in vs GetAuthStatus / HasAuthToken signed-out
+  const remoteMeta = { kind: 'ssh', hostId: '0123456789ab', label: 'devbox-sg' };
+  const p1 = await meterMain.probeRemoteAccountIdentity(
+    {},
+    remoteMeta,
+    'https://127.0.0.1:22401',
+    {},
+    {
+      getRemoteSession: () => ({ origin: 'https://127.0.0.1:22401', csrfToken: 'tok-1' }),
+      createRemoteSessionRequester: () => ({
+        call: async (method) => {
+          if (method === 'GetUserStatus') {
+            return { userStatus: { email: 'alice@gmail.com', userTier: { id: 'pro', name: 'Google AI Pro' } } };
+          }
+          return {};
+        },
+      }),
+    }
+  );
+  assert.deepEqual(p1, { known: true, signedIn: true, email: 'alice@gmail.com', tierName: 'Google AI Pro' });
+
+  const p2 = await meterMain.probeRemoteAccountIdentity(
+    {},
+    remoteMeta,
+    'https://127.0.0.1:22401',
+    { currentEmail: 'stale-hint@gmail.com' },
+    {
+      getRemoteSession: () => ({ origin: 'https://127.0.0.1:22401', csrfToken: 'tok-1' }),
+      createRemoteSessionRequester: () => ({
+        call: async (method) => {
+          if (method === 'GetUserStatus') return { userStatus: {} };
+          if (method === 'GetAuthStatus') return { isAuthenticated: false };
+          return {};
+        },
+      }),
+    }
+  );
+  assert.deepEqual(p2, { known: true, signedIn: false, email: '', tierName: '' });
+
+  // 2. handleAccountsStatus + handleAccountsSwitch for SSH sender
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-ssh-main-'));
+  try {
+    const stateDir = path.join(tmp, 'state');
+    const userDataDir = path.join(tmp, 'userData');
+    fs.mkdirSync(stateDir, { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    const secretAlice = encodeGoKeyringSecret({ token: { refresh_token: 'rt-a' }, id_token_email: 'alice@gmail.com' });
+    const secretBob = encodeGoKeyringSecret({ token: { refresh_token: 'rt-b' }, id_token_email: 'bob@gmail.com' });
+    const kc = makeMockKeychain({
+      'antigravity-hakimi-accounts::alice@gmail.com': secretAlice,
+      'antigravity-hakimi-accounts::bob@gmail.com': secretBob,
+    });
+    switcher.saveProfilesRegistry(
+      {
+        profiles: [
+          { id: 'alice@gmail.com', email: 'alice@gmail.com', label: 'Alice' },
+          { id: 'bob@gmail.com', email: 'bob@gmail.com', label: 'Bob' },
+        ],
+      },
+      { stateDir }
+    );
+
+    const statusRes = await meterMain.handleAccountsStatus(
+      { sender: {} },
+      { consumeLastResult: true, platform: 'darwin', stateDir, keychain: kc },
+      {
+        isLocalMainFrameSender: () => new URL('https://127.0.0.1:22401/'),
+        getRemoteBackendForSender: () => remoteMeta,
+        probeRemoteAccountIdentity: async () => ({ known: true, signedIn: true, email: 'alice@gmail.com', tierName: 'Pro' }),
+        readRemoteSwitchResult: () => ({
+          ok: true,
+          action: 'ssh-switch',
+          hostId: remoteMeta.hostId,
+          label: 'devbox-sg',
+          switchedTo: { id: 'alice@gmail.com', email: 'alice@gmail.com' },
+          completedAt: new Date().toISOString(),
+        }),
+        isRemoteAccountSwitchInFlight: () => false,
+      }
+    );
+    assert.equal(statusRes.ok, true);
+    assert.equal(statusRes.scope, 'ssh');
+    assert.equal(statusRes.activeEmail, 'alice@gmail.com');
+    assert.equal(statusRes.lastColdResult.action, 'ssh-switch');
+
+    const invalidated = [];
+    let restartInvoked = false;
+    let localColdQuitCalled = false;
+    const switchRes = await meterMain.handleAccountsSwitch(
+      { sender: {} },
+      { targetId: 'bob@gmail.com' },
+      {
+        isLocalMainFrameSender: () => new URL('https://127.0.0.1:22401/'),
+        getRemoteBackendForSender: () => remoteMeta,
+        probeRemoteAccountIdentity: async () => ({ known: true, signedIn: true, email: 'alice@gmail.com', tierName: 'Pro' }),
+        switcherOptions: { platform: 'darwin', stateDir, keychain: kc },
+        userDataDir,
+        restartDelayMs: 0,
+        invalidateRemoteAccountCaches: (hid) => invalidated.push(hid),
+        triggerColdQuitAfterHandoff: () => { localColdQuitCalled = true; },
+        prepareRemoteHostAccountSwitch: (opts) => ({
+          ok: true,
+          hostId: opts.hostId,
+          hostLabel: 'devbox-sg',
+          targetProfile: opts.targetProfile,
+          runRestart: async () => {
+            restartInvoked = true;
+            await opts.onBeforeRestart();
+            await opts.onSuccess();
+            return { ok: true };
+          },
+        }),
+      }
+    );
+
+    assert.equal(switchRes.ok, true);
+    assert.equal(switchRes.scope, 'ssh');
+    assert.equal(switchRes.remoteSwitching, true);
+    assert.equal(switchRes.hostLabel, 'devbox-sg');
+    assert.equal(switchRes.targetProfile.id, 'bob@gmail.com');
+    assert.equal(restartInvoked, true);
+    assert.equal(localColdQuitCalled, false, 'SSH switch must never quit local desktop app');
+    assert.deepEqual(invalidated, [remoteMeta.hostId, remoteMeta.hostId]);
+
+    const hostStore = JSON.parse(fs.readFileSync(path.join(userDataDir, `app_storage.ssh-${remoteMeta.hostId}.json`), 'utf8'));
+    assert.equal(hostStore['agy.onboarding.lastLoginUsername'], 'bob@gmail.com');
+    const updatedReg = switcher.loadProfilesRegistry({ stateDir });
+    assert.ok(updatedReg.profiles.find((p) => p.id === 'bob@gmail.com').lastUsedAt);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('renderer account switcher supports Remote SSH read-only local Vault selection, signed-out pill, switch flow, and feedback', async () => {
+  const vm = require('vm');
+  const byId = new Map();
+  const makeNode = (tag, id = '') => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const matchSelector = (n, sel) => {
+      if (!sel) return false;
+      if (sel.startsWith('#')) return n.id === sel.slice(1);
+      if (sel.startsWith('.')) return String(n.className || '').split(/\s+/).includes(sel.slice(1));
+      return false;
+    };
+    const collectAll = (root, sel, acc = []) => {
+      for (const ch of root.children) {
+        if (matchSelector(ch, sel)) acc.push(ch);
+        collectAll(ch, sel, acc);
+      }
+      return acc;
+    };
+    const node = {
+      nodeType: 1,
+      tagName: String(tag || 'DIV').toUpperCase(),
+      id,
+      hidden: id === 'panel' || id === 'panel-tokens' || id === 'overflow-menu' || id === 'color-picker-popover' || id === 'accounts-popover' || id === 'acc-status' || id === 'acc-host-pill' || id === 'acc-login-pill' || id === 'acc-switch-confirm' || id === 'acc-add-confirm',
+      disabled: false,
+      textContent: '',
+      value: '',
+      className: '',
+      style: {
+        setProperty(k, v) { this[k] = v; },
+        removeProperty(k) { delete this[k]; },
+        getPropertyValue(k) { return this[k] || ''; },
+      },
+      children,
+      childNodes: children,
+      parentElement: null,
+      get isConnected() { return true; },
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      hasAttribute(k) { return attrs.has(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type, ev = {}) {
+        for (const fn of listeners.get(type) || []) fn(ev);
+      },
+      appendChild(child) {
+        child.parentElement = node;
+        children.push(child);
+        return child;
+      },
+      replaceChildren(...items) {
+        children.length = 0;
+        for (const it of items) {
+          if (it && typeof it === 'object') {
+            it.parentElement = node;
+            children.push(it);
+          }
+        }
+      },
+      querySelector(sel) { return collectAll(node, sel)[0] || null; },
+      querySelectorAll(sel) { return collectAll(node, sel); },
+      closest() { return null; },
+      contains(target) { return target === node || children.includes(target); },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40 }; },
+      remove() {},
+      attachShadow() {
+        let html = '';
+        return {
+          get innerHTML() { return html; },
+          set innerHTML(val) {
+            html = String(val || '');
+            for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+              if (!byId.has(m[1])) byId.set(m[1], makeNode('DIV', m[1]));
+            }
+          },
+          getElementById(k) { return byId.get(k) || null; },
+          querySelector() { return null; },
+          querySelectorAll() { return []; },
+        };
+      },
+    };
+    return node;
+  };
+
+  const body = makeNode('BODY', 'body');
+  const fakeDoc = {
+    hidden: false,
+    body,
+    documentElement: body,
+    head: makeNode('HEAD', 'head'),
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  let nextAccountsReply = {
+    ok: true,
+    supported: true,
+    scope: 'ssh',
+    remoteHostId: '0123456789ab',
+    remoteLabel: 'devbox-sg',
+    hasActiveToken: true,
+    remoteStatusKnown: true,
+    activeEmail: 'alice@gmail.com',
+    activeTierName: 'Google AI Pro',
+    activeProfileId: 'alice@gmail.com',
+    currentUnsaved: false,
+    profiles: [
+      { id: 'alice@gmail.com', email: 'alice@gmail.com', label: 'Alice', tierName: 'Google AI Pro', isActive: true, vaultPresent: true },
+      { id: 'bob@gmail.com', email: 'bob@gmail.com', label: 'Bob Ultra', tierName: 'Google AI Ultra 20x', isActive: false, vaultPresent: true },
+    ],
+    lastColdResult: {
+      ok: true,
+      action: 'ssh-switch',
+      hostId: '0123456789ab',
+      label: 'devbox-sg',
+      switchedTo: { id: 'alice@gmail.com', email: 'alice@gmail.com', label: 'Alice' },
+      completedAt: new Date().toISOString(),
+    },
+  };
+  const switchCalls = [];
+
+  const sandbox = {
+    __AGContextMeterRemote: { kind: 'ssh', hostId: '0123456789ab', label: 'devbox-sg' },
+    location: { protocol: 'https:', hostname: '127.0.0.1', pathname: '/' },
+    document: fakeDoc,
+    navigator: { platform: 'MacIntel' },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    innerWidth: 1280,
+    innerHeight: 800,
+    outerWidth: 1280,
+    addEventListener() {},
+    removeEventListener() {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    AbortController,
+    Date,
+    Math,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Promise,
+    JSON,
+    console,
+    contextMeterAPI: {
+      getSettings: async () => ({ ok: true, uiPreferences: {} }),
+      getTokenHistory: async () => ({
+        ok: true,
+        data: {
+          updatedAt: '2026-12-01 01:00:00',
+          firstUseDate: '2026-11-20',
+          summary: { grandTotalTokens: 1000, todayTokens: 1000, monthTokens: 1000, yearTokens: 1000, totalConversations: 1, activeDaysCount: 1 },
+          dailyMap: {},
+          dailyMapBySource: { all: {}, desktop: {}, cli: {} },
+          planStatus: { status: 'identified', email: 'alice@gmail.com', tierName: 'Google AI Pro' },
+          rawPlanStatus: { status: 'identified', email: 'alice@gmail.com', tierName: 'Google AI Pro' },
+          cascadeModelConfigs: [],
+          speedRecords: [],
+        },
+      }),
+      getAccountsStatus: async () => nextAccountsReply,
+      switchAccount: async (payload) => {
+        switchCalls.push(payload);
+        return {
+          ok: true,
+          supported: true,
+          scope: 'ssh',
+          remoteSwitching: true,
+          hostId: '0123456789ab',
+          hostLabel: 'devbox-sg',
+          targetProfile: { id: payload.targetId, email: payload.targetId, label: 'Bob Ultra' },
+        };
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
+  vm.runInNewContext(`${coreSrc}\n${rendererSrc}`, sandbox, { filename: 'meter-renderer-ssh-accounts-test.js' });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  const api = sandbox.__AGContextMeter;
+  api.openAccountsPopoverForTest();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  const snap1 = api.getAccountsUiSnapshotForTest();
+  assert.equal(snap1.available, true);
+  assert.equal(snap1.isRemote, true);
+  assert.equal(snap1.hostLabel, 'devbox-sg');
+  assert.equal(snap1.titleText, '远端账号切换');
+  assert.equal(snap1.hostPillText, 'devbox-sg');
+  assert.equal(snap1.currentEmailText, 'alice@gmail.com');
+  assert.equal(snap1.saveBtnHidden, true, 'SSH must hide Save Current button');
+  assert.equal(snap1.addBtnHidden, true, 'SSH must hide Add Account button');
+  assert.equal(snap1.settingsSaveBtnHidden, true, 'SSH Settings card must hide Save button');
+  assert.equal(snap1.settingsAddBtnHidden, true, 'SSH Settings card must hide Add button');
+  assert.equal(snap1.rowCount, 2);
+  assert.equal(snap1.miniActionBtnCount, 0, 'SSH must hide rename and delete buttons on rows');
+  assert.equal(snap1.statusHidden, false);
+  assert.match(snap1.statusText, /devbox-sg/);
+  assert.match(snap1.statusText, /Alice/);
+
+  // Signed-out remote shows SSH login fallback pill when quota card is hidden
+  nextAccountsReply = {
+    ...nextAccountsReply,
+    hasActiveToken: false,
+    activeEmail: null,
+    activeProfileId: null,
+    lastColdResult: null,
+    profiles: nextAccountsReply.profiles.map((p) => ({ ...p, isActive: false })),
+  };
+  await api.refreshAccountsStatusForTest({ silent: true });
+  const snapSignedOut = api.getAccountsUiSnapshotForTest();
+  assert.equal(snapSignedOut.loginPillVisible, true);
+  assert.equal(snapSignedOut.loginPillText, '切换远端账号');
+  assert.equal(snapSignedOut.currentEmailText, '远端当前未登录');
+
+  // Clicking row 2 opens SSH switch confirmation, clicking confirm triggers switchAccount -> remoteSwitching status
+  const listEl = byId.get('acc-list');
+  const bobRow = listEl.children[1];
+  bobRow.dispatch('click');
+  assert.equal(api.getAccountsUiSnapshotForTest().pendingSwitchId, 'bob@gmail.com');
+  assert.match(byId.get('acc-switch-confirm-text').textContent, /devbox-sg/);
+  assert.match(byId.get('acc-switch-confirm-text').textContent, /Bob Ultra/);
+
+  byId.get('acc-btn-switch-go').dispatch('click');
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(switchCalls.length, 1);
+  assert.equal(switchCalls[0].targetId, 'bob@gmail.com');
+  const snapSwitching = api.getAccountsUiSnapshotForTest();
+  assert.equal(snapSwitching.busy, true);
+  assert.match(snapSwitching.statusText, /devbox-sg/);
+  assert.match(snapSwitching.statusText, /Bob Ultra/);
+
+  // Switching panel language updates SSH labels immediately
+  await api.setPanelLanguage('en', { persist: false });
+  assert.equal(api.getAccountsUiSnapshotForTest().titleText, 'Remote Account Switch');
+
+  api.dispose();
+});

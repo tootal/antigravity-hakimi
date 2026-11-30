@@ -1187,6 +1187,7 @@
         const nextEmailNorm = String(nextPlanEmail || '').trim().toLowerCase();
         if (
           (nextEmailNorm && nextEmailNorm !== activeEmailNorm) ||
+          (accountsState.scope === 'ssh' && (nextEmailNorm !== activeEmailNorm || accountsState.remoteStatusKnown === false)) ||
           accountsState.keychainLiveMismatch === true ||
           (typeof accountsPopoverOpen !== 'undefined' && accountsPopoverOpen)
         ) {

@@ -17,16 +17,20 @@ const {
   recordModelCalls,
   markConversationTurnCompleted,
   invalidateLocalAccountCaches,
+  invalidateRemoteAccountCaches,
   flushPricingLedger,
   getPluginSettings,
   savePluginSettings
 } = require('./meter-collector');
-const { isValidExternalUrl } = require('./meter-core');
+const { isValidExternalUrl, parseUserPlanStatus } = require('./meter-core');
 const {
   getRemoteBackendForSender,
   getRemoteBackendForWindow,
   getRemoteSession,
   createRemoteSessionRequester,
+  isRemoteAccountSwitchInFlight,
+  readRemoteSwitchResult,
+  prepareRemoteHostAccountSwitch,
 } = require('./meter-ssh');
 
 let cachedMeterBundle = null;
@@ -479,41 +483,24 @@ function registerIpcOnce() {
   ipcMain.handle('context-meter:modules-status', handleModulesStatus);
   ipcMain.handle('context-meter:toggle-module', handleToggleModule);
 
-  const rejectIfRemoteAccountSender = (event) => {
+  const rejectIfRemoteAccountMutationSender = (event) => {
     const url = isLocalMainFrameSender(event);
     if (!url) throw new Error('仅允许本机主聊天窗口');
     if (getRemoteBackendForSender(event?.sender)) {
-      return { ok: false, supported: false, error: 'SSH 远端窗口不支持本机钥匙串账号切换' };
+      return {
+        ok: false,
+        supported: true,
+        scope: 'ssh',
+        error: 'SSH 远端窗口仅支持选择本机已保存账号进行切换，请在本地桌面窗口管理账号快照',
+      };
     }
     return null;
   };
 
-  const triggerColdQuitAfterHandoff = (delayMs = 120) => {
-    const doQuit = () => {
-      try {
-        setAppQuitting(true);
-        if (app && typeof app.quit === 'function') {
-          app.quit();
-        }
-      } catch {}
-    };
-    if (delayMs <= 0) doQuit();
-    else setTimeout(doQuit, delayMs);
-  };
-
-  ipcMain.handle('context-meter:accounts-status', async (event, options) => {
-    const denied = rejectIfRemoteAccountSender(event);
-    if (denied) return denied;
-    try {
-      const { getAccountsStatus } = require('./meter-account-switcher');
-      return getAccountsStatus(options && typeof options === 'object' ? options : {});
-    } catch (e) {
-      return { ok: false, error: e.message };
-    }
-  });
+  ipcMain.handle('context-meter:accounts-status', (event, options) => handleAccountsStatus(event, options));
 
   ipcMain.handle('context-meter:accounts-save-current', async (event, payload) => {
-    const denied = rejectIfRemoteAccountSender(event);
+    const denied = rejectIfRemoteAccountMutationSender(event);
     if (denied) return denied;
     try {
       const { saveCurrentAccount } = require('./meter-account-switcher');
@@ -523,29 +510,10 @@ function registerIpcOnce() {
     }
   });
 
-  ipcMain.handle('context-meter:accounts-switch', async (event, payload) => {
-    const denied = rejectIfRemoteAccountSender(event);
-    if (denied) return denied;
-    if (coldAccountSwitchInFlight) {
-      return { ok: false, supported: true, error: '正在执行账号冷切换，请稍候…' };
-    }
-    try {
-      const { startColdSwitchAccount } = require('./meter-account-switcher');
-      const res = startColdSwitchAccount(payload && typeof payload === 'object' ? payload : {});
-      if (res && res.ok && res.coldSwitching) {
-        coldAccountSwitchInFlight = true;
-        try { invalidateLocalAccountCaches(); } catch {}
-        try { flushPricingLedger(); } catch {}
-        triggerColdQuitAfterHandoff(120);
-      }
-      return res;
-    } catch (e) {
-      return { ok: false, error: e.message };
-    }
-  });
+  ipcMain.handle('context-meter:accounts-switch', (event, payload) => handleAccountsSwitch(event, payload));
 
   ipcMain.handle('context-meter:accounts-prepare-add', async (event, payload) => {
-    const denied = rejectIfRemoteAccountSender(event);
+    const denied = rejectIfRemoteAccountMutationSender(event);
     if (denied) return denied;
     if (coldAccountSwitchInFlight) {
       return { ok: false, supported: true, error: '正在执行账号冷切换，请稍候…' };
@@ -566,7 +534,7 @@ function registerIpcOnce() {
   });
 
   ipcMain.handle('context-meter:accounts-rename', async (event, payload) => {
-    const denied = rejectIfRemoteAccountSender(event);
+    const denied = rejectIfRemoteAccountMutationSender(event);
     if (denied) return denied;
     try {
       const { renameAccount } = require('./meter-account-switcher');
@@ -577,7 +545,7 @@ function registerIpcOnce() {
   });
 
   ipcMain.handle('context-meter:accounts-remove', async (event, payload) => {
-    const denied = rejectIfRemoteAccountSender(event);
+    const denied = rejectIfRemoteAccountMutationSender(event);
     if (denied) return denied;
     try {
       const { removeAccount } = require('./meter-account-switcher');
@@ -1237,9 +1205,262 @@ async function handleForkSession(event, cascadeId, options = {}, deps = {}) {
   }
 }
 
+function triggerColdQuitAfterHandoff(delayMs = 120) {
+  const doQuit = () => {
+    try {
+      setAppQuitting(true);
+      if (app && typeof app.quit === 'function') {
+        app.quit();
+      }
+    } catch {}
+  };
+  if (delayMs <= 0) doQuit();
+  else setTimeout(doQuit, delayMs);
+}
+
+async function probeRemoteAccountIdentity(sender, remote, expectedOrigin, fallbackHint = {}, deps = {}) {
+  const getSess = deps.getRemoteSession || getRemoteSession;
+  const createReq = deps.createRemoteSessionRequester || createRemoteSessionRequester;
+  const fallbackEmail = typeof fallbackHint?.currentEmail === 'string' ? fallbackHint.currentEmail.trim() : '';
+  const fallbackTier = typeof fallbackHint?.currentTierName === 'string' ? fallbackHint.currentTierName.trim() : '';
+
+  const sessionInfo = getSess(remote?.hostId);
+  if (!sessionInfo || !sessionInfo.csrfToken) {
+    return {
+      known: Boolean(fallbackEmail),
+      signedIn: Boolean(fallbackEmail),
+      email: fallbackEmail,
+      tierName: fallbackTier,
+    };
+  }
+
+  let requester;
+  try {
+    requester = createReq(sender, sessionInfo, expectedOrigin);
+  } catch {
+    return {
+      known: Boolean(fallbackEmail),
+      signedIn: Boolean(fallbackEmail),
+      email: fallbackEmail,
+      tierName: fallbackTier,
+    };
+  }
+
+  let gotUserStatus = false;
+  try {
+    const res = await requester.call('GetUserStatus', {});
+    gotUserStatus = true;
+    const parsed = parseUserPlanStatus(res);
+    const liveEmail = typeof parsed?.email === 'string' ? parsed.email.trim() : '';
+    const liveTier = parsed?.status === 'identified' && parsed?.tierName ? String(parsed.tierName).trim() : '';
+    if (liveEmail) {
+      return { known: true, signedIn: true, email: liveEmail, tierName: liveTier };
+    }
+  } catch (err) {
+    const msg = String(err?.message || '');
+    if (/\b401\b|unauthenticated|not\s+logged\s+in|no\s+auth|signed\s*out/i.test(msg)) {
+      return { known: true, signedIn: false, email: '', tierName: '' };
+    }
+  }
+
+  try {
+    const authRes = await requester.call('GetAuthStatus', {});
+    const authEmail = String(
+      authRes?.email ||
+      authRes?.userEmail ||
+      authRes?.user?.email ||
+      authRes?.authStatus?.email ||
+      ''
+    ).trim();
+    const explicitSignedOut =
+      authRes?.isAuthenticated === false ||
+      authRes?.authenticated === false ||
+      authRes?.hasToken === false ||
+      /UNAUTHENTICATED|SIGNED_OUT|NOT_LOGGED_IN/i.test(String(authRes?.status || authRes?.state || ''));
+    if (authEmail) {
+      return { known: true, signedIn: true, email: authEmail, tierName: fallbackTier };
+    }
+    if (explicitSignedOut) {
+      return { known: true, signedIn: false, email: '', tierName: '' };
+    }
+  } catch {}
+
+  try {
+    const hasRes = await requester.call('HasAuthToken', {});
+    if (hasRes && typeof hasRes === 'object') {
+      const hasFlag = typeof hasRes.hasAuthToken === 'boolean'
+        ? hasRes.hasAuthToken
+        : (typeof hasRes.hasToken === 'boolean' ? hasRes.hasToken : null);
+      if (hasFlag !== null) {
+        return {
+          known: true,
+          signedIn: hasFlag,
+          email: hasFlag ? fallbackEmail : '',
+          tierName: hasFlag ? fallbackTier : '',
+        };
+      }
+    }
+  } catch {}
+
+  if (gotUserStatus) {
+    return { known: true, signedIn: false, email: '', tierName: '' };
+  }
+  return {
+    known: Boolean(fallbackEmail),
+    signedIn: Boolean(fallbackEmail),
+    email: fallbackEmail,
+    tierName: fallbackTier,
+  };
+}
+
+async function handleAccountsStatus(event, options = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+
+  const opts = options && typeof options === 'object' ? options : {};
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  const remote = getRemote(event?.sender);
+  const switcherMod = deps.switcher || require('./meter-account-switcher');
+
+  try {
+    if (remote) {
+      const probe = typeof deps.probeRemoteAccountIdentity === 'function'
+        ? await deps.probeRemoteAccountIdentity(event?.sender, remote, url.origin, opts)
+        : await probeRemoteAccountIdentity(event?.sender, remote, url.origin, opts, deps);
+      const readLast = deps.readRemoteSwitchResult || readRemoteSwitchResult;
+      const inFlightCheck = deps.isRemoteAccountSwitchInFlight || isRemoteAccountSwitchInFlight;
+      const lastColdResult = readLast(remote.hostId, { consume: opts.consumeLastResult === true });
+      return switcherMod.getRemoteAccountsStatus({
+        ...opts,
+        remoteHostId: remote.hostId,
+        remoteLabel: remote.label || remote.hostId,
+        currentEmail: probe.email,
+        currentTierName: probe.tierName,
+        remoteSignedIn: probe.signedIn,
+        remoteStatusKnown: probe.known,
+        remoteSwitchInFlight: inFlightCheck(remote.hostId),
+        lastColdResult,
+      });
+    }
+    return switcherMod.getAccountsStatus(opts);
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+async function handleAccountsSwitch(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+
+  const req = payload && typeof payload === 'object' ? payload : {};
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  const remote = getRemote(event?.sender);
+  const switcherMod = deps.switcher || require('./meter-account-switcher');
+
+  if (remote) {
+    try {
+      const probe = typeof deps.probeRemoteAccountIdentity === 'function'
+        ? await deps.probeRemoteAccountIdentity(event?.sender, remote, url.origin, req)
+        : await probeRemoteAccountIdentity(event?.sender, remote, url.origin, req, deps);
+      const prep = switcherMod.prepareRemoteSwitchAccountPayload(
+        {
+          targetId: req.targetId || req.id,
+          currentEmail: probe.email,
+        },
+        deps.switcherOptions || {}
+      );
+      if (!prep || !prep.ok) {
+        return prep || { ok: false, supported: true, error: '准备远端账号切换失败' };
+      }
+
+      const resolveWin = deps.resolveTargetWindow || resolveTargetWindow;
+      const prepareSwitch = deps.prepareRemoteHostAccountSwitch || prepareRemoteHostAccountSwitch;
+      const invalidateRemote = deps.invalidateRemoteAccountCaches || invalidateRemoteAccountCaches;
+      const userDataDir = deps.userDataDir || (() => {
+        try { return app && typeof app.getPath === 'function' ? app.getPath('userData') : undefined; } catch { return undefined; }
+      })();
+
+      const handle = prepareSwitch({
+        hostId: remote.hostId,
+        win: resolveWin(event?.sender),
+        targetProfile: prep.targetProfile,
+        tokenJsonB64: prep.tokenJsonB64,
+        tokenFingerprint: prep.tokenFingerprint,
+        onBeforeRestart: () => {
+          try {
+            switcherMod.syncRemoteHostOnboardingStorage(remote.hostId, prep.onboardingTarget, {
+              ...(userDataDir ? { userDataDir } : {}),
+            });
+          } catch {}
+          try { invalidateRemote(remote.hostId); } catch {}
+        },
+        onSuccess: () => {
+          try { switcherMod.touchProfileLastUsed(prep.targetProfile.id, deps.switcherOptions || {}); } catch {}
+          try { invalidateRemote(remote.hostId); } catch {}
+        },
+      });
+      if (!handle || !handle.ok) {
+        return handle || { ok: false, supported: true, error: '发起远端账号切换失败' };
+      }
+
+      const delayMs = Number.isFinite(Number(deps.restartDelayMs)) ? Number(deps.restartDelayMs) : 80;
+      const runNow = () => {
+        void handle.runRestart().catch(() => {});
+      };
+      if (delayMs <= 0) {
+        runNow();
+      } else {
+        setTimeout(runNow, delayMs);
+      }
+
+      return {
+        ok: true,
+        supported: true,
+        scope: 'ssh',
+        remoteSwitching: true,
+        hostId: handle.hostId,
+        hostLabel: handle.hostLabel,
+        targetProfile: handle.targetProfile,
+      };
+    } catch (e) {
+      return { ok: false, error: e.message };
+    }
+  }
+
+  if (coldAccountSwitchInFlight) {
+    return { ok: false, supported: true, error: '正在执行账号冷切换，请稍候…' };
+  }
+  try {
+    const res = switcherMod.startColdSwitchAccount(req, deps.switcherOptions || {});
+    if (res && res.ok && res.coldSwitching) {
+      coldAccountSwitchInFlight = true;
+      try { invalidateLocalAccountCaches(); } catch {}
+      try { flushPricingLedger(); } catch {}
+      const triggerQuit = deps.triggerColdQuitAfterHandoff || triggerColdQuitAfterHandoff;
+      triggerQuit(120);
+    }
+    return res;
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 exports.handleModulesStatus = handleModulesStatus;
 exports.handleToggleModule = handleToggleModule;
 exports.handleRestartHost = handleRestartHost;
+exports.probeRemoteAccountIdentity = probeRemoteAccountIdentity;
+exports.handleAccountsStatus = handleAccountsStatus;
+exports.handleAccountsSwitch = handleAccountsSwitch;
 exports.buildForkConversationRequest = buildForkConversationRequest;
 exports.buildForkedConversationTitle = buildForkedConversationTitle;
 exports.handleForkSession = handleForkSession;

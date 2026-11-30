@@ -545,3 +545,407 @@ test('Stage 2 SSH session registry, session-routed requester, and remote collect
   assert.equal(sshMod.forgetRemoteSession('ssh:devbox-sg'), true);
   assert.equal(sshMod.getRemoteSession('ssh:devbox-sg'), null);
 });
+
+test('decorateBootstrapScript injects one-shot remote account swap hook, passes POSIX sh execution with 0600 atomicity, and blocks running remote agy CLI', () => {
+  const sampleBootstrap = [
+    '#!/bin/sh',
+    'set -eu',
+    'agy_root="${TEST_AGY_ROOT}"',
+    'agy_bindir="${agy_root}/bin"',
+    'agy_bin="${agy_bindir}/language_server"',
+    'agy_datadir="${agy_root}/data"',
+    'agy_daemon="${agy_root}/daemon"',
+    'agy_disc="${agy_root}/disc"',
+    'agy_serverpath=""',
+    'agy_rep_pid=""',
+    'agy_attach_only=0',
+    'agy_fail() { printf "%s:%s\\n" "$1" "$2" >&2; exit 42; }',
+    'agy_read_disc() { return 1; }',
+    'agy_is_ls_pid() { return 1; }',
+    'agy_install() { :; }',
+    'agy_stop() { touch "${TEST_AGY_ROOT}/stopped.flag"; }',
+    'agy_start() {',
+    '  printf "FORCE=%s|SCRUB=%s\\n" "${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-}" "${hakimi_tok_b64:-}" > "${TEST_AGY_ROOT}/started.env"',
+    '}',
+    'agy_check_paths() { :; }',
+    'agy_prepare() { :; }',
+    'agy_run() { agy_check_paths; agy_stop; agy_start; }',
+    'agy_main() { agy_run; }',
+    'agy_main; exit $?',
+    '',
+  ].join('\n');
+
+  const secretObj = {
+    token: {
+      access_token: 'ya29.super-secret-access-token',
+      refresh_token: '1//0g-super-secret-refresh-token',
+      token_type: 'Bearer',
+    },
+    id_token_email: 'remote-target@gmail.com',
+  };
+  const secretJson = JSON.stringify(secretObj);
+  const secretB64 = Buffer.from(secretJson, 'utf8').toString('base64');
+
+  // 1. Missing agy_start() anchor throws instead of silently skipping swap
+  const badStaged = sshMod.stagePendingRemoteAccountSwap({
+    hostId: 'aaaa1111bbbb',
+    label: 'devbox-bad',
+    tokenJsonB64: secretB64,
+    tokenFingerprint: 'deadbeef0001',
+    targetId: 'remote-target@gmail.com',
+    targetEmail: 'remote-target@gmail.com',
+  });
+  assert.throws(
+    () => sshMod.decorateBootstrapScript('#!/bin/sh\nagy_main; exit $?\n', {
+      displace: { kind: 'replace', server: { version: '2.36.0', pid: 10 }, hakimiSwapId: badStaged.swapId },
+    }),
+    /agy_start/
+  );
+
+  // 2. Stage & decorate once: strictly one-shot consumption
+  const staged = sshMod.stagePendingRemoteAccountSwap({
+    hostId: '0123456789ab',
+    label: 'devbox-sg',
+    tokenJsonB64: secretB64,
+    tokenFingerprint: 'cafe1234beef',
+    targetId: 'remote-target@gmail.com',
+    targetEmail: 'remote-target@gmail.com',
+  });
+  const decorated = sshMod.decorateBootstrapScript(sampleBootstrap, {
+    displace: { kind: 'replace', server: { version: '2.36.0', pid: 12345 }, hakimiSwapId: staged.swapId },
+  });
+  assert.ok(decorated.includes('hakimi_write_remote_token()'));
+  assert.ok(decorated.includes('hakimi_orig_agy_start() {'));
+  assert.ok(decorated.includes('AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1'));
+  const shSyntax = spawnSync('/bin/sh', ['-n'], { input: decorated, encoding: 'utf8' });
+  assert.equal(shSyntax.status, 0, `swap hook POSIX sh -n failed: ${shSyntax.stderr}`);
+
+  // Second call with same swapId must NOT inject token (already consumed)
+  const secondDecorated = sshMod.decorateBootstrapScript(sampleBootstrap, {
+    displace: { kind: 'replace', server: { version: '2.36.0', pid: 12345 }, hakimiSwapId: staged.swapId },
+  });
+  assert.equal(secondDecorated.includes('hakimi_write_remote_token()'), false);
+  assert.equal(secondDecorated.includes(secretB64), false);
+
+  // 3. Real /bin/sh execution — happy path
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-ssh-swap-sh-'));
+  try {
+    const homeDir = path.join(tmp, 'home');
+    const xdgDir = path.join(tmp, 'xdg');
+    const agyRoot = path.join(tmp, 'agy-root');
+    const procRoot = path.join(tmp, 'proc');
+    fs.mkdirSync(path.join(homeDir, '.gemini', 'cache'), { recursive: true });
+    fs.mkdirSync(path.join(xdgDir, 'Antigravity'), { recursive: true });
+    fs.mkdirSync(path.join(agyRoot, 'data'), { recursive: true });
+    fs.mkdirSync(path.join(procRoot, '1001'), { recursive: true });
+    // Unrelated normal process in fake /proc
+    fs.writeFileSync(path.join(procRoot, '1001', 'cmdline'), '/bin/bash\0-l\0');
+    // Pre-existing remote residue that must be cleared on swap
+    const scopePath = path.join(xdgDir, 'Antigravity', 'credential-user-scope');
+    const keyringFlagPath = path.join(homeDir, '.gemini', 'cache', 'antigravity-keyring-unavailable');
+    fs.writeFileSync(scopePath, 'old-scope');
+    fs.writeFileSync(keyringFlagPath, '1');
+
+    const runOk = spawnSync('/bin/sh', [], {
+      input: decorated,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: homeDir,
+        XDG_CONFIG_HOME: xdgDir,
+        TEST_AGY_ROOT: agyRoot,
+        HAKIMI_TEST_PROC_ROOT: procRoot,
+      },
+    });
+    assert.equal(runOk.status, 0, `swap script failed: stderr=${runOk.stderr}`);
+    assert.equal(runOk.stdout, '', 'bootstrap swap hook must NEVER write to stdout');
+
+    const tokPath = path.join(homeDir, '.gemini', 'jetski-standalone-oauth-token');
+    assert.equal(fs.existsSync(tokPath), true);
+    assert.equal(fs.readFileSync(tokPath, 'utf8'), secretJson);
+    assert.equal(fs.statSync(tokPath).mode & 0o777, 0o600, 'remote token file must be 0600');
+    assert.equal(fs.existsSync(scopePath), false, 'credential-user-scope should be removed');
+    assert.equal(fs.existsSync(keyringFlagPath), false, 'antigravity-keyring-unavailable should be removed');
+    assert.equal(fs.readFileSync(path.join(agyRoot, 'started.env'), 'utf8').trim(), 'FORCE=1|SCRUB=');
+
+    const logText = fs.readFileSync(path.join(agyRoot, 'data', 'hakimi-patch.log'), 'utf8');
+    assert.ok(logText.includes('cafe1234beef'), 'patch log should record non-sensitive fingerprint');
+    assert.equal(logText.includes('super-secret-refresh-token'), false, 'patch log must never leak token');
+    assert.equal(logText.includes(secretB64), false, 'patch log must never leak base64 payload');
+
+    // 4. Real /bin/sh execution — remote agy CLI running blocks BEFORE agy_stop & preserves old token
+    const prevTokenContent = '{"existing":"keep-intact"}';
+    fs.writeFileSync(tokPath, prevTokenContent, { mode: 0o600 });
+    fs.rmSync(path.join(agyRoot, 'stopped.flag'), { force: true });
+    fs.rmSync(path.join(agyRoot, 'started.env'), { force: true });
+    fs.mkdirSync(path.join(procRoot, '4242'), { recursive: true });
+    fs.writeFileSync(
+      path.join(procRoot, '4242', 'cmdline'),
+      '/home/dev/.antigravity/language_server\0--app_data_dir\0antigravity-cli\0'
+    );
+
+    const staged2 = sshMod.stagePendingRemoteAccountSwap({
+      hostId: '0123456789ab',
+      label: 'devbox-sg',
+      tokenJsonB64: secretB64,
+      tokenFingerprint: 'cafe1234beef',
+      targetId: 'remote-target@gmail.com',
+      targetEmail: 'remote-target@gmail.com',
+    });
+    const decorated2 = sshMod.decorateBootstrapScript(sampleBootstrap, {
+      displace: { kind: 'replace', server: { version: '2.36.0', pid: 12345 }, hakimiSwapId: staged2.swapId },
+    });
+    const runBlocked = spawnSync('/bin/sh', [], {
+      input: decorated2,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: homeDir,
+        XDG_CONFIG_HOME: xdgDir,
+        TEST_AGY_ROOT: agyRoot,
+        HAKIMI_TEST_PROC_ROOT: procRoot,
+      },
+    });
+    assert.notEqual(runBlocked.status, 0);
+    assert.equal(runBlocked.stdout, '', 'blocked hook must still emit zero stdout');
+    assert.match(runBlocked.stderr, /HAKIMI_REMOTE_AGY_CLI_RUNNING:4242/);
+    assert.equal(fs.existsSync(path.join(agyRoot, 'stopped.flag')), false, 'must fail before agy_stop');
+    assert.equal(fs.existsSync(path.join(agyRoot, 'started.env')), false, 'must not start new LS');
+    assert.equal(fs.readFileSync(tokPath, 'utf8'), prevTokenContent, 'existing remote token must stay untouched');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('prepareRemoteHostAccountSwitch orchestrates restart, concurrency guard, agy CLI reattach, and same-PID detection', async () => {
+  const hostId = 'abcd1234ef56';
+  const tokenJsonB64 = Buffer.from(
+    JSON.stringify({ token: { refresh_token: 'rt-ssh-orch' }, id_token_email: 'bob@gmail.com' }),
+    'utf8'
+  ).toString('base64');
+
+  const events = [];
+  const fakeWin = { isDestroyed: () => false, once() {} };
+  const entry = {
+    hostId,
+    label: 'devbox-sg',
+    configFile: '/Users/dev/.ssh/config',
+    disposed: false,
+    connection: { dispose: () => { events.push('dispose-old'); return Promise.resolve(); } },
+    session: {
+      url: 'https://127.0.0.1:22401/',
+      discovery: { pid: 51995, lsVersion: '2.36.0', csrfToken: 'tok-old' },
+    },
+  };
+
+  let connectOnceImpl = null;
+  const mockManager = {
+    hosts: new Map([[hostId, entry]]),
+    watchedParents: new Set(),
+    closingWindows: new Set(),
+    trackDisposal() { events.push('track-disposal'); },
+    showPage(_e, state) { events.push(`showPage:${state.state}`); },
+    afterConnect() { events.push('afterConnect'); },
+    reconnect: async (hid, label, cfg, win) => {
+      events.push(`reconnect:${hid}:${label}:${Boolean(win)}:${cfg}`);
+    },
+    connectOnce: async (e, attachOnly, promptParents, displace) => {
+      events.push(`connectOnce:${attachOnly}:${displace?.kind}:${displace?.server?.pid}`);
+      return await connectOnceImpl(e, attachOnly, promptParents, displace);
+    },
+  };
+
+  sshMod.recordRemoteSession(entry, entry.session, mockManager);
+  assert.equal(sshMod.getRemoteManagerForHost(hostId), mockManager);
+  assert.equal(sshMod.getRemoteEntryForHost(hostId), entry);
+
+  // 1. Happy path + concurrent in-flight lock
+  const targetProfile = { id: 'bob@gmail.com', email: 'bob@gmail.com', label: 'Bob Pro' };
+  const prep1 = sshMod.prepareRemoteHostAccountSwitch({
+    hostId,
+    win: fakeWin,
+    targetProfile,
+    tokenJsonB64,
+    tokenFingerprint: 'f1f2f3f4',
+    onBeforeRestart: () => events.push('onBeforeRestart'),
+    onSuccess: () => events.push('onSuccess'),
+  });
+  assert.equal(prep1.ok, true);
+  assert.equal(sshMod.isRemoteAccountSwitchInFlight(hostId), true);
+
+  // Concurrent request must be rejected while first switch is in flight
+  const concurrent = sshMod.prepareRemoteHostAccountSwitch({
+    hostId,
+    win: fakeWin,
+    targetProfile,
+    tokenJsonB64,
+    tokenFingerprint: 'f1f2f3f4',
+  });
+  assert.equal(concurrent.ok, false);
+  assert.match(concurrent.error, /正在切换/);
+
+  connectOnceImpl = async (e, _attach, _parents, displace) => {
+    assert.ok(displace?.hakimiSwapId);
+    // Simulate SshConnection calling buildBootstrapScript -> decorateBootstrapScript
+    const out = sshMod.decorateBootstrapScript('#!/bin/sh\nagy_start() { :; }\nagy_main; exit $?\n', { displace });
+    assert.ok(out.includes('hakimi_write_remote_token()'));
+    const nextSession = {
+      url: 'https://127.0.0.1:22402/',
+      discovery: { pid: 61001, lsVersion: '2.36.0', csrfToken: 'tok-new' },
+    };
+    e.session = nextSession;
+    e.connection = { dispose: () => Promise.resolve() };
+    return nextSession;
+  };
+
+  const res1 = await prep1.runRestart();
+  assert.equal(res1.ok, true);
+  assert.equal(res1.newPid, 61001);
+  assert.equal(sshMod.isRemoteAccountSwitchInFlight(hostId), false);
+  assert.deepEqual(events, [
+    'onBeforeRestart',
+    'dispose-old',
+    'track-disposal',
+    'showPage:restarting',
+    'connectOnce:false:replace:51995',
+    'onSuccess',
+    'afterConnect',
+  ]);
+
+  const recordedOk = sshMod.readRemoteSwitchResult(hostId, { consume: true });
+  assert.equal(recordedOk.ok, true);
+  assert.equal(recordedOk.action, 'ssh-switch');
+  assert.equal(recordedOk.switchedTo.email, 'bob@gmail.com');
+  assert.equal(sshMod.readRemoteSwitchResult(hostId), null, 'consumed switch result should be cleared');
+
+  // 2. Failure path: HAKIMI_REMOTE_AGY_CLI_RUNNING -> cancels swap & auto-reattaches untouched LS
+  events.length = 0;
+  const prep2 = sshMod.prepareRemoteHostAccountSwitch({
+    hostId,
+    win: fakeWin,
+    targetProfile,
+    tokenJsonB64,
+    tokenFingerprint: 'f1f2f3f4',
+  });
+  assert.equal(prep2.ok, true);
+  connectOnceImpl = async () => {
+    throw new Error('INSTALL_FAILED: HAKIMI_REMOTE_AGY_CLI_RUNNING:4242');
+  };
+  const res2 = await prep2.runRestart();
+  assert.equal(res2.ok, false);
+  assert.equal(res2.code, 'REMOTE_AGY_CLI_RUNNING');
+  assert.match(res2.error, /4242/);
+  assert.ok(events.some((ev) => ev.startsWith(`reconnect:${hostId}:devbox-sg:true:`)));
+  assert.equal(sshMod.isRemoteAccountSwitchInFlight(hostId), false);
+  const recordedBlocked = sshMod.readRemoteSwitchResult(hostId, { consume: true });
+  assert.equal(recordedBlocked.ok, false);
+  assert.equal(recordedBlocked.code, 'REMOTE_AGY_CLI_RUNNING');
+
+  // 3. Failure path: same PID returned (old server not replaced)
+  entry.session = {
+    url: 'https://127.0.0.1:22402/',
+    discovery: { pid: 61001, lsVersion: '2.36.0', csrfToken: 'tok-new' },
+  };
+  entry.connection = { dispose: () => Promise.resolve() };
+  const prep3 = sshMod.prepareRemoteHostAccountSwitch({
+    hostId,
+    win: fakeWin,
+    targetProfile,
+    tokenJsonB64,
+    tokenFingerprint: 'f1f2f3f4',
+  });
+  assert.equal(prep3.ok, true);
+  connectOnceImpl = async (e, _attach, _parents, displace) => {
+    sshMod.decorateBootstrapScript('#!/bin/sh\nagy_start() { :; }\nagy_main; exit $?\n', { displace });
+    const samePidSession = {
+      url: 'https://127.0.0.1:22402/',
+      discovery: { pid: 61001, lsVersion: '2.36.0', csrfToken: 'tok-new' },
+    };
+    e.session = samePidSession;
+    return samePidSession;
+  };
+  const res3 = await prep3.runRestart();
+  assert.equal(res3.ok, false);
+  assert.equal(res3.code, 'REMOTE_SERVER_NOT_REPLACED');
+  assert.equal(sshMod.readRemoteSwitchResult(hostId, { consume: true }).code, 'REMOTE_SERVER_NOT_REPLACED');
+
+  sshMod.forgetRemoteSession(hostId);
+});
+
+test('meter-collector isolates SSH remote planStatus from local archive and invalidates remote cache on switch', async () => {
+  const tmpAg = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-ssh-iso-'));
+  const emptyCliDir = path.join(tmpAg, 'empty-cli');
+  const hostId = 'fedcba987654';
+  try {
+    fs.writeFileSync(
+      path.join(tmpAg, 'token_usage_archive_v2.json'),
+      JSON.stringify({
+        version: '2.0.0',
+        firstUseDate: '2026-11-01',
+        planStatus: {
+          status: 'identified',
+          tierKey: 'ultra',
+          tierName: 'Google AI Ultra 20x',
+          email: 'local-owner@gmail.com',
+        },
+        dailyMapBySource: { desktop: {}, cli: {}, legacyUnallocated: {} },
+      })
+    );
+
+    // 1. Remote signed out -> MUST NOT leak local-owner@gmail.com
+    const signedOutHist = await collector.collectTokenHistoryAsync({
+      agDir: tmpAg,
+      agCliDir: emptyCliDir,
+      force: true,
+      remoteUserStatusOptions: {
+        remoteHostId: hostId,
+        requestFn: async (method) => {
+          if (method === 'GetUserStatus') return { userStatus: {} };
+          return {};
+        },
+      },
+    });
+    assert.equal(signedOutHist.planStatus.email, null);
+    assert.equal(signedOutHist.planStatus.status, 'unidentified');
+
+    // 2. Remote signed in as remote-a -> cached -> invalidated -> fresh fetch sees remote-b
+    let activeRemoteEmail = 'remote-a@gmail.com';
+    let rpcCount = 0;
+    const reqFn = async (method) => {
+      if (method === 'GetUserStatus') {
+        rpcCount++;
+        return {
+          userStatus: {
+            email: activeRemoteEmail,
+            userTier: { id: 'pro', name: 'Google AI Pro' },
+          },
+        };
+      }
+      return {};
+    };
+
+    const h1 = await collector.collectTokenHistoryAsync({
+      agDir: tmpAg,
+      agCliDir: emptyCliDir,
+      force: true,
+      remoteUserStatusOptions: { remoteHostId: hostId, requestFn: reqFn },
+    });
+    assert.equal(h1.planStatus.email, 'remote-a@gmail.com');
+    assert.equal(rpcCount, 1);
+
+    activeRemoteEmail = 'remote-b@gmail.com';
+    collector.invalidateRemoteAccountCaches(hostId);
+
+    const h2 = await collector.collectTokenHistoryAsync({
+      agDir: tmpAg,
+      agCliDir: emptyCliDir,
+      force: true,
+      remoteUserStatusOptions: { remoteHostId: hostId, requestFn: reqFn },
+    });
+    assert.equal(h2.planStatus.email, 'remote-b@gmail.com');
+    assert.equal(rpcCount, 2);
+  } finally {
+    collector.invalidateRemoteAccountCaches(hostId);
+    fs.rmSync(tmpAg, { recursive: true, force: true });
+  }
+});

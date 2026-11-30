@@ -732,6 +732,38 @@
       'accounts.err.addFail': { 'zh-CN': '发起新增账号冷切换失败', 'zh-TW': '發起新增帳號冷切換失敗', en: 'Failed to prepare new account' },
       'accounts.err.renameFail': { 'zh-CN': '更新账号备注失败', 'zh-TW': '更新帳號備註失敗', en: 'Failed to rename account' },
       'accounts.err.removeFail': { 'zh-CN': '删除账号快照失败', 'zh-TW': '刪除帳號快照失敗', en: 'Failed to remove snapshot' },
+      'accounts.ssh.title': { 'zh-CN': '远端账号切换', 'zh-TW': '遠端帳號切換', en: 'Remote Account Switch' },
+      'accounts.ssh.loginPill': { 'zh-CN': '切换远端账号', 'zh-TW': '切換遠端帳號', en: 'Switch remote account' },
+      'accounts.ssh.settingsTitle': { 'zh-CN': '👤 远端 SSH 账号冷切换（{host}）', 'zh-TW': '👤 遠端 SSH 帳號冷切換（{host}）', en: '👤 Remote SSH Account Switch ({host})' },
+      'accounts.ssh.settingsDesc': {
+        'zh-CN': '从本机 macOS 钥匙串选择已保存账号并安全同步到当前远端 SSH 主机，自动重启远端服务并原地重连（不影响本机桌面端登录态；新增、保存或删除账号快照请在本地桌面窗口操作）。',
+        'zh-TW': '從本機 macOS 鑰匙圈選擇已儲存帳號並安全同步至目前遠端 SSH 主機，自動重啟遠端服務並原地重連（不影響本機桌面端登入態；新增、儲存或刪除帳號快照請在本機桌面視窗操作）。',
+        en: 'Select a locally saved macOS Keychain account to sync to this SSH host, automatically restarting the remote service and reconnecting in place. Your local desktop sign-in is untouched; manage saved snapshots from a local desktop window.'
+      },
+      'accounts.ssh.btnTitle': { 'zh-CN': '远端账号切换（{host}）', 'zh-TW': '遠端帳號切換（{host}）', en: 'Remote account switch ({host})' },
+      'accounts.ssh.btnTitleCount': { 'zh-CN': '远端（{host}）：{email} · 本机已存 {n} 个账号（点击切换）', 'zh-TW': '遠端（{host}）：{email} · 本機已存 {n} 個帳號（點擊切換）', en: 'Remote ({host}): {email} · {n} local saved (click to switch)' },
+      'accounts.ssh.currentLabel': { 'zh-CN': '远端当前登录', 'zh-TW': '遠端目前登入', en: 'Remote active' },
+      'accounts.ssh.savedHeading': { 'zh-CN': '本机已保存账号（钥匙串）', 'zh-TW': '本機已儲存帳號（鑰匙圈）', en: 'Locally saved accounts (Keychain)' },
+      'accounts.ssh.pill.unsavedLocal': { 'zh-CN': '未存本机', 'zh-TW': '未存本機', en: 'Not saved locally' },
+      'accounts.ssh.switchConfirmText': {
+        'zh-CN': '即将重启远端主机「{host}」的 Antigravity 服务并自动原地重连，切换到「{name}」（该远端运行中的 Agent 与终端任务会中断，本机桌面端账号不受影响）。',
+        'zh-TW': '即將重啟遠端主機「{host}」的 Antigravity 服務並自動原地重連，切換至「{name}」（該遠端執行中的 Agent 與終端任務會中斷，本機桌面端帳號不受影響）。',
+        en: 'Restarts the Antigravity server on "{host}" and reconnects in place as "{name}". Running remote agents/terminals on this host will be interrupted; your local desktop account is untouched.'
+      },
+      'accounts.ssh.switchConfirmGo': { 'zh-CN': '确认切换并重连', 'zh-TW': '確認切換並重連', en: 'Switch & Reconnect' },
+      'accounts.ssh.footerNote': { 'zh-CN': 'SSH 远端冷切（{host}）· 仅选本机快照', 'zh-TW': 'SSH 遠端冷切（{host}）· 僅選本機快照', en: 'SSH cold switch ({host}) · Local Vault only' },
+      'accounts.ssh.notSignedIn': { 'zh-CN': '远端当前未登录', 'zh-TW': '遠端目前未登入', en: 'Remote not signed in' },
+      'accounts.ssh.notSignedInSummary': { 'zh-CN': '当前远端主机未登录，可选择本机已保存账号一键切换并重连', 'zh-TW': '目前遠端主機未登入，可選擇本機已儲存帳號一鍵切換並重連', en: 'Remote host is not signed in; pick a locally saved account below to switch and reconnect' },
+      'accounts.ssh.statusUnknown': { 'zh-CN': '暂未读取到远端登录状态', 'zh-TW': '暫未讀取到遠端登入狀態', en: 'Remote sign-in status unavailable' },
+      'accounts.ssh.emptyHint': {
+        'zh-CN': '本机钥匙串暂无已保存账号。请先在本地桌面窗口点击「保存当前」备份账号，再回到 SSH 窗口切换。',
+        'zh-TW': '本機鑰匙圈暫無已儲存帳號。請先在本機桌面視窗點擊「儲存目前」備份帳號，再回到 SSH 視窗切換。',
+        en: 'No locally saved accounts in macOS Keychain yet. Save an account from a local desktop window first, then switch here.'
+      },
+      'accounts.ssh.switching': { 'zh-CN': '正在重启远端主机「{host}」服务并切换至「{name}」，即将自动重连…', 'zh-TW': '正在重啟遠端主機「{host}」服務並切換至「{name}」，即將自動重連…', en: 'Restarting remote service on "{host}" and switching to "{name}"; reconnecting shortly…' },
+      'accounts.ssh.switched': { 'zh-CN': '已切换远端主机「{host}」账号：{name}', 'zh-TW': '已切換遠端主機「{host}」帳號：{name}', en: 'Switched remote host "{host}" to: {name}' },
+      'accounts.ssh.toastSwitched': { 'zh-CN': '已切换远端账号（{host}）：{name}', 'zh-TW': '已切換遠端帳號（{host}）：{name}', en: 'Switched remote ({host}): {name}' },
+      'accounts.ssh.coldFailed': { 'zh-CN': '上次远端账号切换未完成：{err}', 'zh-TW': '上次遠端帳號切換未完成：{err}', en: 'Last remote account switch failed: {err}' },
 
       // 订阅与额度详情
       'plan.detail.toggleOpen': { 'zh-CN': '详情 ▼', 'zh-TW': '詳情 ▼', en: 'Details ▼' },
