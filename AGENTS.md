@@ -89,7 +89,7 @@ npm run unlock:cli
   - `meter-account-switcher.js`：macOS 钥匙串多账号冷切换编排器（仅元数据探测 Vault 存在性、`keychainLiveMismatch` 错配检测与活动账号档位同步、`agy` CLI 并发拦截、释放并拉起独立 helper、账号快照保存/改名/删除）。
   - `meter-main.js` / `local-api.js` / `meter-collector.js` / `meter-core.js` / `meter-storage.js`：主进程 IPC（严格区分本机与 SSH 窗口，含 `context-meter:fork-session` 会话 Fork 路由与 `[Fork]` 自动命名）、本地 API、Token 历史（`TOKEN_HISTORY_CACHE_TTL_MS = 60000` 与归档 `size+mtime` 缓存）与模型额度采集、套餐解析（按 `userTier.id` 区分 `Google AI Ultra 5x` / `20x`）、纯 Token 统计分析与历史存储。
   - `i18n/i18n-runtime.js` & `i18n/zh-CN.json`：桌面端界面全量简体中文运行时（仅作用于本地 Electron DOM，支持简体中文 / 英文切换）。
-- `src/renderer/`：Context Meter 悬浮胶囊、顶栏布局与 `/compact` / `#btn-topbar-upgrade` 按钮、消息级 Time-Travel Fork 按钮与方案 A 交互（`message-fork.js`）、左下角模型额度/Effort/快捷键卡片、多账号冷切换浮层与未登录兜底胶囊、速率对比、纯 Token 热力图与设置面板源码（`template.html`、`styles.css`、`i18n.js`、`colors.js`、`topbar-layout.js`、`dropdown.js`、`model-switcher.js`、`model-quota.js`、`account-switcher.js`、`message-fork.js`、`speed-panel.js`、`settings-panel.js`、`heatmap.js`、`main.js`）。
+- `src/renderer/`：Context Meter 悬浮胶囊、顶栏布局与 `/compact` / `#btn-topbar-upgrade` 按钮、消息级 Time-Travel Fork 按钮与方案 A 交互（`message-fork.js`）、原生模型下拉显示/隐藏管理（`model-visibility.js`）、左下角模型额度/Effort/快捷键卡片、多账号冷切换浮层与未登录兜底胶囊、速率对比、纯 Token 热力图与设置面板源码（`template.html`、`styles.css`、`i18n.js`、`colors.js`、`topbar-layout.js`、`dropdown.js`、`model-switcher.js`、`model-quota.js`、`account-switcher.js`、`message-fork.js`、`model-visibility.js`、`speed-panel.js`、`settings-panel.js`、`heatmap.js`、`main.js`）。
 - `test/`：
   - `hakimi-updater.test.js`：脱离式冷替换 helper 零依赖与 `.prev` 自动回滚、单槽位缓存/Orphan GC、官方极简/完整 YAML 清单与去头重拉、`SHA-512`/Google 验签、零 `api.github.com` 的 GitHub Web 端点祖先判定（Atom / `info/refs` / `compare/*.patch`）、双源状态机与回退、`dist/updater.js` 接管、`checkAppVersionSync()` 三态语义化比较与渲染层 VM DOM 测试。
   - `icon-manager.test.js`：应用内换图标预览（圆角遮罩/原图直出/透明轮廓/`.icns`）、官方路径守卫、APFS 沙盒 `codesign --verify --strict`、多源恢复默认图标（官方包/自动快照/单槽 zip）、冷替换结果隔离与渲染层配置卡片/SSH 隐藏测试。
@@ -99,6 +99,7 @@ npm run unlock:cli
   - `asar-and-pruning.test.js`：语法校验、裁剪符号与零外发请求拦截扫描、DOM 结构与顶栏不变量、Markdown `remark-gfm` 单波浪线修复、热力图惰性渲染与隐藏标签页暂停轮询校验、ASAR 打包/图标替换、官方路径守卫、`doctor` 与重启退出屏障测试。
   - `cli-linux-elf.test.js` / `cli-region-unlock.test.js`：Linux ELF64（`x86-64` PIE & `arm64`）与 Python3 `agy-patch.py` 一致性及 CLI 地区解锁契约测试。
   - `model-quota.test.js`：模型额度分桶解析、左下角侧栏停靠/折叠记忆、Effort 速切、快捷键持久化与轮次后 10 分钟冷却刷新测试。
+  - `model-visibility.test.js`：原生模型下拉框 Show/Hide 编辑态、当前模型锁定、悬停/点击捕获拦截、空分组与重复分隔线折叠、自定义模型与 Best-of-N 边界、`modelNext`/`modelPrev` 过滤、隐藏模型直达预设保留及 `uiPreferences.hiddenModels` 全局跨重启持久化测试。
   - `ssh-remote.test.js`：Linux ELF64 Node + Python3 自适应地区解锁一致性、POSIX `sh -n` 校验、ASAR 往返注入与 SSH 远端采集器隔离测试。
 
 ---
@@ -121,6 +122,7 @@ npm run unlock:cli
    - `#ag-model-quota-host` 与 `#ag-accounts-host` 均为独立 Shadow DOM 宿主，不得嵌套在顶栏 `#ag-context-meter` 内部；左下角额度卡片停靠在左侧栏导航内「设置」页脚正上方。
    - **轻量采集与纯 Token 统计**：本项目只统计**纯 Token 用量**，不新增任何金额/计价估算逻辑；历史看板 52 周热力图保持惰性渲染（`#panel-tokens` 隐藏时仅置脏标记不构建 DOM），`restoreSettingsFromHost()` 仅在启动时调用一次，空闲同步保持 120s 节流且在 `document.hidden === true` 时暂停，采集端保持 `TOKEN_HISTORY_CACHE_TTL_MS = 60000` 与归档 `size+mtime` 缓存。
    - **消息级 Fork 与 Markdown 修复边界**：`src/renderer/message-fork.js` 仅在非 `/btw` 旁路提问、非 Battle 模式且无原生 Fork 按钮的 `[data-testid="cascade-system-message-toolbar"]` 按钮组紧邻「复制」挂载（不向侧边栏注入按钮），通过宿主 React Fiber 读取该轮精确 `stepIndex`（历史轮次步号未确认时绝不误退回 `-1`），经 `context-meter:fork-session` 调用本地 `ForkConversation` / `UpdateConversationAnnotations`（兼容本机与 SSH 窗口，单击当前工作区、`Shift+点击` 新建 Worktree、右键双项菜单）；Markdown `remark-gfm` `singleTilde: false` 预加载钩子仅作用于本地回环主框架（`top === self`），打包后由 `inspectDiskModules().markdownFixReady` 校验。
+   - **原生模型显示/隐藏与快捷键联动边界**：`src/renderer/model-visibility.js` 仅在非 Best-of-N 的 `[data-testid="model-selector-panel"]` 注入控件且全部标记 `translate="no"`（保留原生标题文本节点，不触碰 `View Usage`、套餐锁定区与底部栏）；编辑态在捕获阶段拦截行点击与悬停事件以防误选或弹出 Thinking Effort 子菜单，当前激活模型始终展示且不可隐藏；`uiPreferences.hiddenModels` 全局共享，仅过滤下拉列表与 `switchHostModelStep`（`modelNext`/`modelPrev`）循环，`switchHostModelPreset` 直达预设保持可用。
 4. **macOS Apple Silicon 签名、Inode 缓存与重启黑屏陷阱**
    - 替换/重打包 `app.asar` 后必须同步更新 `Info.plist` 中 `ElectronAsarIntegrity['Resources/app.asar'].hash`（由 `computeAsarHeaderSha256()` 计算），否则 Electron 启动会校验崩溃。
    - 签名参数不可混用：`Contents/Resources/bin/language_server` 需加 `--options runtime --entitlements`；外层 `/Applications/哈基米.app` **绝对不能**加 `--options runtime`（否则 Library Validation 会拒绝加载 Google 签名的 `Electron Framework`）。

@@ -23,9 +23,10 @@
    - **防串号、防误覆盖与零明文落盘**：凭据严格存放于 macOS 系统钥匙串（活动槽位 `("gemini", "antigravity")` ↔ Vault `antigravity-hakimi-accounts`），写入走 `/usr/bin/security -i` stdin 管道，状态刷新仅用不带 `-w` 的元数据探测；写入与匹配以钥匙串凭据内嵌身份为准，检测到当前会话与钥匙串凭据不一致时主动告警并阻止误覆盖他人 Vault 或档位。切换时拦截运行中的 `agy` CLI，清理 `credential-user-scope`、降级 Token 文件与缓存 Mendel 开关，并按账号还原 `agy.onboarding.lastLoginUsername` / `lastLoginIsGcpTos` 以免重复弹出引导确认窗，同时保留 `installation_id` 与共享历史对话。
    - 仅限 macOS 本机窗口生效，Remote SSH 窗口自动隐藏并拦截。
 
-4. **左下角模型额度卡片、Effort 速切与自定义快捷键**
+4. **左下角模型额度卡片、模型显示管理、Effort 速切与自定义快捷键**
    - 独立停靠于左侧栏底部「设置」上方（侧栏收起或手动最小化时自动缩为双/单同心圆环状态点），实时展示当前模型本周额度与可折叠的 5 小时额度，支持一键切换「已用 / 剩余」口径并在每轮对话结束后自动刷新（10 分钟冷却防抖）。
    - 卡片内置当前模型 **Effort 思考档位**速切步进按钮，并配备二级快捷键浮层，支持录制全局组合键以直达指定模型/档位、上下切换模型或调整 Effort。
+   - **原生模型列表显示 / 隐藏**：在原生模型下拉框标题栏注入齿轮按钮进入 `Show / Hide` 编辑态，可按模型开关隐藏不常用项（当前激活模型锁定不可隐藏，支持 `Show all` 一键恢复并自动折叠空分组与重复分隔线）；隐藏名单全局跨重启持久化，同步从 `modelNext` / `modelPrev` 快捷键循环中过滤，已绑定的直达模型预设仍保留可用。
 
 5. **实时上下文监控、缓存命中率告警与纯 Token 历史看板**
    - 顶栏悬浮胶囊（Context Meter）实时展示当前会话上下文 Token 占用进度、输入/输出速率（`tok/s`）、上下文缓存命中率，以及 8 类失败原因自动分类诊断。
@@ -176,10 +177,10 @@ bash ./build-hakimi.sh --stage-only --local
   - `meter-account-cold-helper.js` / `meter-account-switcher.js`：macOS 钥匙串多账号冷切换独立工作进程与编排引擎（含钥匙串身份防错配与活动账号档位同步）
   - `meter-main.js` / `local-api.js` / `meter-collector.js` / `meter-core.js` / `meter-storage.js`：主进程 IPC（含会话 Fork 路由）、本地 API、Token 历史与额度采集、Ultra `5x`/`20x` 套餐识别及纯 Token 统计分析
   - `i18n/i18n-runtime.js` & `i18n/zh-CN.json`：桌面端简体中文 DOM 翻译运行时与词库
-- `src/renderer/`：Context Meter 悬浮胶囊、消息级 Time-Travel Fork 按钮与右键双项菜单（`message-fork.js`）、顶栏升级提示与设置面板、左下角模型额度与 Effort 速切卡片、自定义快捷键浮层、多账号冷切换浮层、速率对比与纯 Token 热力图源码
+- `src/renderer/`：Context Meter 悬浮胶囊、消息级 Time-Travel Fork 按钮与右键双项菜单（`message-fork.js`）、原生模型列表显示/隐藏管理（`model-visibility.js`）、顶栏升级提示与设置面板、左下角模型额度与 Effort 速切卡片、自定义快捷键浮层、多账号冷切换浮层、速率对比与纯 Token 热力图源码
 - `unlock/agy-cli/agy-patch.py`：独立 Python 版 `agy` CLI 自适应地区解锁工具
 - `linux/`：Linux 专用轻量补丁工具（`hakimi-linux.py` / `hakimi-linux.sh` / `README.md`），同时覆盖 `agy` CLI 与 `~/.antigravity-hub-server/bin/*/language_server`，支持 `status` / `patch` / `restore` 与 systemd 用户定时器自动重打，不触碰桌面端安装目录
-- `test/`：自动化单元测试套件（双源自动升级与原子冷替换、应用内图标替换与还原、冷切账号与防错配、消息级 Time-Travel Fork、ARM64/ELF64 地区解锁与 Linux 独立工具、ASAR 打包与符号守卫、模型额度与快捷键、Remote SSH）
+- `test/`：自动化单元测试套件（双源自动升级与原子冷替换、应用内图标替换与还原、冷切账号与防错配、消息级 Time-Travel Fork、ARM64/ELF64 地区解锁与 Linux 独立工具、ASAR 打包与符号守卫、模型额度/显示隐藏与快捷键、Remote SSH）
 
 ---
 

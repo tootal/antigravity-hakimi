@@ -789,6 +789,7 @@
     if (res.reason === 'at_max') return t('quota.effort.atMax', { effort: res.effortLabel || '' });
     if (res.reason === 'at_min') return t('quota.effort.atMin', { effort: res.effortLabel || '' });
     if (res.reason === 'no_efforts') return t('quota.effort.none');
+    if (res.reason === 'no_models') return t('quota.shortcuts.noOtherModels');
     if (res.reason === 'model_not_found') return t('quota.shortcuts.modelNotFound', { model: res.modelLabel || '' });
     if (res.reason === 'unsupported') return t('quota.shortcuts.unavailable');
     return '';

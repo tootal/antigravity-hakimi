@@ -641,7 +641,15 @@
       'quota.shortcuts.clearAll': { 'zh-CN': '全部清空', 'zh-TW': '全部清空', en: 'Clear all' },
       'quota.shortcuts.footerHint': { 'zh-CN': '默认为空，点击按钮录入组合键', 'zh-TW': '預設為空，點擊按鈕錄入組合鍵', en: 'Empty by default · click any slot to bind' },
       'quota.shortcuts.modelNotFound': { 'zh-CN': '当前列表未找到模型：{model}', 'zh-TW': '目前清單未找到模型：{model}', en: 'Model unavailable: {model}' },
+      'quota.shortcuts.noOtherModels': { 'zh-CN': '当前仅保留 1 个可见模型', 'zh-TW': '目前僅保留 1 個可見模型', en: 'Only 1 visible model enabled' },
       'quota.shortcuts.unavailable': { 'zh-CN': '当前页面暂不支持快捷切换', 'zh-TW': '目前頁面暫不支援快捷切換', en: 'Quick switch unavailable on this view' },
+      'modelVis.editBadge': { 'zh-CN': '显示 / 隐藏', 'zh-TW': '顯示 / 隱藏', en: 'Show / Hide' },
+      'modelVis.showAll': { 'zh-CN': '全部显示', 'zh-TW': '全部顯示', en: 'Show all' },
+      'modelVis.hiddenCount': { 'zh-CN': '已隐藏 {n} 个', 'zh-TW': '已隱藏 {n} 個', en: '{n} hidden' },
+      'modelVis.active': { 'zh-CN': '当前', 'zh-TW': '目前', en: 'Active' },
+      'modelVis.gearTitle': { 'zh-CN': '管理模型显示与隐藏', 'zh-TW': '管理模型顯示與隱藏', en: 'Show / hide models' },
+      'modelVis.gearDoneTitle': { 'zh-CN': '完成管理', 'zh-TW': '完成管理', en: 'Done editing' },
+      'modelVis.toggleAria': { 'zh-CN': '切换 {model} 显示状态', 'zh-TW': '切換 {model} 顯示狀態', en: 'Toggle visibility of {model}' },
 
       // 多账号冷切换（macOS 钥匙串）
       'accounts.title': { 'zh-CN': '账号冷切换', 'zh-TW': '帳號冷切換', en: 'Cold Account Switcher' },
