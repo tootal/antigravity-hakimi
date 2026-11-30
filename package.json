@@ -18,7 +18,10 @@
     "win:build": "node windows/build-standalone-win.js",
     "win:build:status": "node windows/build-standalone-win.js --status",
     "win:build:rm": "node windows/build-standalone-win.js --rollback",
-    "doctor": "node scripts/doctor.js"
+    "doctor": "node scripts/doctor.js",
+    "win:repatch": "node windows/repatch.js --repatch",
+    "win:repatch:deploy": "node windows/deploy-repatch.js",
+    "win:repatch:log": "node -e \"const fs=require('fs'),path=require('path');const f=path.join(process.env.LOCALAPPDATA,'AntigravityContextMeter','logs','update-runner.log');console.log(fs.existsSync(f)?fs.readFileSync(f,'utf8'):'（还没有更新接管日志）')\""
   },
   "keywords": [
     "antigravity",

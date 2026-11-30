@@ -39,7 +39,7 @@ node windows/build-standalone-win.js             # 构建独立副本（官方�
 | `dist/preload.js` 注入 | ✅ | Context Meter API + Markdown 修复 + `zh-CN` 词表与 `i18n-runtime.js` |
 | payload 模块拷贝 | ✅ | `meter-main` 等 23 个文件；macOS 专属模块一并拷入，但它们都是惰性 `require`，不会被调用 |
 | Remote SSH 注入 | ❌ | Windows 端不用这条通道 |
-| `dist/updater.js` 更新接管 | ✅（方式不同） | Windows 是 `electron-updater` + NSIS：只关自动下载/自动安装，保留版本检查；不包装 Squirrel |
+| `dist/updater.js` 更新接管 | ✅（方式不同） | Windows 是 `electron-updater` + NSIS：关自动更新 + 接管 `quitAndInstall`，点「重启以更新」也不会掉补丁；不包装 Squirrel |
 | 图标替换 | ❌ | `.icns` / `sips` / `codesign` 属 macOS |
 
 已知限制：渲染层的「账号切换 / 换图标 / 自动更新」卡片是编译产物里的固定 UI（仓库红线不允许手改 `payload/dist/meter-renderer.js`），Windows 上仍会显示，但点击会失败，忽略即可。
@@ -51,11 +51,15 @@ node windows/build-standalone-win.js             # 构建独立副本（官方�
 - **产物保持官方布局**：`unpackDir: '**/chrome-devtools-mcp'` + `skipUnpackedWrite: true`，asar 6.7MB → 8.1MB（不是把 unpacked 塞进包里的 20MB）。
 - **原子写入**：先写 `.hakimi-win-<pid>.app.asar` 再覆盖，并留一份 `app.asar.prev-<时间戳>` 兜底。
 
-## 更新接管（check-only）
+## 更新接管（点「重启以更新」也不掉补丁）
 
 Windows 的官方更新链路与 macOS 完全不同：`dist/updater.js` 用 `electron-updater` + generic provider（`app-update.yml` 指向 Google 的 manifest 服务），下载的是 **NSIS 安装器**，安装时整目录替换 —— `app.asar` 里的补丁会被直接覆盖，用户会毫无提示地掉回未打补丁状态。
 
-所以 Windows 侧不接管下载源，只做一件事：把 `dist/updater.js` 里官方自己的两处赋值改写掉：
+接管分两层。
+
+### 第一层：守卫（不做后台自动更新）
+
+把 `dist/updater.js` 里官方自己的两处赋值改写掉：
 
 ```js
 // 官方原文
@@ -67,16 +71,44 @@ autoUpdater.autoDownload = false;            /* hakimi-updater-guard */
 autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
 ```
 
-> 注意这里必须是**改写赋值本身**，而不是在 `require("electron-updater")` 之后抢先设置一遍。
+> 必须是**改写赋值本身**，而不是在 `require("electron-updater")` 之后抢先设置一遍。
 > 官方 `initAutoUpdater()` 里会显式写回 `autoDownload = true`，抢跑写法会被无声覆盖 —— 2.36.0 上实测过，日志里照样出现 `Downloading update`。
 
-效果：
-- 版本检查照常（启动日志仍是 `Checking for update` → `Up to date (2.36.0)`），设置面板能看到新版本号；
-- 不会自动下载，因此不会进入 `Ready` 态，`quitAndInstall` 不会被真正触发；
-- 若确实想升级：升级完再跑一次 `win:apply`（或 `win:build --force` 重建副本），补丁会重新打上；
-- `--no-updater-guard` 可以关掉这个守卫（不推荐，除非你打算手动管版本）。
+效果：版本检查照常（启动日志仍是 `Checking for update` → `Up to date (2.36.0)`），但不会自动下载，也不会在退出时静默安装。
 
-守卫是幂等的（靠 `/* hakimi-updater-guard */` 行内标记识别），重复打补丁不会叠加；官方哪天改了这两行的写法，注入会直接报错而不是静默放过。
+### 第二层：接管（用户主动点更新也不丢）
+
+拦下 `quitAndInstall`：不直接让 NSIS 冲掉 asar，而是先拉起一个后台 PowerShell runner，然后退出应用。runner 负责：
+
+1. 等所有 Antigravity 进程退出；
+2. 跑官方安装器（`--updated`，不让它自己 `--force-run`）；
+3. 等 `app.asar` 真正落盘稳定（NSIS 的「进程退出」≠「写完」，实测中间会有文件短暂消失的窗口）；
+4. 清掉安装器可能自动拉起的实例（否则它加载的是未打补丁的代码，还会占着单实例锁）；
+5. 用**新版 `Antigravity.exe` 的 `ELECTRON_RUN_AS_NODE` 模式**跑重打脚本（Electron 自带 Node，用户机器不需要装 Node）；
+6. 拉起应用。
+
+重打脚本住在安装目录之外：
+
+```
+%LOCALAPPDATA%\AntigravityContextMeter\repatch\
+  config.json                 # 安装目录、端口、模块开关
+  windows\*.js, update-runner.ps1
+  payload\dist\**             # 注入管线，约 1.8MB
+```
+
+所以用户视角就是：点「重启以更新」→ 应用关闭 → 几十秒后带补丁的新版本回来。
+
+几个实现细节（都是实测踩出来的）：
+
+- 用 Electron 当 Node 跑脚本时，Electron 仍会劫持 `fs` 把 `*.asar` 当目录，`openSync('app.asar','r+')` 会抛 ENOENT。重打脚本第一行必须 `process.noAsar = true`。
+- `.ps1` 部署时统一补 UTF-8 BOM：系统自带的 PowerShell 5.1 对无 BOM 文件按 ANSI 解析，中文会让引号配对错乱直接 ParserError。
+- 独立副本与官方安装共用这一个重打器目录，所以 `quitAndInstall` 会把「当前 exe 所在目录」写进 `pending-update.json`，runner 优先按它走，避免副本更新去重打官方目录。
+
+日志：`%LOCALAPPDATA%\AntigravityContextMeter\logs\update-runner.log`。
+
+`--no-updater-guard` 可以同时关掉守卫与接管（不推荐，除非你打算手动管版本）。
+
+守卫与接管都是幂等的（行内标记识别），重复打补丁不会叠加；官方哪天改了这些写法，注入会直接报错而不是静默放过。
 
 ## 独立副本模式（`哈基米.exe` 等价）
 
@@ -102,7 +134,7 @@ node windows/build-standalone-win.js --rollback   # 只删带 marker 的副本�
 - 两份**不要同时启动**（Electron 单实例锁会挡第二个）；
 - 副本里同样能自检：`--status` 会读 asar 判断地区解锁/用量/汉化/更新守卫四项；
 - 官方升级后，重建副本（`--force`）即可，官方安装不受影响；
-- 副本里**不要点应用内更新**：它的安装目标就是副本目录，装了会把副本变成官方原版、补丁全丢。想跟版本就用 `--force` 重建。
+- 副本里点应用内更新也会走接管（runner 按 `pending-update.json` 认准副本目录重打），但重建副本（`--force`）仍是更省事的方式。
 
 ## 状态与回退
 
@@ -114,13 +146,15 @@ node windows/build-standalone-win.js --rollback   # 只删带 marker 的副本�
 地区解锁  : 已启用
 用量统计  : 已启用
 界面汉化  : 已启用
+更新守卫  : 已启用
 更新接管  : 已启用
+自恢复    : 已启用
 备份      : ...\resources\app.asar.bak
 app.asar  : 8.07 MB
 ```
 
 - 备份是**官方原版**；`--rollback` 用它覆盖回 `app.asar`。
-- 官方 NSIS 更新会**整目录替换** resources：`app.asar` 变回官方原版，连 `app.asar.bak` 也会一起消失（2.36.0 实测如此），补丁四项全部失效。升级后重跑一次 `win:apply` 即可，脚本会以新的官方原版为源、重新建备份。
+- 官方 NSIS 更新会**整目录替换** resources：`app.asar` 变回官方原版，连 `app.asar.bak` 也会一起消失（2.36.0 实测如此）。走应用内更新时接管会处理；如果你绕过接管手工装了官方包，重跑一次 `win:apply` 即可。
 - 若当前 asar 与 bak 都被打过补丁（例如更新后又被旧版本打过），脚本会拒绝执行，并提示用 `--source-asar` 指定一份官方原版。
 
 ## 日志
@@ -128,11 +162,13 @@ app.asar  : 8.07 MB
 - 反代：`%LOCALAPPDATA%\Antigravity\logs\region-proxy.log`（每次启动打印 `boot` 与两条 `[listen]`，`loadCodeAssist` 记 `rewrite=`）。
 - 语言服务：`%APPDATA%\Antigravity\logs\language_server.log`（登录成功后应看到 `CCPA routed this account to AICode`，不再有 `reason=ineligible`）。
 - Meter 状态目录：`%LOCALAPPDATA%\AntigravityContextMeter`（首次启动生成 `modules.json`）。
+- 更新接管：`%LOCALAPPDATA%\AntigravityContextMeter\logs\update-runner.log`。
 
 ## 开发
 
 ```powershell
-node --test test/windows-region-fix.test.js   # Windows 模块 14 个用例
+node --test test/windows-region-fix.test.js   # Windows 模块 25 个用例
+node windows/deploy-repatch.js                # 只刷新自恢复目录（不重打 asar）
 ```
 
 `npm test` 里的 `test/asar-and-pruning.test.js` 有 5 个用例是 macOS 专属（`/Applications` 守卫、`.icns`、`ps`、bash 脚本、POSIX 可执行位），在 Windows 上本来就失败，与本改动无关。
