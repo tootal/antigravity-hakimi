@@ -55,19 +55,28 @@ node windows/build-standalone-win.js             # 构建独立副本（官方�
 
 Windows 的官方更新链路与 macOS 完全不同：`dist/updater.js` 用 `electron-updater` + generic provider（`app-update.yml` 指向 Google 的 manifest 服务），下载的是 **NSIS 安装器**，安装时整目录替换 —— `app.asar` 里的补丁会被直接覆盖，用户会毫无提示地掉回未打补丁状态。
 
-所以 Windows 侧不接管下载源，只做一件事：在 `dist/updater.js` 里 `require("electron-updater")` 之后立刻关掉两个开关：
+所以 Windows 侧不接管下载源，只做一件事：把 `dist/updater.js` 里官方自己的两处赋值改写掉：
 
 ```js
-autoUpdater.autoDownload = false;
-autoUpdater.autoInstallOnAppQuit = false;
+// 官方原文
+autoUpdater.autoDownload = true;
+autoUpdater.autoInstallOnAppQuit = app.isPackaged && process.platform !== 'win32';
+
+// 打补丁后
+autoUpdater.autoDownload = false;            /* hakimi-updater-guard */
+autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
 ```
 
+> 注意这里必须是**改写赋值本身**，而不是在 `require("electron-updater")` 之后抢先设置一遍。
+> 官方 `initAutoUpdater()` 里会显式写回 `autoDownload = true`，抢跑写法会被无声覆盖 —— 2.36.0 上实测过，日志里照样出现 `Downloading update`。
+
 效果：
-- 版本检查照常（启动日志仍是 `Checking for update` → `Up to date (2.35.2)`），设置面板能看到新版本号；
-- 不会自动下载，因此永远不会进入 `Ready` 态，`quitAndInstall` 不会被真正触发；
+- 版本检查照常（启动日志仍是 `Checking for update` → `Up to date (2.36.0)`），设置面板能看到新版本号；
+- 不会自动下载，因此不会进入 `Ready` 态，`quitAndInstall` 不会被真正触发；
+- 若确实想升级：升级完再跑一次 `win:apply`（或 `win:build --force` 重建副本），补丁会重新打上；
 - `--no-updater-guard` 可以关掉这个守卫（不推荐，除非你打算手动管版本）。
 
-守卫是幂等的（`windows/updater-guard.js` 带 Start/End 标记），重复打补丁不会叠加。
+守卫是幂等的（靠 `/* hakimi-updater-guard */` 行内标记识别），重复打补丁不会叠加；官方哪天改了这两行的写法，注入会直接报错而不是静默放过。
 
 ## 独立副本模式（`哈基米.exe` 等价）
 
@@ -92,7 +101,8 @@ node windows/build-standalone-win.js --rollback   # 只删带 marker 的副本�
 - 副本与官方安装共享 userData（`%APPDATA%\Antigravity`），登录态与会话通用 —— 和 macOS 共用 `com.google.antigravity` 的身份是一个道理；
 - 两份**不要同时启动**（Electron 单实例锁会挡第二个）；
 - 副本里同样能自检：`--status` 会读 asar 判断地区解锁/用量/汉化/更新守卫四项；
-- 官方升级后，重建副本（`--force`）即可，官方安装不受影响。
+- 官方升级后，重建副本（`--force`）即可，官方安装不受影响；
+- 副本里**不要点应用内更新**：它的安装目标就是副本目录，装了会把副本变成官方原版、补丁全丢。想跟版本就用 `--force` 重建。
 
 ## 状态与回退
 
@@ -110,7 +120,7 @@ app.asar  : 8.07 MB
 ```
 
 - 备份是**官方原版**；`--rollback` 用它覆盖回 `app.asar`。
-- 官方更新会替换 `app.asar`，重跑一次 `win:apply` 即可（脚本会把旧备份归档为 `app.asar.bak.<时间戳>`，并用新原版当源）。
+- 官方 NSIS 更新会**整目录替换** resources：`app.asar` 变回官方原版，连 `app.asar.bak` 也会一起消失（2.36.0 实测如此），补丁四项全部失效。升级后重跑一次 `win:apply` 即可，脚本会以新的官方原版为源、重新建备份。
 - 若当前 asar 与 bak 都被打过补丁（例如更新后又被旧版本打过），脚本会拒绝执行，并提示用 `--source-asar` 指定一份官方原版。
 
 ## 日志
