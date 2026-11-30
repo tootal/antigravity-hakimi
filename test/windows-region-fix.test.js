@@ -212,25 +212,52 @@ test('--rollback 在没有备份时明确失败', () => {
 const updaterGuard = require(path.join(ROOT, 'windows', 'updater-guard.js'));
 const standalone = require(path.join(ROOT, 'windows', 'build-standalone-win.js'));
 
-test('更新守卫注入幂等，且锚点不唯一时拒绝', () => {
-  const src = 'const a = 1;\nconst electron_updater_1 = require("electron-updater");\nconst b = 2;\n';
-  const first = updaterGuard.injectUpdaterGuard(src);
+const UPDATER_SAMPLE = `const electron_updater_1 = require("electron-updater");
+function initAutoUpdater(isHeadless, settingsService) {
+    electron_updater_1.autoUpdater.channel = \`latest-\${process.arch}-win\`;
+    electron_updater_1.autoUpdater.autoDownload = true;
+    electron_updater_1.autoUpdater.autoInstallOnAppQuit =
+        electron_1.app.isPackaged && process.platform !== 'win32';
+    electron_updater_1.autoUpdater.on('checking-for-update', () => {});
+}
+`;
+
+test('更新守卫改写官方赋值本身（而不是抢先覆盖，避免 initAutoUpdater 后再设回 true）', () => {
+  const first = updaterGuard.injectUpdaterGuard(UPDATER_SAMPLE);
   assert.equal(first.changed, true);
   assert.equal(updaterGuard.isUpdaterGuarded(first.text), true);
   assert.match(first.text, /autoDownload = false/);
-  assert.match(first.text, /autoInstallOnAppQuit = false/);
+  assert.match(first.text, /autoInstallOnAppQuit = false;/);
+  // 不得残留任何 `autoDownload = true`
+  assert.doesNotMatch(first.text, /autoDownload\s*=\s*true/);
 
-  const second = updaterGuard.injectUpdaterGuard(first.text);
-  assert.equal(second.changed, false);
+  const state = updaterGuard.readGuardState(first.text);
+  assert.equal(state.marked, true);
+  assert.equal(state.autoDownloadOff, true);
+  assert.equal(state.autoInstallOnAppQuitOff, true);
 
-  const cleaned = updaterGuard.cleanUpdaterGuard(first.text);
-  assert.equal(cleaned.changed, true);
-  assert.equal(updaterGuard.isUpdaterGuarded(cleaned.text), false);
+  // 幂等
+  assert.equal(updaterGuard.injectUpdaterGuard(first.text).changed, false);
+});
 
+test('更新守卫在官方写法变化时明确报错，而不是静默放过', () => {
   assert.throws(
-    () => updaterGuard.injectUpdaterGuard('require("electron-updater");\nrequire("electron-updater");\n'),
-    /锚点必须唯一命中/
+    () => updaterGuard.injectUpdaterGuard('const x = 1;\n'),
+    /未找到 `autoUpdater\.autoDownload = true` 赋值/
   );
+  assert.throws(
+    () =>
+      updaterGuard.injectUpdaterGuard(
+        'electron_updater_1.autoUpdater.autoDownload = true;\nconst y = 2;\n'
+      ),
+    /未找到 `autoUpdater\.autoInstallOnAppQuit/
+  );
+});
+
+test('isUpdaterGuarded 不会被「有标记但没改赋值」骗过', () => {
+  const fake = `electron_updater_1.autoUpdater.autoDownload = true; ${updaterGuard.MARK}\n`;
+  assert.equal(fake.includes(updaterGuard.MARK), true);
+  assert.equal(updaterGuard.isUpdaterGuarded(fake), false);
 });
 
 test('更新守卫不碰请求层（遵守仓库红线）', () => {
@@ -280,7 +307,7 @@ test('独立副本构建器拒绝拿已打补丁的 asar 当源', () => {
   // 把 asar 改成注入态、且没有干净 bak：必须报错而不是拿脏源继续
   fs.writeFileSync(
     path.join(cleanDir, 'dist', 'updater.js'),
-    `${updaterGuard.TAGS.START}\nconst electron_updater_1 = require("electron-updater");\n${updaterGuard.TAGS.END}\n`,
+    updaterGuard.injectUpdaterGuard(UPDATER_SAMPLE).text,
     'utf8'
   );
   fs.rmSync(asarPath, { force: true });
