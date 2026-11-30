@@ -25,7 +25,7 @@ node windows/build-standalone-win.js             # 构建独立副本（官方�
 因此 Windows 侧做两件事：
 
 - **端点重定向**：把 `dist/lsDefaults.js` 的两个官方端点改成 `http://127.0.0.1:28888`（cloudcode）/ `28889`（generativelanguage）。
-- **本地反代改写**：主进程内 `dist/hakimiRegionProxy.js` 转发到真实域名，只对 `loadCodeAssist` 的 JSON 响应做缓冲改写——清空 `ineligibleTiers`；若 `currentTier` 是 `free-tier`，扶正为 `allowedTiers` 里首个非 `free-tier`（兜底 `standard-tier`）。其余流量（含 SSE 流式）原样 pipe，不解压、不缓存。
+- **本地反代改写**：主进程内 `dist/hakimiRegionProxy.js` 转发到真实域名，只对 `loadCodeAssist` 的 JSON 响应做缓冲改写——清空 `ineligibleTiers`。不触碰 `currentTier` / `allowedTiers` / `paidTier` / `cloudaicompanionProject`：这些是服务端按账号实际订阅返回的结果，Pro 账号本来就拿到 `standard-tier` 和 `g1-pro-tier`，改写它们只会凭空扩大违规面。其余流量（含 SSE 流式）原样 pipe，不解压、不缓存。
 
 > 为什么不改二进制：macOS 版是对 arm64 Mach-O 的 `__TEXT` 段 + Go `.gopclntab` 定位 `authclient.ValidateAndOnboardAccount`、把 `b.ne` 改成无条件跳转。这套与架构、文件格式强绑定，Windows 的 `language_server.exe` 是 208MB Go PE，做同等 patch 风险与维护成本都高得多；端点重定向 + 响应改写能达到同样效果，官方升级后重打即可。
 

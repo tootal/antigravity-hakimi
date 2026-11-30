@@ -82,13 +82,16 @@ test('rewriteLoadCodeAssist 清掉 ineligibleTiers 并保留其余字段', () =>
   assert.match(rewritten.note, /UNSUPPORTED_LOCATION/);
 });
 
-test('rewriteLoadCodeAssist 把 free-tier 的 currentTier 扶正', () => {
+test('rewriteLoadCodeAssist 不改写 currentTier（即使服务端给的是 free-tier）', () => {
   const payload = {
     currentTier: { id: 'free-tier' },
     allowedTiers: [{ id: 'free-tier' }, { id: 'standard-tier', name: 'Antigravity' }],
+    ineligibleTiers: [{ reasonCode: 'UNSUPPORTED_LOCATION', tierId: 'free-tier' }],
   };
   core.rewriteLoadCodeAssist(payload);
-  assert.equal(payload.currentTier.id, 'standard-tier');
+  assert.equal(payload.currentTier.id, 'free-tier');
+  assert.deepEqual(payload.allowedTiers, [{ id: 'free-tier' }, { id: 'standard-tier', name: 'Antigravity' }]);
+  assert.deepEqual(payload.ineligibleTiers, []);
 });
 
 test('rewriteLoadCodeAssist 对无需改动的响应返回 null', () => {
