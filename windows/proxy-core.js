@@ -97,7 +97,11 @@ function tierIdOf(tier) {
 }
 
 /**
- * 清掉 `ineligibleTiers`（地区不合格就记在这里），必要时把 currentTier 从 free-tier 扶正。
+ * 只清掉 `ineligibleTiers`（地区不合格就记在这里）。
+ *
+ * 不触碰 `currentTier` / `allowedTiers` / `paidTier` / `cloudaicompanionProject`：
+ * 这些是服务端按账号实际订阅给出的结果，改写它们等于伪造权益等级，
+ * 属于比"忽略地区标记"严重得多的行为，收益却为零（Pro 账号本来拿到的就是 standard-tier）。
  * 返回 null 表示无需改动。
  * @param {any} payload loadCodeAssist 的 JSON 响应
  */
@@ -108,13 +112,6 @@ function rewriteLoadCodeAssist(payload) {
   if (Array.isArray(payload.ineligibleTiers) && payload.ineligibleTiers.length > 0) {
     notes.push(`drop=${JSON.stringify(payload.ineligibleTiers).slice(0, 200)}`);
     payload.ineligibleTiers = [];
-  }
-
-  if (tierIdOf(payload.currentTier) === 'free-tier') {
-    const allowed = Array.isArray(payload.allowedTiers) ? payload.allowedTiers : [];
-    const alt = allowed.find((t) => tierIdOf(t) !== 'free-tier');
-    payload.currentTier = alt || { tierId: 'standard-tier', id: 'standard-tier', name: 'Standard' };
-    notes.push('current-was-free-tier');
   }
 
   return notes.length > 0 ? { payload: payload, note: notes.join(' | ') } : null;
