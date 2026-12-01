@@ -38,6 +38,8 @@ PATCH_CLI=1
 CLI_STRICT=0
 CLI_ONLY=0
 CLI_BIN=""
+SIGN_IDENTITY_OPT=""
+FORCE_ADHOC=0
 
 usage() {
   cat <<'EOF'
@@ -65,6 +67,8 @@ usage() {
   --cli-only                      仅对本机 agy CLI 执行地区解锁，跳过 macOS 桌面应用构建（支持 Linux x86-64/arm64 与 macOS arm64）
   --cli-bin <path>                指定 agy 二进制路径并严格校验解锁
   --client-lang <zh-CN|en>        桌面端界面语言 (首次写入配置默认为 zh-CN)
+  --sign-identity <id>            可选：指定 macOS 代码签名证书名称或 40 位 SHA-1 哈希（也可通过 HAKIMI_CODESIGN_IDENTITY 设置）
+  --adhoc                         可选：强制使用临时 ad-hoc 签名 (--sign -)，跳过本机持久化代码签名证书自动配置
   --force, -r, --restart, --patch-cli
                                   向下兼容参数（现均已默认开启；显式传 --patch-cli 时 CLI 解锁失败会返回非 0）
   -h, --help                      显示本帮助信息
@@ -147,6 +151,15 @@ while [[ $# -gt 0 ]]; do
       require_arg "$@"
       CLIENT_LANG="$2"
       shift 2
+      ;;
+    --sign-identity)
+      require_arg "$@"
+      SIGN_IDENTITY_OPT="$2"
+      shift 2
+      ;;
+    --adhoc)
+      FORCE_ADHOC=1
+      shift
       ;;
     -i|--icon)
       require_arg "$@"
@@ -247,6 +260,11 @@ fi
 
 if [[ -n "$ICON_PATH" && $FORCE_DEFAULT_ICON -eq 1 ]]; then
   echo "--icon 与 --default-icon 不能同时指定" >&2
+  exit 2
+fi
+
+if [[ -n "$SIGN_IDENTITY_OPT" && $FORCE_ADHOC -eq 1 ]]; then
+  echo "--sign-identity 与 --adhoc 不能同时指定" >&2
   exit 2
 fi
 
@@ -484,9 +502,78 @@ MAIN_EXEC="$STAGE/Contents/MacOS/Antigravity"
 cp -p "$MAIN_EXEC" "$MAIN_EXEC.tmp_inode"
 mv -f "$MAIN_EXEC.tmp_inode" "$MAIN_EXEC"
 
-codesign --force --sign - --options runtime --entitlements "$ENT_LS" "$STAGE_LS"
-# 外层不能加 --options runtime，否则 Library Validation 会拒绝 Google 原签的 Electron Framework
-codesign --force --sign - --entitlements "$ENT_APP" "$STAGE"
+SIGN_RESOLVE_CMD=(node "$SCRIPT_DIR/payload/dist/hakimi-codesign.js" resolve --json)
+if [[ $FORCE_ADHOC -eq 1 ]]; then
+  SIGN_RESOLVE_CMD+=(--adhoc)
+elif [[ -n "$SIGN_IDENTITY_OPT" ]]; then
+  SIGN_RESOLVE_CMD+=(--identity "$SIGN_IDENTITY_OPT")
+fi
+if [[ -d "$APP" ]]; then
+  SIGN_RESOLVE_CMD+=(--existing-app "$APP")
+fi
+if [[ $STAGE_ONLY -eq 0 && $FORCE_ADHOC -eq 0 && -z "$SIGN_IDENTITY_OPT" ]]; then
+  SIGN_RESOLVE_CMD+=(--allow-create)
+fi
+
+SIGN_JSON="$("${SIGN_RESOLVE_CMD[@]}")"
+SIGN_META_LINES="$(node -e '
+  const data = JSON.parse(process.argv[1]);
+  process.stdout.write([
+    data.identity || "-",
+    data.name || "",
+    data.isAdhoc ? "1" : "0",
+    data.created ? "1" : "0",
+    data.strict ? "1" : "0",
+    data.warning || "",
+  ].join("\n") + "\n");
+' "$SIGN_JSON")"
+{
+  IFS= read -r SIGN_IDENTITY || true
+  IFS= read -r SIGN_NAME || true
+  IFS= read -r SIGN_IS_ADHOC || true
+  IFS= read -r SIGN_CREATED || true
+  IFS= read -r SIGN_STRICT || true
+  IFS= read -r SIGN_WARNING || true
+} <<< "$SIGN_META_LINES"
+
+if [[ -n "$SIGN_WARNING" ]]; then
+  echo "⚠️  $SIGN_WARNING" >&2
+fi
+
+sign_stage_bundle() {
+  local id="$1"
+  local is_adhoc="$2"
+  if [[ "$is_adhoc" == "0" ]]; then
+    codesign --force --sign "$id" --timestamp=none --options runtime --entitlements "$ENT_LS" "$STAGE_LS" || return 1
+    # 外层不能加 --options runtime，否则 Library Validation 会拒绝 Google 原签的 Electron Framework
+    codesign --force --sign "$id" --timestamp=none --entitlements "$ENT_APP" "$STAGE" || return 1
+  else
+    codesign --force --sign - --options runtime --entitlements "$ENT_LS" "$STAGE_LS" || return 1
+    # 外层不能加 --options runtime，否则 Library Validation 会拒绝 Google 原签的 Electron Framework
+    codesign --force --sign - --entitlements "$ENT_APP" "$STAGE" || return 1
+  fi
+}
+
+if [[ "$SIGN_IS_ADHOC" == "0" ]]; then
+  echo "  代码签名身份: ${SIGN_NAME:-$SIGN_IDENTITY}（持久化签名，重 patch / 升级保留系统权限）"
+  if [[ "$SIGN_CREATED" == "1" ]]; then
+    echo "  提示: 如首次签名弹出“codesign 想要使用您钥匙串中的密钥”，请点击「始终允许」，之后永久免弹。"
+  fi
+  if ! sign_stage_bundle "$SIGN_IDENTITY" "0"; then
+    if [[ "$SIGN_STRICT" == "1" ]]; then
+      echo "使用指定代码签名身份「${SIGN_NAME:-$SIGN_IDENTITY}」签名失败" >&2
+      exit 1
+    fi
+    echo "⚠️  使用持久化证书「${SIGN_NAME:-$SIGN_IDENTITY}」签名失败，已自动回退为临时 ad-hoc 签名" >&2
+    SIGN_IDENTITY="-"
+    SIGN_NAME=""
+    SIGN_IS_ADHOC="1"
+    SIGN_CREATED="0"
+    sign_stage_bundle "-" "1"
+  fi
+else
+  sign_stage_bundle "-" "1"
+fi
 codesign --verify --strict "$STAGE_LS" || { echo "language_server 签名校验失败" >&2; exit 1; }
 codesign --verify --strict "$STAGE"    || { echo "外层应用包签名校验失败" >&2; exit 1; }
 
@@ -554,6 +641,14 @@ fi
 
 echo "==> 构建完成！"
 echo "  独立应用: $APP"
+if [[ "$SIGN_IS_ADHOC" == "0" ]]; then
+  echo "  签名身份: ${SIGN_NAME:-$SIGN_IDENTITY}（持久化签名，重 patch / 升级不掉系统权限）"
+  if [[ "$SIGN_CREATED" == "1" ]]; then
+    echo "  权限提示: 首次切换为持久化签名后，若之前已授过「完全磁盘访问权限」，请先点 '-' 删除旧项再点 '+' 重新添加一次，之后将永久保留。"
+  fi
+else
+  echo "  签名身份: ad-hoc（临时签名，重 patch 后系统隐私权限需重新授权）"
+fi
 if [[ "$SOURCE_KIND" == "official-feed" ]]; then
   echo "  官方底座: 官方更新源 v$SRC_VERSION (${FETCH_SOURCE:-verified}，已校验 SHA-512 与 Google 签名)"
 else

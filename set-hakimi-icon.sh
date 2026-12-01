@@ -23,6 +23,8 @@ ICON_PATH=""
 RAW_ICON=0
 RESTORE=0
 AUTO_RESTART=0
+SIGN_IDENTITY_OPT=""
+FORCE_ADHOC=0
 
 usage() {
   cat <<'EOF'
@@ -35,6 +37,8 @@ usage() {
   --from <path>         配合 --restore 指定只读官方 Antigravity.app 源路径
   --app <path>          指定要替换图标的已构建 .app 路径 (默认: /Applications/哈基米.app；严禁指向官方应用)
   -r, --restart         若目标应用当前正在运行，自动优雅退出后再替换并重新打开
+  --sign-identity <id>  可选：指定 macOS 代码签名证书名称或 40 位 SHA-1 哈希
+  --adhoc               可选：强制使用临时 ad-hoc 签名 (--sign -)
   -h, --help            显示本帮助信息
 EOF
 }
@@ -75,6 +79,15 @@ while [[ $# -gt 0 ]]; do
       AUTO_RESTART=1
       shift
       ;;
+    --sign-identity)
+      require_arg "$@"
+      SIGN_IDENTITY_OPT="$2"
+      shift 2
+      ;;
+    --adhoc)
+      FORCE_ADHOC=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -105,6 +118,11 @@ fi
 
 if [[ $RESTORE -eq 1 && -n "$ICON_PATH" ]]; then
   echo "--restore 与 --icon 不能同时指定" >&2
+  exit 2
+fi
+
+if [[ -n "$SIGN_IDENTITY_OPT" && $FORCE_ADHOC -eq 1 ]]; then
+  echo "--sign-identity 与 --adhoc 不能同时指定" >&2
   exit 2
 fi
 
@@ -139,6 +157,30 @@ else
   command -v sips >/dev/null 2>&1 || { echo "自定义图标需要 macOS sips 工具" >&2; exit 1; }
   command -v iconutil >/dev/null 2>&1 || { echo "自定义图标需要 macOS iconutil 工具" >&2; exit 1; }
 fi
+
+# 在退出运行中应用或修改任何文件前，先解析并校验目标代码签名身份
+SIGN_RESOLVE_CMD=(node "$SCRIPT_DIR/payload/dist/hakimi-codesign.js" resolve --existing-app "$APP" --require-persistent-if-existing --json)
+if [[ $FORCE_ADHOC -eq 1 ]]; then
+  SIGN_RESOLVE_CMD+=(--adhoc)
+elif [[ -n "$SIGN_IDENTITY_OPT" ]]; then
+  SIGN_RESOLVE_CMD+=(--identity "$SIGN_IDENTITY_OPT")
+fi
+SIGN_JSON="$("${SIGN_RESOLVE_CMD[@]}")"
+SIGN_META_LINES="$(node -e '
+  const data = JSON.parse(process.argv[1]);
+  process.stdout.write([
+    data.identity || "-",
+    data.name || "",
+    data.isAdhoc ? "1" : "0",
+    data.strict ? "1" : "0",
+  ].join("\n") + "\n");
+' "$SIGN_JSON")"
+{
+  IFS= read -r SIGN_IDENTITY || true
+  IFS= read -r SIGN_NAME || true
+  IFS= read -r SIGN_IS_ADHOC || true
+  IFS= read -r SIGN_STRICT || true
+} <<< "$SIGN_META_LINES"
 
 # 检查目标应用是否正在运行（按精确可执行路径匹配，绝不误伤官方 Antigravity.app）
 # shellcheck source=scripts/lib/target-app-lifecycle.sh
@@ -249,7 +291,19 @@ MAIN_EXEC="$APP/Contents/MacOS/Antigravity"
 cp -p "$MAIN_EXEC" "$MAIN_EXEC.tmp_inode"
 mv -f "$MAIN_EXEC.tmp_inode" "$MAIN_EXEC"
 
-codesign --force --sign - --entitlements "$ENT_APP" "$APP"
+if [[ "$SIGN_IS_ADHOC" == "0" ]]; then
+  echo "  沿用代码签名身份: ${SIGN_NAME:-$SIGN_IDENTITY}"
+  if ! codesign --force --sign "$SIGN_IDENTITY" --timestamp=none --entitlements "$ENT_APP" "$APP"; then
+    if [[ "$SIGN_STRICT" == "1" ]]; then
+      echo "使用持久化代码签名身份「${SIGN_NAME:-$SIGN_IDENTITY}」重签失败（已中止以防退回 ad-hoc 导致权限失效）" >&2
+      exit 1
+    fi
+    echo "⚠️  使用持久化证书重签失败，已回退为临时 ad-hoc 签名" >&2
+    codesign --force --sign - --entitlements "$ENT_APP" "$APP"
+  fi
+else
+  codesign --force --sign - --entitlements "$ENT_APP" "$APP"
+fi
 if [[ -f "$APP/Contents/Resources/bin/language_server" ]]; then
   codesign --verify --strict "$APP/Contents/Resources/bin/language_server" || { echo "language_server 签名校验失败" >&2; exit 1; }
 fi

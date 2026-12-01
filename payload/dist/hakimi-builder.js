@@ -25,6 +25,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 
 const asarEngine = require('./asar-engine');
+const hakimiCodesign = require('./hakimi-codesign');
 const upgradeHelper = require('./hakimi-upgrade-helper');
 
 const DEFAULT_OFFICIAL_FEED_URL =
@@ -1281,21 +1282,39 @@ function stageBuildHakimiApp(spec = {}, options = {}) {
       fs.chmodSync(tmpInode, fs.statSync(mainExec).mode);
       fs.renameSync(tmpInode, mainExec);
     }
+    let signingResult = null;
     if (options.skipCodesign !== true && process.platform === 'darwin') {
-      execImpl(
-        '/usr/bin/codesign',
-        ['--force', '--sign', '-', '--options', 'runtime', '--entitlements', entLsPath, stageLs],
-        { stdio: 'pipe' }
+      const codesignMod =
+        options.codesignModule ||
+        (patcherRoot && fs.existsSync(path.join(patcherRoot, 'payload', 'dist', 'hakimi-codesign.js'))
+          ? require(path.join(patcherRoot, 'payload', 'dist', 'hakimi-codesign.js'))
+          : hakimiCodesign);
+      signingResult = codesignMod.signAndVerifyTargets(
+        {
+          stageAppPath,
+          entAppPath,
+          stageLsPath: stageLs,
+          entLsPath,
+          signLs: true,
+          verifyLs: true,
+        },
+        {
+          execFileSync: execImpl,
+          spawnSync: options.spawnSync,
+          env: options.env,
+          requestedIdentity: spec.signingIdentity !== undefined ? spec.signingIdentity : options.signingIdentity,
+          forceAdhoc: Boolean(spec.forceAdhoc || options.forceAdhoc),
+          existingAppPath: targetInstalledAppPath,
+          allowCreate: false,
+          requirePersistentIfExisting: true,
+          allowOfficialForTest: options.allowOfficialForTest,
+          validIdentities: options.validIdentities,
+          existingSignature: options.existingSignature,
+          onStage: (stageName) => {
+            currentStage = stageName;
+          },
+        }
       );
-      // Outer app MUST NOT use --options runtime so Library Validation allows Google-signed Electron Framework
-      execImpl(
-        '/usr/bin/codesign',
-        ['--force', '--sign', '-', '--entitlements', entAppPath, stageAppPath],
-        { stdio: 'pipe' }
-      );
-      currentStage = 'verify';
-      execImpl('/usr/bin/codesign', ['--verify', '--strict', stageLs], { stdio: 'pipe' });
-      execImpl('/usr/bin/codesign', ['--verify', '--strict', stageAppPath], { stdio: 'pipe' });
     }
 
     // Clean ephemeral build helpers in stageDir (keep only 哈基米.app + optional staged clean zip)
@@ -1314,6 +1333,7 @@ function stageBuildHakimiApp(spec = {}, options = {}) {
       usingCustomIcon,
       inspect: packRes.inspect,
       buildMeta,
+      signing: signingResult,
     };
   } catch (err) {
     // Immediately clean failed staging directory to keep 0 wasted disk space

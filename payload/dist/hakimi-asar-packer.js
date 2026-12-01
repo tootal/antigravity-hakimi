@@ -49,6 +49,7 @@ const PAYLOAD_FILES = [
   'binary-utils.js',
   'hakimi-asar-packer.js',
   'hakimi-builder.js',
+  'hakimi-codesign.js',
   'hakimi-icon-manager.js',
   'hakimi-upgrade-helper.js',
   'hakimi-updater.js',

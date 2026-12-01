@@ -26,6 +26,7 @@ const { execFileSync, spawn } = require('child_process');
 const asarEngine = require('./asar-engine');
 const { verifyHeaderMetadataPreserved } = require('./hakimi-asar-packer');
 const builder = require('./hakimi-builder');
+const hakimiCodesign = require('./hakimi-codesign');
 const upgradeHelper = require('./hakimi-upgrade-helper');
 
 const {
@@ -1103,17 +1104,34 @@ function stageIconSwapBundle(spec = {}, options = {}) {
     fs.chmodSync(tmpInode, fs.statSync(stageMainExec).mode);
     fs.renameSync(tmpInode, stageMainExec);
 
+    let signingResult = null;
     if (options.skipCodesign !== true && process.platform === 'darwin') {
-      const codesignBin = resolveMacTool('/usr/bin/codesign', 'codesign');
-      // Outer bundle MUST NOT use --options runtime so Library Validation allows Google-signed Electron Framework
-      execImpl(codesignBin, ['--force', '--sign', '-', '--entitlements', entAppPath, stageAppPath], {
-        stdio: 'pipe',
-      });
-      currentStage = 'verify';
-      if (fs.existsSync(stageLs)) {
-        execImpl(codesignBin, ['--verify', '--strict', stageLs], { stdio: 'pipe' });
-      }
-      execImpl(codesignBin, ['--verify', '--strict', stageAppPath], { stdio: 'pipe' });
+      const codesignMod = options.codesignModule || hakimiCodesign;
+      signingResult = codesignMod.signAndVerifyTargets(
+        {
+          stageAppPath,
+          entAppPath,
+          stageLsPath: stageLs,
+          signLs: false,
+          verifyLs: fs.existsSync(stageLs),
+        },
+        {
+          execFileSync: execImpl,
+          spawnSync: options.spawnSync,
+          env: options.env,
+          requestedIdentity: spec.signingIdentity !== undefined ? spec.signingIdentity : options.signingIdentity,
+          forceAdhoc: Boolean(spec.forceAdhoc || options.forceAdhoc),
+          existingAppPath: targetAppPath,
+          allowCreate: false,
+          requirePersistentIfExisting: true,
+          allowOfficialForTest: options.allowOfficialForTest,
+          validIdentities: options.validIdentities,
+          existingSignature: options.existingSignature,
+          onStage: (stageName) => {
+            currentStage = stageName;
+          },
+        }
+      );
     }
 
     // Clean ephemeral helper files inside stageDir, keeping only staged `.app`
@@ -1130,6 +1148,7 @@ function stageIconSwapBundle(spec = {}, options = {}) {
       asarSha256: asarRes.sha256,
       masked,
       restoreSourceKind,
+      signing: signingResult,
     };
   } catch (err) {
     try {
