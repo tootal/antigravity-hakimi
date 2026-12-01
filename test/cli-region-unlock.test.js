@@ -120,3 +120,26 @@ test('CLI apply refuses a present but unrecognised region function before writin
   assert.deepEqual(fs.readFileSync(input.source), input.buf);
   assert.equal(fs.existsSync(path.join(work, 'home')), false);
 }));
+
+test('CLI codesign identifier helper preserves official Identifier and strips ad-hoc 40-hex suffix', () => {
+  assert.equal(cli.normalizeCodeSignIdentifier('cli', 'agy'), 'cli');
+  assert.equal(
+    cli.normalizeCodeSignIdentifier('agy-5555494400000000000000000000000000000000', 'agy'),
+    'agy'
+  );
+  assert.equal(cli.normalizeCodeSignIdentifier('', 'agy'), 'agy');
+
+  const extracted = cli.extractCodeSignIdentifier('/tmp/agy', 'agy', () => ({
+    status: 0,
+    stdout: '',
+    stderr: 'Executable=/tmp/agy\nIdentifier=cli\nTeamIdentifier=EQHXZ8M8AV\n',
+  }));
+  assert.equal(extracted, 'cli');
+
+  const stripped = cli.extractCodeSignIdentifier('/tmp/agy', 'agy', () => ({
+    status: 0,
+    stdout: '',
+    stderr: 'Executable=/tmp/agy\nIdentifier=agy-5555494400000000000000000000000000000000\nTeamIdentifier=not set\n',
+  }));
+  assert.equal(stripped, 'agy');
+});

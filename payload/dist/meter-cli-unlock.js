@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const {
   getStateDir,
   assertNotOfficialAntigravityApp,
@@ -316,8 +316,31 @@ function getCliBackupDir(options = {}) {
   return dir;
 }
 
+function normalizeCodeSignIdentifier(rawIdentifier, fallbackIdentifier = null) {
+  const trimmed = String(rawIdentifier || '').trim();
+  if (!trimmed) return fallbackIdentifier || null;
+  const stripped = trimmed.replace(/-[0-9a-fA-F]{40}$/, '');
+  return stripped || fallbackIdentifier || null;
+}
+
+function extractCodeSignIdentifier(targetPath, fallbackIdentifier = null, spawnImpl = spawnSync) {
+  try {
+    const r = spawnImpl('codesign', ['-dv', targetPath], { encoding: 'utf8' });
+    const out = `${r?.stdout || ''}\n${r?.stderr || ''}`;
+    const m = out.match(/^Identifier=(.+)$/m);
+    if (m && m[1]) {
+      return normalizeCodeSignIdentifier(m[1], fallbackIdentifier);
+    }
+  } catch {}
+  return fallbackIdentifier || null;
+}
+
 function atomicWriteCliBinary(targetPath, dataBuf, options = {}) {
   assertNotOfficialAntigravityApp(targetPath, 'write agy CLI binary');
+  const shouldSign = options.codesign === true && options.skipCodesign !== true && process.platform === 'darwin';
+  const signId = shouldSign
+    ? extractCodeSignIdentifier(targetPath, path.basename(targetPath), options.spawnSync || spawnSync)
+    : null;
   const stat = fs.statSync(targetPath);
   const tmpPath = `${targetPath}.hakimi_cli_tmp_${process.pid}`;
   try {
@@ -326,8 +349,11 @@ function atomicWriteCliBinary(targetPath, dataBuf, options = {}) {
     fs.renameSync(tmpPath, targetPath);
 
     let signed = false;
-    if (options.codesign === true && options.skipCodesign !== true && process.platform === 'darwin') {
-      execFileSync('codesign', ['--force', '--sign', '-', '--options', 'runtime', targetPath], { stdio: 'pipe' });
+    if (shouldSign) {
+      const signArgs = ['--force', '--sign', '-'];
+      if (signId) signArgs.push('--identifier', signId);
+      signArgs.push('--options', 'runtime', targetPath);
+      execFileSync('codesign', signArgs, { stdio: 'pipe' });
       execFileSync('codesign', ['--verify', '--strict', targetPath], { stdio: 'pipe' });
       signed = true;
     }
@@ -485,6 +511,8 @@ function applyAgyCliUnlock(options = {}) {
 
 module.exports = {
   FUNC_REGION,
+  normalizeCodeSignIdentifier,
+  extractCodeSignIdentifier,
   detectAgyCliBinary,
   analyzeAgyCli,
   applyAgyCliUnlock,

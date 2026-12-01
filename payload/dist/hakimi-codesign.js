@@ -602,10 +602,35 @@ function resolveSigningIdentity(options = {}) {
   };
 }
 
+function normalizeCodeSignIdentifier(rawIdentifier, fallbackIdentifier = null) {
+  const trimmed = String(rawIdentifier || '').trim();
+  if (!trimmed) return fallbackIdentifier || null;
+  const stripped = trimmed.replace(/-[0-9a-fA-F]{40}$/, '');
+  return stripped || fallbackIdentifier || null;
+}
+
+function extractCodeSignIdentifier(targetPath, fallbackIdentifier = null, spawnImpl = spawnSync) {
+  try {
+    // codesign -dv writes metadata (including Identifier=...) to stderr even on exit 0
+    const codesignBin = resolveMacTool('/usr/bin/codesign', 'codesign');
+    const r = spawnImpl(codesignBin, ['-dv', targetPath], { encoding: 'utf8' });
+    const out = `${r?.stdout || ''}\n${r?.stderr || ''}`;
+    const m = out.match(/^Identifier=(.+)$/m);
+    if (m && m[1]) {
+      return normalizeCodeSignIdentifier(m[1], fallbackIdentifier);
+    }
+  } catch {}
+  return fallbackIdentifier || null;
+}
+
 function buildCodesignArgs(targetPath, options = {}) {
   const identity = String(options.identity || ADHOC_IDENTITY).trim() || ADHOC_IDENTITY;
   const isAdhoc = identity === ADHOC_IDENTITY;
+  const identifier = options.identifier ? String(options.identifier).trim() : '';
   const args = ['--force', '--sign', identity];
+  if (identifier) {
+    args.push('--identifier', identifier);
+  }
   if (!isAdhoc) {
     // Non-Apple / local self-signed certs must disable Apple TSA timestamping for offline reliability
     args.push('--timestamp=none');
@@ -627,6 +652,7 @@ function signAndVerifyTargets(params = {}, options = {}) {
   const entAppPath = params.entAppPath;
   const stageLsPath = params.stageLsPath || null;
   const entLsPath = params.entLsPath || null;
+  const lsIdentifier = params.lsIdentifier ? normalizeCodeSignIdentifier(params.lsIdentifier, null) : null;
   const signLs = params.signLs === true && Boolean(stageLsPath);
   const verifyLs = params.verifyLs !== false && Boolean(stageLsPath) && fs.existsSync(stageLsPath);
 
@@ -645,6 +671,7 @@ function signAndVerifyTargets(params = {}, options = {}) {
         codesignBin,
         buildCodesignArgs(stageLsPath, {
           identity,
+          identifier: lsIdentifier,
           hardenedRuntime: true,
           entitlementsPath: entLsPath,
         }),
@@ -793,6 +820,8 @@ module.exports = {
   buildOpensslCertConfig,
   ensureLocalSigningCert,
   resolveSigningIdentity,
+  normalizeCodeSignIdentifier,
+  extractCodeSignIdentifier,
   buildCodesignArgs,
   signAndVerifyTargets,
 };

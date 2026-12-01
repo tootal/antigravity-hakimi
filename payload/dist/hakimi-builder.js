@@ -22,7 +22,7 @@ const fs = require('fs');
 const https = require('https');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
 const asarEngine = require('./asar-engine');
 const hakimiCodesign = require('./hakimi-codesign');
@@ -1131,6 +1131,14 @@ function extractEntitlements(targetPath, fallbackXml, execImpl = execFileSync) {
   return fallbackXml;
 }
 
+function normalizeCodeSignIdentifier(rawIdentifier, fallbackIdentifier = null) {
+  return hakimiCodesign.normalizeCodeSignIdentifier(rawIdentifier, fallbackIdentifier);
+}
+
+function extractCodeSignIdentifier(targetPath, fallbackIdentifier = null, spawnImpl = spawnSync) {
+  return hakimiCodesign.extractCodeSignIdentifier(targetPath, fallbackIdentifier, spawnImpl);
+}
+
 function cloneAppBundle(srcAppPath, destAppPath, execImpl = execFileSync) {
   asarEngine.assertNotOfficialAntigravityApp(destAppPath, '复制沙盒应用');
   fs.mkdirSync(path.dirname(destAppPath), { recursive: true });
@@ -1186,13 +1194,15 @@ function stageBuildHakimiApp(spec = {}, options = {}) {
     const stageAsar = path.join(stageAppPath, 'Contents', 'Resources', 'app.asar');
     const stagePlist = path.join(stageAppPath, 'Contents', 'Info.plist');
 
-    // Stage 2: Extract official entitlements before mutating binaries
+    // Stage 2: Extract official entitlements & signing identifier before mutating binaries
     currentStage = 'entitlements';
     const entAppPath = path.join(stageDir, 'app.entitlements');
     const entLsPath = path.join(stageDir, 'ls.entitlements');
+    let lsSignId = 'language_server';
     if (options.skipCodesign !== true && process.platform === 'darwin') {
       fs.writeFileSync(entAppPath, extractEntitlements(sourceAppPath, FALLBACK_APP_ENTITLEMENTS, execImpl), 'utf8');
       fs.writeFileSync(entLsPath, extractEntitlements(srcLs, FALLBACK_LS_ENTITLEMENTS, execImpl), 'utf8');
+      lsSignId = extractCodeSignIdentifier(srcLs, 'language_server', options.spawnSync || spawnSync);
     }
 
     // Stage 3: Region / Free-tier unlock patch on language_server
@@ -1295,6 +1305,7 @@ function stageBuildHakimiApp(spec = {}, options = {}) {
           entAppPath,
           stageLsPath: stageLs,
           entLsPath,
+          lsIdentifier: lsSignId,
           signLs: true,
           verifyLs: true,
         },
@@ -1637,6 +1648,8 @@ module.exports = {
   writeBuildMeta,
   updateInfoPlistIntegrity,
   extractEntitlements,
+  normalizeCodeSignIdentifier,
+  extractCodeSignIdentifier,
   cloneAppBundle,
   stageBuildHakimiApp,
   cleanupOrphanUpdaterArtifacts,

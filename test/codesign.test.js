@@ -305,10 +305,12 @@ test('ensureLocalSigningCert skips in non-interactive sessions, cleans up on tru
 test('buildCodesignArgs and signAndVerifyTargets enforce --timestamp=none, never add --options runtime/--deep to outer app, guard official app, and respect strict vs fallback', () => {
   const lsCertArgs = hakimiCodesign.buildCodesignArgs('/tmp/stage/ls', {
     identity: HASH_DEFAULT,
+    identifier: 'language_server',
     hardenedRuntime: true,
     entitlementsPath: '/tmp/ls.ent',
   });
   assert.ok(lsCertArgs.includes('--timestamp=none'));
+  assert.ok(lsCertArgs.includes('--identifier') && lsCertArgs[lsCertArgs.indexOf('--identifier') + 1] === 'language_server');
   assert.ok(lsCertArgs.includes('--options') && lsCertArgs.includes('runtime'));
   assert.ok(!lsCertArgs.includes('--deep'));
 
@@ -318,6 +320,7 @@ test('buildCodesignArgs and signAndVerifyTargets enforce --timestamp=none, never
     entitlementsPath: '/tmp/app.ent',
   });
   assert.ok(appCertArgs.includes('--timestamp=none'));
+  assert.ok(!appCertArgs.includes('--identifier'), 'Outer app derives identifier from Info.plist');
   assert.ok(!appCertArgs.includes('runtime'), 'Outer app must never enable hardened runtime');
   assert.ok(!appCertArgs.includes('--deep'), 'Outer app must never use --deep');
 
@@ -338,7 +341,7 @@ test('buildCodesignArgs and signAndVerifyTargets enforce --timestamp=none, never
     /official Antigravity\.app/
   );
 
-  // Non-strict persistent cert signing error falls back cleanly to ad-hoc
+  // Non-strict persistent cert signing error falls back cleanly to ad-hoc, preserving normalized lsIdentifier on both paths
   const callsFallback = [];
   const resFb = hakimiCodesign.signAndVerifyTargets(
     {
@@ -346,6 +349,7 @@ test('buildCodesignArgs and signAndVerifyTargets enforce --timestamp=none, never
       entAppPath: '/tmp/app.ent',
       stageLsPath: '/tmp/stage/ls',
       entLsPath: '/tmp/ls.ent',
+      lsIdentifier: 'language_server-5555494400000000000000000000000000000000',
       signLs: true,
       verifyLs: false,
       resolvedIdentity: {
@@ -372,6 +376,14 @@ test('buildCodesignArgs and signAndVerifyTargets enforce --timestamp=none, never
   assert.equal(resFb.isAdhoc, true);
   assert.equal(resFb.source, 'fallback-adhoc');
   assert.ok(callsFallback.some((a) => a.includes('--sign') && a.includes('-')));
+  const lsCalls = callsFallback.filter((a) => a.includes('/tmp/stage/ls'));
+  assert.equal(lsCalls.length, 2, 'Should attempt persistent cert then ad-hoc fallback for language_server');
+  for (const args of lsCalls) {
+    assert.equal(args[args.indexOf('--identifier') + 1], 'language_server');
+  }
+  const appSignCalls = callsFallback.filter((a) => a.includes('--force') && a.includes('/tmp/stage/哈基米.app'));
+  assert.equal(appSignCalls.length, 1);
+  assert.ok(!appSignCalls[0].includes('--identifier'));
 
   // Strict persistent cert signing error MUST throw and never downgrade to ad-hoc
   const callsStrict = [];

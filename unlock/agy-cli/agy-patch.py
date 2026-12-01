@@ -14,6 +14,7 @@ Without --in-place the result is written to PATH.patched (and ad-hoc signed on m
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import struct
 import subprocess
@@ -489,12 +490,37 @@ def detect_default_agy_binary():
     return os.path.expanduser("~/.local/bin/agy")
 
 
-def resign(path, container_format):
+def normalize_codesign_identifier(raw_id, fallback_id=None):
+    trimmed = (raw_id or "").strip()
+    if not trimmed:
+        return fallback_id
+    stripped = re.sub(r"-[0-9a-fA-F]{40}$", "", trimmed)
+    return stripped or fallback_id
+
+
+def extract_codesign_identifier(path, fallback_id=None):
+    if sys.platform != "darwin":
+        return fallback_id
+    try:
+        res = subprocess.run(["codesign", "-dv", path], capture_output=True, text=True)
+        out = (res.stdout or "") + "\n" + (res.stderr or "")
+        m = re.search(r"^Identifier=(.+)$", out, re.MULTILINE)
+        if m and m.group(1):
+            return normalize_codesign_identifier(m.group(1), fallback_id)
+    except OSError:
+        pass
+    return fallback_id
+
+
+def resign(path, container_format, identifier=None):
     if sys.platform != "darwin" or container_format != "Mach-O":
         print("[i] non-Mach-O or non-macOS target: no ad-hoc signing step applied")
         return
-    subprocess.run(["codesign", "--force", "--sign", "-", "--options", "runtime", path],
-                   check=True, capture_output=True)
+    cmd = ["codesign", "--force", "--sign", "-"]
+    if identifier:
+        cmd.extend(["--identifier", identifier])
+    cmd.extend(["--options", "runtime", path])
+    subprocess.run(cmd, check=True, capture_output=True)
     subprocess.run(["codesign", "--verify", "--verbose=1", path],
                    check=True, capture_output=True)
 
@@ -547,13 +573,14 @@ def main():
     dst = src_real if args.in_place else src + ".patched"
     if before != after:
         assert_not_official_antigravity(dst)
+        orig_sign_id = extract_codesign_identifier(src_real, os.path.basename(src_real))
         tmp_dst = f"{dst}.hakimi_tmp_{os.getpid()}"
         try:
             with open(tmp_dst, "wb") as fh:
                 fh.write(data)
             os.chmod(tmp_dst, 0o755)
             os.replace(tmp_dst, dst)
-            resign(dst, container["format"])
+            resign(dst, container["format"], orig_sign_id)
         finally:
             if os.path.exists(tmp_dst):
                 try:
