@@ -424,6 +424,9 @@ function registerIpcOnce() {
   });
 
   ipcMain.handle('context-meter:fork-session', handleForkSession);
+  ipcMain.handle('context-meter:code-run-cwd', handleCodeBlockCwd);
+  ipcMain.handle('context-meter:code-run', handleCodeBlockRun);
+  ipcMain.handle('context-meter:code-run-stop', handleCodeBlockRunStop);
 
   ipcMain.handle('context-meter:cli-unlock-status', async (event, options) => {
     const url = isLocalMainFrameSender(event);
@@ -910,6 +913,11 @@ exports.installContextMeter = function (win) {
       void ensureMeterInjected(win, { force: false });
     });
     wc.on('zoom-changed', () => syncWindowOverlayHeight(win));
+    wc.once?.('destroyed', () => {
+      try {
+        require('./meter-shell-runner').stopAllRunsForOwner(String(wc.id));
+      } catch {}
+    });
   };
 
   const initialWc = getWindowWebContents(win);
@@ -1455,6 +1463,115 @@ async function handleAccountsSwitch(event, payload = {}, deps = {}) {
   }
 }
 
+async function resolveLocalRpcCallerForCodeRun(deps = {}) {
+  if (typeof deps.callRpc === 'function') return deps.callRpc;
+  try {
+    const { connect } = require('./local-api');
+    const api = await connect();
+    return api.call;
+  } catch {
+    return null;
+  }
+}
+
+async function handleCodeBlockCwd(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持在本机直接执行代码块' };
+  }
+  try {
+    const runner = deps.runner || require('./meter-shell-runner');
+    const req = payload && typeof payload === 'object' ? payload : {};
+    const callRpc = await resolveLocalRpcCallerForCodeRun(deps);
+    const res = await runner.resolveConversationCwd({
+      cascadeId: req.cascadeId,
+      workspaceUriHint: req.workspaceUriHint,
+      cwd: req.cwd,
+      callRpc,
+      bypassCache: req.bypassCache === true,
+      homeDir: deps.homeDir,
+    });
+    return { ...res, supported: true };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+async function handleCodeBlockRun(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持在本机直接执行代码块' };
+  }
+  try {
+    const runner = deps.runner || require('./meter-shell-runner');
+    const req = payload && typeof payload === 'object' ? payload : {};
+    const callRpc = await resolveLocalRpcCallerForCodeRun(deps);
+    const cwdRes = await runner.resolveConversationCwd({
+      cascadeId: req.cascadeId,
+      workspaceUriHint: req.workspaceUriHint,
+      cwd: req.cwd,
+      callRpc,
+      homeDir: deps.homeDir,
+    });
+    const sender = event?.sender;
+    const ownerKey = sender && sender.id !== undefined ? String(sender.id) : 'default';
+    const emit = typeof deps.emit === 'function'
+      ? deps.emit
+      : (evData) => {
+          try {
+            if (sender && !sender.isDestroyed?.() && typeof sender.send === 'function') {
+              sender.send('context-meter:code-run-event', evData);
+            }
+          } catch {}
+        };
+    return runner.startCodeBlockRun(req, {
+      ...(deps.runnerOptions || {}),
+      cwd: cwdRes.cwd,
+      cwdSource: cwdRes.cwdSource,
+      ownerKey,
+      emit,
+    });
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+async function handleCodeBlockRunStop(event, runId, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持在本机直接执行代码块' };
+  }
+  try {
+    const runner = deps.runner || require('./meter-shell-runner');
+    const sender = event?.sender;
+    const ownerKey = sender && sender.id !== undefined ? String(sender.id) : 'default';
+    return runner.stopCodeBlockRun(runId, { ownerKey });
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 exports.handleModulesStatus = handleModulesStatus;
 exports.handleToggleModule = handleToggleModule;
 exports.handleRestartHost = handleRestartHost;
@@ -1464,6 +1581,9 @@ exports.handleAccountsSwitch = handleAccountsSwitch;
 exports.buildForkConversationRequest = buildForkConversationRequest;
 exports.buildForkedConversationTitle = buildForkedConversationTitle;
 exports.handleForkSession = handleForkSession;
+exports.handleCodeBlockCwd = handleCodeBlockCwd;
+exports.handleCodeBlockRun = handleCodeBlockRun;
+exports.handleCodeBlockRunStop = handleCodeBlockRunStop;
 exports.setAppQuitting = setAppQuitting;
 exports.getAppQuitting = getAppQuitting;
 exports.shouldInterceptWindowClose = shouldInterceptWindowClose;

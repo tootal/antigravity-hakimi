@@ -261,6 +261,7 @@
   /* @INSERT_MODEL_QUOTA_MODULE */
   /* @INSERT_ACCOUNT_SWITCHER_MODULE */
   /* @INSERT_MESSAGE_FORK_MODULE */
+  /* @INSERT_CODE_BLOCK_RUNNER_MODULE */
   /* @INSERT_MODEL_VISIBILITY_MODULE */
 
   function renderPlanDetail(ps) {
@@ -2181,6 +2182,9 @@
     triggerMessageForkForTest: (id, opts) => triggerMessageFork(id, opts),
     openMessageForkMenuForTest: (btn) => openMessageForkMenu(btn),
     closeMessageForkMenuForTest: () => closeMessageForkMenu(),
+    syncCodeBlockRunButtonsForTest: () => syncCodeBlockRunButtons(),
+    detectCodeBlockLanguageForTest: (preEl, wrapperEl) => detectCodeBlockLanguage(preEl, wrapperEl),
+    extractCodeBlockTextForTest: (preEl) => extractCodeBlockText(preEl),
     getHiddenModelsForTest: () => getHiddenModelsList(),
     setHiddenModelsForTest: (list) => setHiddenModelsList(list),
     toggleHiddenModelForTest: (key) => toggleHiddenModel(key),
@@ -2238,6 +2242,7 @@
       disposeModelQuota();
       if (typeof disposeAccountSwitcher === 'function') disposeAccountSwitcher();
       if (typeof disposeMessageFork === 'function') disposeMessageFork();
+      if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
       if (typeof disposeModelVisibility === 'function') disposeModelVisibility();
       try { if (typeof unsubscribeHakimiUpgradeChanged === 'function') unsubscribeHakimiUpgradeChanged(); } catch {}
       host.remove();
@@ -2254,6 +2259,7 @@
   if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true, consumeLastResult: true });
   render();
   if (typeof initMessageFork === 'function') initMessageFork();
+  if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
   if (typeof initModelVisibility === 'function') initModelVisibility();
   tick();
 })();

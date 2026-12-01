@@ -63,6 +63,7 @@ const PAYLOAD_FILES = [
   'meter-main.js',
   'meter-region-unlock.js',
   'meter-renderer.js',
+  'meter-shell-runner.js',
   'meter-ssh.js',
   'meter-storage.js',
   'modular-installer.js',
