@@ -1324,6 +1324,12 @@
         if (savedLang && ['zh-CN', 'zh-TW', 'en'].includes(savedLang) && savedLang !== currentPanelLanguage) {
           await applyPanelLanguage(savedLang, { persist: false });
         }
+        const savedUpgradeNotice = settingsRes.uiPreferences?.officialOnlyUpgradeNotice;
+        if (typeof savedUpgradeNotice === 'boolean' && savedUpgradeNotice !== officialOnlyUpgradeNotice &&
+            !btnHakimiUpgradeOfficialOnly?.disabled) {
+          officialOnlyUpgradeNotice = savedUpgradeNotice;
+          renderHakimiUpgradeState();
+        }
         if (hydrateModelQuotaPrefs(settingsRes.uiPreferences)) {
           renderModelQuota(true);
         }

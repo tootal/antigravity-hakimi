@@ -488,6 +488,7 @@
   const hakimiUpgradeDiag = el('hakimi-upgrade-diag');
   const hakimiUpgradeDiagTitle = el('hakimi-upgrade-diag-title');
   const hakimiUpgradeDiagBody = el('hakimi-upgrade-diag-body');
+  const btnHakimiUpgradeOfficialOnly = el('btn-hakimi-upgrade-official-only');
   const btnHakimiUpgradeInstall = el('btn-hakimi-upgrade-install');
   const btnHakimiUpgradeSync = el('btn-hakimi-upgrade-sync');
   const btnHakimiUpgradeForceMain = el('btn-hakimi-upgrade-force-main');
@@ -500,6 +501,7 @@
   const btnModalUpgradeCancel = el('btn-modal-upgrade-cancel');
   const btnModalUpgradeConfirm = el('btn-modal-upgrade-confirm');
 
+  let officialOnlyUpgradeNotice = window.__AGContextMeterSettings?.uiPreferences?.officialOnlyUpgradeNotice === true;
   let currentHakimiUpgradeState = null;
   let isHakimiUpgradeSyncBusy = false;
   let isHakimiUpgradeInstallBusy = false;
@@ -550,9 +552,15 @@
     const status = st?.status || 'idle';
     const isReady = Boolean(st && st.ok && st.supported !== false && status === 'ready' && st.staged);
 
-    // 严格「仅成功才提示」：顶栏按钮只在沙盒试构建与验签全绿（ready）时出现
+    if (btnHakimiUpgradeOfficialOnly) {
+      const checked = String(officialOnlyUpgradeNotice);
+      btnHakimiUpgradeOfficialOnly.setAttribute('aria-checked', checked);
+      btnHakimiUpgradeOfficialOnly.setAttribute('data-checked', checked);
+    }
+
     if (btnTopbarUpgrade) {
-      btnTopbarUpgrade.hidden = !isReady;
+      const showNotice = isReady && (!officialOnlyUpgradeNotice || st.staged.antigravityChanged === true);
+      btnTopbarUpgrade.hidden = !showNotice;
       if (prevTopbarHidden !== btnTopbarUpgrade.hidden) {
         updateResponsiveLayout();
       }
@@ -780,6 +788,22 @@
   });
   btnTopbarUpgrade?.addEventListener('blur', () => {
     hideTopbarActionTooltip(false);
+  });
+  btnHakimiUpgradeOfficialOnly?.addEventListener('click', async () => {
+    const previous = officialOnlyUpgradeNotice;
+    officialOnlyUpgradeNotice = !previous;
+    userActionSeq++;
+    btnHakimiUpgradeOfficialOnly.disabled = true;
+    renderHakimiUpgradeState();
+
+    const res = await saveSettingsPayloadBridge({ uiPreferences: { officialOnlyUpgradeNotice } })
+      .catch((err) => ({ ok: false, error: err?.message }));
+    if (!res?.ok) {
+      officialOnlyUpgradeNotice = previous;
+      renderHakimiUpgradeState();
+      showHakimiUpgradeResult(false, res?.error || t('msg.saveFail'));
+    }
+    btnHakimiUpgradeOfficialOnly.disabled = false;
   });
   btnHakimiUpgradeInstall?.addEventListener('click', openHakimiUpgradeModal);
   btnHakimiUpgradeSync?.addEventListener('click', () => {

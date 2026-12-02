@@ -1091,6 +1091,7 @@
 
       // 哈基米双源自更新
       'upgrade.topbarAria': { 'zh-CN': '重启并应用已校验的新版本', 'zh-TW': '重啟並套用已校驗的新版本', en: 'Restart and apply verified upgrade' },
+      'upgrade.topbarOfficialOnly': { 'zh-CN': '仅在 Antigravity 升级时显示顶栏提醒', 'zh-TW': '僅在 Antigravity 升級時顯示頂欄提醒', en: 'Show top bar reminder only for Antigravity upgrades' },
       'upgrade.topbarLabel': { 'zh-CN': '重启更新', 'zh-TW': '重啟更新', en: 'Restart Upgrade' },
       'upgrade.topbarTipTitle': { 'zh-CN': '新版本已校验就绪', 'zh-TW': '新版本已校驗就緒', en: 'Verified Upgrade Ready' },
       'upgrade.topbarTipFallback': { 'zh-CN': '后台沙盒补丁与签名校验已通过，点击重启即可原子替换生效', 'zh-TW': '後台沙盒修補與簽章校驗已通過，點擊重啟即可原子替換生效', en: 'Sandbox patch & codesign verified. Click to restart and apply.' },

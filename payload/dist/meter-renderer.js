@@ -1929,6 +1929,12 @@
           </div>
           <div id="hakimi-upgrade-desc" class="ctx-settings-card-desc" data-i18n="upgrade.card.desc">后台静默检测官方 Antigravity 与哈基米 main 更新并在独立沙盒完成补丁与验签，仅全部通过后提示重启替换；试构建失败时安全保留当前版本。</div>
           <div id="hakimi-upgrade-meta" class="ctx-client-lang-note">—</div>
+          <label class="ctx-toggle-row" for="btn-hakimi-upgrade-official-only">
+            <span class="ctx-toggle-row-title" data-i18n="upgrade.topbarOfficialOnly">仅在 Antigravity 升级时显示顶栏提醒</span>
+            <button id="btn-hakimi-upgrade-official-only" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" data-i18n-aria="upgrade.topbarOfficialOnly">
+              <span class="ctx-switch-thumb"></span>
+            </button>
+          </label>
           <div id="hakimi-upgrade-diag" class="hakimi-upgrade-diag" hidden>
             <div id="hakimi-upgrade-diag-title" class="hakimi-upgrade-diag-title"></div>
             <div id="hakimi-upgrade-diag-body" class="hakimi-upgrade-diag-body"></div>
@@ -3643,6 +3649,7 @@
 
       // 哈基米双源自更新
       'upgrade.topbarAria': { 'zh-CN': '重启并应用已校验的新版本', 'zh-TW': '重啟並套用已校驗的新版本', en: 'Restart and apply verified upgrade' },
+      'upgrade.topbarOfficialOnly': { 'zh-CN': '仅在 Antigravity 升级时显示顶栏提醒', 'zh-TW': '僅在 Antigravity 升級時顯示頂欄提醒', en: 'Show top bar reminder only for Antigravity upgrades' },
       'upgrade.topbarLabel': { 'zh-CN': '重启更新', 'zh-TW': '重啟更新', en: 'Restart Upgrade' },
       'upgrade.topbarTipTitle': { 'zh-CN': '新版本已校验就绪', 'zh-TW': '新版本已校驗就緒', en: 'Verified Upgrade Ready' },
       'upgrade.topbarTipFallback': { 'zh-CN': '后台沙盒补丁与签名校验已通过，点击重启即可原子替换生效', 'zh-TW': '後台沙盒修補與簽章校驗已通過，點擊重啟即可原子替換生效', en: 'Sandbox patch & codesign verified. Click to restart and apply.' },
@@ -14066,6 +14073,7 @@
   const hakimiUpgradeDiag = el('hakimi-upgrade-diag');
   const hakimiUpgradeDiagTitle = el('hakimi-upgrade-diag-title');
   const hakimiUpgradeDiagBody = el('hakimi-upgrade-diag-body');
+  const btnHakimiUpgradeOfficialOnly = el('btn-hakimi-upgrade-official-only');
   const btnHakimiUpgradeInstall = el('btn-hakimi-upgrade-install');
   const btnHakimiUpgradeSync = el('btn-hakimi-upgrade-sync');
   const btnHakimiUpgradeForceMain = el('btn-hakimi-upgrade-force-main');
@@ -14078,6 +14086,7 @@
   const btnModalUpgradeCancel = el('btn-modal-upgrade-cancel');
   const btnModalUpgradeConfirm = el('btn-modal-upgrade-confirm');
 
+  let officialOnlyUpgradeNotice = window.__AGContextMeterSettings?.uiPreferences?.officialOnlyUpgradeNotice === true;
   let currentHakimiUpgradeState = null;
   let isHakimiUpgradeSyncBusy = false;
   let isHakimiUpgradeInstallBusy = false;
@@ -14128,9 +14137,15 @@
     const status = st?.status || 'idle';
     const isReady = Boolean(st && st.ok && st.supported !== false && status === 'ready' && st.staged);
 
-    // 严格「仅成功才提示」：顶栏按钮只在沙盒试构建与验签全绿（ready）时出现
+    if (btnHakimiUpgradeOfficialOnly) {
+      const checked = String(officialOnlyUpgradeNotice);
+      btnHakimiUpgradeOfficialOnly.setAttribute('aria-checked', checked);
+      btnHakimiUpgradeOfficialOnly.setAttribute('data-checked', checked);
+    }
+
     if (btnTopbarUpgrade) {
-      btnTopbarUpgrade.hidden = !isReady;
+      const showNotice = isReady && (!officialOnlyUpgradeNotice || st.staged.antigravityChanged === true);
+      btnTopbarUpgrade.hidden = !showNotice;
       if (prevTopbarHidden !== btnTopbarUpgrade.hidden) {
         updateResponsiveLayout();
       }
@@ -14358,6 +14373,22 @@
   });
   btnTopbarUpgrade?.addEventListener('blur', () => {
     hideTopbarActionTooltip(false);
+  });
+  btnHakimiUpgradeOfficialOnly?.addEventListener('click', async () => {
+    const previous = officialOnlyUpgradeNotice;
+    officialOnlyUpgradeNotice = !previous;
+    userActionSeq++;
+    btnHakimiUpgradeOfficialOnly.disabled = true;
+    renderHakimiUpgradeState();
+
+    const res = await saveSettingsPayloadBridge({ uiPreferences: { officialOnlyUpgradeNotice } })
+      .catch((err) => ({ ok: false, error: err?.message }));
+    if (!res?.ok) {
+      officialOnlyUpgradeNotice = previous;
+      renderHakimiUpgradeState();
+      showHakimiUpgradeResult(false, res?.error || t('msg.saveFail'));
+    }
+    btnHakimiUpgradeOfficialOnly.disabled = false;
   });
   btnHakimiUpgradeInstall?.addEventListener('click', openHakimiUpgradeModal);
   btnHakimiUpgradeSync?.addEventListener('click', () => {
@@ -15508,6 +15539,12 @@
         const savedLang = settingsRes.panelLanguage || settingsRes.uiPreferences?.panelLanguage;
         if (savedLang && ['zh-CN', 'zh-TW', 'en'].includes(savedLang) && savedLang !== currentPanelLanguage) {
           await applyPanelLanguage(savedLang, { persist: false });
+        }
+        const savedUpgradeNotice = settingsRes.uiPreferences?.officialOnlyUpgradeNotice;
+        if (typeof savedUpgradeNotice === 'boolean' && savedUpgradeNotice !== officialOnlyUpgradeNotice &&
+            !btnHakimiUpgradeOfficialOnly?.disabled) {
+          officialOnlyUpgradeNotice = savedUpgradeNotice;
+          renderHakimiUpgradeState();
         }
         if (hydrateModelQuotaPrefs(settingsRes.uiPreferences)) {
           renderModelQuota(true);
