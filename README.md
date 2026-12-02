@@ -9,6 +9,7 @@
 1. **账号地区 / Free-tier 自适应解锁与版本同步检测**
    - [`meter-region-unlock.js`](payload/dist/meter-region-unlock.js) 动态解析 `language_server` Mach-O Go `.gopclntab` 符号表与 `authclient.ValidateAndOnboardAccount` 指令特征，自动定位 `"free-tier"` 限制分支并写入无条件跳转，不依赖写死 SHA-256 或固定偏移。
    - **`agy` CLI 地区解锁（macOS ARM64 & Linux `x86-64` / `arm64`）**：[`meter-cli-unlock.js`](payload/dist/meter-cli-unlock.js) 与独立 Python 版 [`unlock/agy-cli/agy-patch.py`](unlock/agy-cli/agy-patch.py) 支持在 macOS 和 Linux（兼容 ELF64 PIE `.rela.dyn`）上对本机 `agy` CLI 二进制执行自适应地区解锁。
+   - **Google Antigravity VSCode 扩展地区解锁**：[`scripts/vscode-unlock.js`](scripts/vscode-unlock.js) 独立适配扩展实际启动的 `~/.gemini/bin/agy --hub` 后端，支持 macOS ARM64 与 Linux `x86-64` / `arm64`，提供 `npm run unlock:vscode`，不接入桌面端构建链路。
    - **语义化版本同步检测**：比对只读官方 `/Applications/Antigravity.app` 与 `/Applications/哈基米.app` 的 `CFBundleShortVersionString`，仅当官方版本**高于**哈基米版本时弹出同步提示；当哈基米通过内置升级超前于本地只读官方版时自动放行。
 
 2. **双源静默自动升级与一键原子冷替换**
@@ -106,7 +107,25 @@ python3 linux/hakimi-linux.py install-timer   # 更新后自动重打（systemd 
 
 macOS 上通过 Homebrew 安装的 `agy` 若指向 `.homebrew-command-wrappers/agy` 启动脚本，Node.js 与 Python 工具会静态解析该 cask 的标准包装格式，定位同版本目录内的真实 `antigravity` 二进制再检测/修补；自动检测与 `--binary` 均支持，包装脚本和入口软链接保持不变，官方 `.app` 路径保护同样适用。
 
-### 3. 为已构建的 `哈基米.app` 快速换图标
+### 3. 解锁 Google Antigravity VSCode 扩展（macOS / Linux）
+
+VSCode 扩展默认下载并启动 `~/.gemini/bin/agy --hub --app_data_dir=antigravity`，与本机其他 `agy` CLI 路径相互独立。本入口只处理该扩展后端，支持 macOS ARM64 Mach-O 与 Linux `x86-64` / `arm64` ELF64，不接入 `build-hakimi.sh`，也不会在显式路径失败时回退修改其他 `agy`。
+
+```bash
+# 只读检查扩展后端状态
+npm run unlock:vscode -- --analyze
+
+# 备份并解锁默认的 ~/.gemini/bin/agy
+npm run unlock:vscode
+
+# 显式指定二进制（支持绝对/相对路径、~/、空格与符号链接）
+npm run unlock:vscode -- --analyze --binary '~/custom path/agy'
+npm run unlock:vscode -- --binary '~/custom path/agy'
+```
+
+完成后重载 VSCode 窗口或重启 Antigravity Agent Server。扩展更新替换 `agy` 后需重新运行 `npm run unlock:vscode`。Remote-SSH 场景需在远端 Linux 检出仓库后执行；Windows 暂不支持。自定义目标所在目录必须可写，且目标必须是受支持的 Mach-O / ELF64 可执行文件（不执行普通 Shell wrapper）。
+
+### 4. 为已构建的 `哈基米.app` 快速换图标
 
 `set-hakimi-icon.sh` 原位替换 `.icns` 与 `app.asar/icon.png` 并刷新完整性与签名（约 1~2 秒，不重新复制 `language_server`）：
 
@@ -121,7 +140,7 @@ bash ./set-hakimi-icon.sh --icon ~/Pictures/logo.png --raw-icon
 bash ./set-hakimi-icon.sh --restore --restart
 ```
 
-### 4. 构建参数说明
+### 5. 构建参数说明
 
 直接运行 `./build-hakimi.sh` 即可一步完成：**拉取/复用官方最新签名版**（断网时自动回退本机官方源）→ **覆盖安装** → **联动解锁本机 `agy` CLI** → **自动重启或首次打开 `哈基米.app`**（Linux 上则自动仅解锁 `agy` CLI）。
 

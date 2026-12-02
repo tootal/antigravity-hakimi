@@ -12,6 +12,7 @@
     "build:hakimi": "bash ./build-hakimi.sh",
     "set-icon": "bash ./set-hakimi-icon.sh",
     "unlock:cli": "node scripts/cli-unlock.js --apply",
+    "unlock:vscode": "node scripts/vscode-unlock.js --apply",
     "doctor": "node scripts/doctor.js"
   },
   "keywords": [
