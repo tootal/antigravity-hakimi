@@ -369,6 +369,35 @@
           </div>
         </div>
 
+        <!-- 5. 会话快捷按钮显示（归档 / 置顶防误触） -->
+        <div class="ctx-settings-card" id="conv-actions-card">
+          <div class="ctx-settings-card-hdr">
+            <div class="ctx-settings-card-title" data-i18n="settings.convActions.title">🔘 会话快捷按钮显示</div>
+            <span id="conv-actions-badge" class="key-pill pill-muted" data-i18n="settings.convActions.badgeAllShown">全部显示</span>
+          </div>
+          <div class="ctx-settings-card-desc" data-i18n="settings.convActions.desc">分别控制左侧边栏会话行外露的归档、置顶图标按钮显示，防止误触；隐藏后仍可在右侧「⋮」菜单或右键菜单中操作，实时生效无需重启。</div>
+          <div class="ctx-toggle-list">
+            <label class="ctx-toggle-row" for="btn-toggle-archive-visibility">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="settings.convActions.archiveTitle">显示归档按钮</span>
+                <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.archiveSub">关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档</span>
+              </span>
+              <button id="btn-toggle-archive-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.archiveTitle">
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+            <label class="ctx-toggle-row" for="btn-toggle-pin-visibility">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="settings.convActions.pinTitle">显示置顶按钮</span>
+                <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.pinSub">关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽</span>
+              </span>
+              <button id="btn-toggle-pin-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.pinTitle">
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+          </div>
+        </div>
+
         <!-- 保留：兼容隐藏旧中文折叠触发节点 -->
         <div id="chinese-i18n-drawer" hidden>
           <button id="btn-toggle-chinese" type="button" hidden></button>

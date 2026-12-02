@@ -263,6 +263,7 @@
   /* @INSERT_MESSAGE_FORK_MODULE */
   /* @INSERT_CODE_BLOCK_RUNNER_MODULE */
   /* @INSERT_MODEL_VISIBILITY_MODULE */
+  /* @INSERT_CONVERSATION_ACTIONS_MODULE */
 
   function renderPlanDetail(ps) {
     if (!ps) return;
@@ -1329,6 +1330,9 @@
         if (typeof hydrateHiddenModelsPrefs === 'function') {
           hydrateHiddenModelsPrefs(settingsRes.uiPreferences);
         }
+        if (typeof hydrateConvActionPrefs === 'function') {
+          hydrateConvActionPrefs(settingsRes.uiPreferences);
+        }
       } else {
         try {
           const localLang = localStorage?.getItem('ag_panel_language');
@@ -1346,7 +1350,8 @@
             quotaShow5h: show5hQuota,
             quotaMinimized: userMinimized,
             quotaDisplayMode,
-            hiddenModels: typeof getHiddenModelsList === 'function' ? getHiddenModelsList() : []
+            hiddenModels: typeof getHiddenModelsList === 'function' ? getHiddenModelsList() : [],
+            ...(typeof getConvActionPrefs === 'function' ? getConvActionPrefs() : {})
           }
         };
       }
@@ -2192,6 +2197,9 @@
     syncModelVisibilityForTest: () => syncModelVisibilityPanels(),
     getModelVisibilityStateForTest: () => getModelVisibilityStateSnapshot(),
     setModelVisibilityEditModeForTest: (enabled) => setModelVisibilityEditMode(enabled),
+    getConvActionPrefsForTest: () => getConvActionPrefs(),
+    setConvActionPrefsForTest: (patch) => setConvActionPrefs(patch),
+    syncConvActionButtonsForTest: () => syncConversationActionButtons(),
     getPanelLanguage: () => getPanelLanguage(),
     setPanelLanguage: (lang, opts) => applyPanelLanguage(lang, opts),
     renderModelQuotaForTest: (force = true) => renderModelQuota(force),
@@ -2244,6 +2252,7 @@
       if (typeof disposeMessageFork === 'function') disposeMessageFork();
       if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
       if (typeof disposeModelVisibility === 'function') disposeModelVisibility();
+      if (typeof disposeConversationActions === 'function') disposeConversationActions();
       try { if (typeof unsubscribeHakimiUpgradeChanged === 'function') unsubscribeHakimiUpgradeChanged(); } catch {}
       host.remove();
     }
@@ -2261,6 +2270,7 @@
   if (typeof initMessageFork === 'function') initMessageFork();
   if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
   if (typeof initModelVisibility === 'function') initModelVisibility();
+  if (typeof initConversationActions === 'function') initConversationActions();
   tick();
 })();
 

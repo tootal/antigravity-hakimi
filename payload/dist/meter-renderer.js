@@ -1589,10 +1589,17 @@
     .ctx-tier-matrix-v{color:var(--ag-text-secondary);overflow-wrap:anywhere}
     .ctx-tier-note-warn{font-size:10px;color:var(--ag-text-muted);background:rgba(234,179,8,0.07);border:1px solid rgba(234,179,8,0.22);border-radius:5px;padding:5px 8px;line-height:1.4}
 
-    .ctx-toggle-row{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:6px;padding:7px 9px;cursor:pointer}
+    .ctx-toggle-list{display:flex;flex-direction:column;gap:6px}
+    .ctx-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:6px;padding:7px 9px;cursor:pointer;user-select:none;transition:border-color .14s ease,background-color .14s ease}
+    .ctx-toggle-row:hover{border-color:var(--ag-btn-border-hover);background:var(--ag-bg-card-hover)}
     .ctx-toggle-row-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
     .ctx-toggle-row-title{font-size:11px;font-weight:600;color:var(--ag-text-primary)}
     .ctx-toggle-row-sub{font-size:10px;color:var(--ag-text-muted);line-height:1.35}
+    .ctx-switch{position:relative;display:inline-flex;align-items:center;box-sizing:border-box;width:32px;height:18px;padding:2px;margin:0;border:0;border-radius:999px;cursor:pointer;flex-shrink:0;background:rgba(128,128,128,0.28);box-shadow:inset 0 0 0 1px rgba(128,128,128,0.26);transition:background-color .16s ease,box-shadow .16s ease}
+    .ctx-switch:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
+    .ctx-switch[data-checked="true"]{background:#2563eb;box-shadow:inset 0 0 0 1px rgba(37,99,235,0.4)}
+    .ctx-switch-thumb{display:block;width:14px;height:14px;border-radius:999px;background:#e4e4e7;box-shadow:0 1px 2px rgba(0,0,0,0.3);transform:translateX(0);transition:transform .16s cubic-bezier(0.22,1,0.36,1),background-color .16s ease}
+    .ctx-switch[data-checked="true"] .ctx-switch-thumb{background:#ffffff;transform:translateX(14px)}
 
     .ctx-preset-checklist{display:flex;flex-direction:column;gap:5px}
     .ctx-preset-check-item{display:flex;align-items:flex-start;gap:7px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:6px;padding:6px 8px;cursor:pointer;font-size:10.5px;line-height:1.35}
@@ -2035,6 +2042,35 @@
           </div>
           <div id="hakimi-icon-result" class="unlock-result-box" style="display:none;">
             <div id="hakimi-icon-result-text" class="unlock-result-text"></div>
+          </div>
+        </div>
+
+        <!-- 5. 会话快捷按钮显示（归档 / 置顶防误触） -->
+        <div class="ctx-settings-card" id="conv-actions-card">
+          <div class="ctx-settings-card-hdr">
+            <div class="ctx-settings-card-title" data-i18n="settings.convActions.title">🔘 会话快捷按钮显示</div>
+            <span id="conv-actions-badge" class="key-pill pill-muted" data-i18n="settings.convActions.badgeAllShown">全部显示</span>
+          </div>
+          <div class="ctx-settings-card-desc" data-i18n="settings.convActions.desc">分别控制左侧边栏会话行外露的归档、置顶图标按钮显示，防止误触；隐藏后仍可在右侧「⋮」菜单或右键菜单中操作，实时生效无需重启。</div>
+          <div class="ctx-toggle-list">
+            <label class="ctx-toggle-row" for="btn-toggle-archive-visibility">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="settings.convActions.archiveTitle">显示归档按钮</span>
+                <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.archiveSub">关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档</span>
+              </span>
+              <button id="btn-toggle-archive-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.archiveTitle">
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+            <label class="ctx-toggle-row" for="btn-toggle-pin-visibility">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="settings.convActions.pinTitle">显示置顶按钮</span>
+                <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.pinSub">关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽</span>
+              </span>
+              <button id="btn-toggle-pin-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.pinTitle">
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
           </div>
         </div>
 
@@ -3677,7 +3713,19 @@
       'icon.modal.failed': { 'zh-CN': '图标替换未执行（当前版本未受影响）：{err}', 'zh-TW': '圖示替換未執行（目前版本未受影響）：{err}', en: 'Icon swap aborted (current app untouched): {err}' },
       'icon.lastResult.okCustom': { 'zh-CN': '✔ 自定义应用图标已生效！', 'zh-TW': '✔ 自訂應用圖示已生效！', en: '✔ Custom app icon applied!' },
       'icon.lastResult.okRestore': { 'zh-CN': '✔ 已恢复为官方默认应用图标！', 'zh-TW': '✔ 已恢復為官方預設應用圖示！', en: '✔ Official default app icon restored!' },
-      'icon.lastResult.fail': { 'zh-CN': '上次图标冷替换未完成：{err}', 'zh-TW': '上次圖示冷替換未完成：{err}', en: 'Previous icon cold-swap did not complete: {err}' }
+      'icon.lastResult.fail': { 'zh-CN': '上次图标冷替换未完成：{err}', 'zh-TW': '上次圖示冷替換未完成：{err}', en: 'Previous icon cold-swap did not complete: {err}' },
+
+      // 会话快捷按钮显示（归档 / 置顶防误触）
+      'settings.convActions.title': { 'zh-CN': '🔘 会话快捷按钮显示', 'zh-TW': '🔘 工作階段快捷按鈕顯示', en: '🔘 Conversation Action Buttons' },
+      'settings.convActions.desc': { 'zh-CN': '分别控制左侧边栏会话行外露的归档、置顶图标按钮显示，防止误触；隐藏后仍可在右侧「⋮」菜单或右键菜单中操作，实时生效无需重启。', 'zh-TW': '分別控制左側邊欄工作階段列外露的封存、置頂圖示按鈕顯示，防止誤觸；隱藏後仍可在右側「⋮」選單或右鍵選單中操作，即時生效無需重啟。', en: 'Toggle inline Archive and Pin icon buttons on sidebar conversation rows to prevent accidental clicks. Actions remain accessible in the "⋮" and context menus, and take effect immediately.' },
+      'settings.convActions.badgeAllShown': { 'zh-CN': '全部显示', 'zh-TW': '全部顯示', en: 'All Shown' },
+      'settings.convActions.badgeArchiveHidden': { 'zh-CN': '已隐藏归档', 'zh-TW': '已隱藏封存', en: 'Archive Hidden' },
+      'settings.convActions.badgePinHidden': { 'zh-CN': '已隐藏置顶', 'zh-TW': '已隱藏置頂', en: 'Pin Hidden' },
+      'settings.convActions.badgeBothHidden': { 'zh-CN': '已隐藏 2 项', 'zh-TW': '已隱藏 2 項', en: '2 Hidden' },
+      'settings.convActions.archiveTitle': { 'zh-CN': '显示归档按钮', 'zh-TW': '顯示封存按鈕', en: 'Show Archive Button' },
+      'settings.convActions.archiveSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的封存圖示，避免點擊或懸停時誤觸封存', en: 'Hide the inline Archive icon on sidebar conversation rows to avoid accidental archiving' },
+      'settings.convActions.pinTitle': { 'zh-CN': '显示置顶按钮', 'zh-TW': '顯示置頂按鈕', en: 'Show Pin Button' },
+      'settings.convActions.pinSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的置頂圖示，介面更清爽', en: 'Hide the inline Pin icon on sidebar conversation rows for a cleaner sidebar' }
   };
 
   function t(key, vars = null) {
@@ -12342,6 +12390,205 @@
     } catch {}
   }
 
+  // =========================================================================
+  // 侧边栏会话快捷按钮（归档 / 置顶）显示控制模块
+  // - 纯 CSS 方案：在 <html> 切换 data-hakimi-hide-archive-btn /
+  //   data-hakimi-hide-pin-btn 属性，精确匹配宿主原生
+  //   [data-testid="conversation-archive-button"] 与
+  //   [data-testid="conversation-pin-button"]，不扫描宿主 DOM 树。
+  // - 开关状态持久化至 uiPreferences（showArchiveButton / showPinButton）与
+  //   localStorage，实时生效无需重启。
+  // =========================================================================
+  const CONV_ACT_STYLE_ID = 'ag-conv-actions-style';
+  const CONV_ACT_LOCAL_STORAGE_KEY = 'ag_conv_action_buttons_v1';
+  const CONV_ACT_HIDE_ARCHIVE_ATTR = 'data-hakimi-hide-archive-btn';
+  const CONV_ACT_HIDE_PIN_ATTR = 'data-hakimi-hide-pin-btn';
+
+  let convActionPrefs = {
+    showArchiveButton: true,
+    showPinButton: true
+  };
+
+  function normalizeConvActionPrefs(raw, fallback = convActionPrefs) {
+    const base = {
+      showArchiveButton: fallback?.showArchiveButton !== false,
+      showPinButton: fallback?.showPinButton !== false
+    };
+    if (!raw || typeof raw !== 'object') return base;
+    return {
+      showArchiveButton: typeof raw.showArchiveButton === 'boolean' ? raw.showArchiveButton : base.showArchiveButton,
+      showPinButton: typeof raw.showPinButton === 'boolean' ? raw.showPinButton : base.showPinButton
+    };
+  }
+
+  function getConvActionPrefs() {
+    return {
+      showArchiveButton: convActionPrefs.showArchiveButton,
+      showPinButton: convActionPrefs.showPinButton
+    };
+  }
+
+  function applyConvActionPrefsState(nextRaw) {
+    const next = normalizeConvActionPrefs(nextRaw, convActionPrefs);
+    const changed =
+      next.showArchiveButton !== convActionPrefs.showArchiveButton ||
+      next.showPinButton !== convActionPrefs.showPinButton;
+    convActionPrefs = next;
+    return changed;
+  }
+
+  // 启动时优先从宿主持久化快照恢复，无快照时回退 localStorage
+  (() => {
+    const bootUi = (typeof window !== 'undefined' && window.__AGContextMeterSettings?.uiPreferences) || null;
+    if (bootUi && (typeof bootUi.showArchiveButton === 'boolean' || typeof bootUi.showPinButton === 'boolean')) {
+      applyConvActionPrefsState(bootUi);
+      return;
+    }
+    try {
+      const saved = localStorage?.getItem(CONV_ACT_LOCAL_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') applyConvActionPrefsState(parsed);
+      }
+    } catch {}
+  })();
+
+  function ensureConvActionsStyle() {
+    if (typeof document === 'undefined' || !document.head) return;
+    if (document.getElementById?.(CONV_ACT_STYLE_ID)) return;
+    const styleEl = document.createElement('style');
+    styleEl.id = CONV_ACT_STYLE_ID;
+    styleEl.textContent =
+      `html[${CONV_ACT_HIDE_ARCHIVE_ATTR}="true"] [data-testid="conversation-archive-button"]:not([role="menuitem"]){display:none!important;}\n` +
+      `html[${CONV_ACT_HIDE_PIN_ATTR}="true"] [data-testid="conversation-pin-button"]:not([role="menuitem"]){display:none!important;}`;
+    document.head.appendChild(styleEl);
+  }
+
+  function syncConversationActionButtons() {
+    if (state.disposed || typeof document === 'undefined') {
+      return { hideArchive: false, hidePin: false };
+    }
+    const hideArchive = !convActionPrefs.showArchiveButton;
+    const hidePin = !convActionPrefs.showPinButton;
+    const rootEl = document.documentElement;
+
+    if (hideArchive || hidePin) {
+      ensureConvActionsStyle();
+    }
+    if (rootEl) {
+      if (hideArchive) rootEl.setAttribute(CONV_ACT_HIDE_ARCHIVE_ATTR, 'true');
+      else rootEl.removeAttribute(CONV_ACT_HIDE_ARCHIVE_ATTR);
+      if (hidePin) rootEl.setAttribute(CONV_ACT_HIDE_PIN_ATTR, 'true');
+      else rootEl.removeAttribute(CONV_ACT_HIDE_PIN_ATTR);
+    }
+    return { hideArchive, hidePin };
+  }
+
+  function renderConvActionSettingsUI() {
+    const btnArchive = el('btn-toggle-archive-visibility');
+    const btnPin = el('btn-toggle-pin-visibility');
+    const badge = el('conv-actions-badge');
+
+    if (btnArchive) {
+      const shown = Boolean(convActionPrefs.showArchiveButton);
+      btnArchive.setAttribute('aria-checked', String(shown));
+      btnArchive.setAttribute('data-checked', String(shown));
+    }
+    if (btnPin) {
+      const shown = Boolean(convActionPrefs.showPinButton);
+      btnPin.setAttribute('aria-checked', String(shown));
+      btnPin.setAttribute('data-checked', String(shown));
+    }
+    if (badge) {
+      const showArchive = Boolean(convActionPrefs.showArchiveButton);
+      const showPin = Boolean(convActionPrefs.showPinButton);
+      if (showArchive && showPin) {
+        badge.textContent = t('settings.convActions.badgeAllShown');
+        badge.className = 'key-pill pill-muted';
+      } else if (!showArchive && !showPin) {
+        badge.textContent = t('settings.convActions.badgeBothHidden');
+        badge.className = 'key-pill pill-ok';
+      } else if (!showArchive) {
+        badge.textContent = t('settings.convActions.badgeArchiveHidden');
+        badge.className = 'key-pill pill-ok';
+      } else {
+        badge.textContent = t('settings.convActions.badgePinHidden');
+        badge.className = 'key-pill pill-ok';
+      }
+    }
+  }
+
+  function persistConvActionPrefs(patch = {}) {
+    applyConvActionPrefsState(patch);
+    userActionSeq++;
+    const snapshot = getConvActionPrefs();
+    try {
+      localStorage?.setItem(CONV_ACT_LOCAL_STORAGE_KEY, JSON.stringify(snapshot));
+    } catch {}
+    try {
+      if (typeof window !== 'undefined' && window.__AGContextMeterSettings && typeof window.__AGContextMeterSettings === 'object') {
+        window.__AGContextMeterSettings.uiPreferences = {
+          ...(window.__AGContextMeterSettings.uiPreferences || {}),
+          ...snapshot
+        };
+      }
+    } catch {}
+    if (typeof saveSettingsPayloadBridge === 'function') {
+      void saveSettingsPayloadBridge({ uiPreferences: snapshot });
+    }
+    renderConvActionSettingsUI();
+    syncConversationActionButtons();
+    return snapshot;
+  }
+
+  function setConvActionPrefs(patch = {}) {
+    return persistConvActionPrefs(patch);
+  }
+
+  function hydrateConvActionPrefs(uiPrefs) {
+    if (!uiPrefs || typeof uiPrefs !== 'object') return false;
+    if (typeof uiPrefs.showArchiveButton !== 'boolean' && typeof uiPrefs.showPinButton !== 'boolean') {
+      return false;
+    }
+    const changed = applyConvActionPrefsState(uiPrefs);
+    try {
+      localStorage?.setItem(CONV_ACT_LOCAL_STORAGE_KEY, JSON.stringify(getConvActionPrefs()));
+    } catch {}
+    renderConvActionSettingsUI();
+    if (changed) syncConversationActionButtons();
+    return changed;
+  }
+
+  function initConversationActions() {
+    if (state.disposed) return;
+
+    const btnArchive = el('btn-toggle-archive-visibility');
+    const btnPin = el('btn-toggle-pin-visibility');
+    if (btnArchive && !btnArchive._hakimiConvActBound) {
+      btnArchive._hakimiConvActBound = true;
+      btnArchive.addEventListener('click', () => {
+        persistConvActionPrefs({ showArchiveButton: !convActionPrefs.showArchiveButton });
+      });
+    }
+    if (btnPin && !btnPin._hakimiConvActBound) {
+      btnPin._hakimiConvActBound = true;
+      btnPin.addEventListener('click', () => {
+        persistConvActionPrefs({ showPinButton: !convActionPrefs.showPinButton });
+      });
+    }
+
+    renderConvActionSettingsUI();
+    syncConversationActionButtons();
+  }
+
+  function disposeConversationActions() {
+    try {
+      document.documentElement?.removeAttribute?.(CONV_ACT_HIDE_ARCHIVE_ATTR);
+      document.documentElement?.removeAttribute?.(CONV_ACT_HIDE_PIN_ATTR);
+    } catch {}
+    try { document.getElementById?.(CONV_ACT_STYLE_ID)?.remove?.(); } catch {}
+  }
+
 
   function renderPlanDetail(ps) {
     if (!ps) return;
@@ -13411,6 +13658,7 @@
     try { if (typeof syncMessageForkButtons === 'function') syncMessageForkButtons(); } catch {}
     try { if (typeof syncCodeBlockRunButtons === 'function') syncCodeBlockRunButtons(); } catch {}
     try { if (typeof syncModelVisibilityPanels === 'function') syncModelVisibilityPanels(); } catch {}
+    try { if (typeof renderConvActionSettingsUI === 'function') renderConvActionSettingsUI(); } catch {}
     try {
       if (typeof renderPlanDetail === 'function' && ANTIGRAVITY_TOKEN_DATA?.planStatus) {
         renderPlanDetail(ANTIGRAVITY_TOKEN_DATA.planStatus);
@@ -15267,6 +15515,9 @@
         if (typeof hydrateHiddenModelsPrefs === 'function') {
           hydrateHiddenModelsPrefs(settingsRes.uiPreferences);
         }
+        if (typeof hydrateConvActionPrefs === 'function') {
+          hydrateConvActionPrefs(settingsRes.uiPreferences);
+        }
       } else {
         try {
           const localLang = localStorage?.getItem('ag_panel_language');
@@ -15284,7 +15535,8 @@
             quotaShow5h: show5hQuota,
             quotaMinimized: userMinimized,
             quotaDisplayMode,
-            hiddenModels: typeof getHiddenModelsList === 'function' ? getHiddenModelsList() : []
+            hiddenModels: typeof getHiddenModelsList === 'function' ? getHiddenModelsList() : [],
+            ...(typeof getConvActionPrefs === 'function' ? getConvActionPrefs() : {})
           }
         };
       }
@@ -16864,6 +17116,9 @@
     syncModelVisibilityForTest: () => syncModelVisibilityPanels(),
     getModelVisibilityStateForTest: () => getModelVisibilityStateSnapshot(),
     setModelVisibilityEditModeForTest: (enabled) => setModelVisibilityEditMode(enabled),
+    getConvActionPrefsForTest: () => getConvActionPrefs(),
+    setConvActionPrefsForTest: (patch) => setConvActionPrefs(patch),
+    syncConvActionButtonsForTest: () => syncConversationActionButtons(),
     getPanelLanguage: () => getPanelLanguage(),
     setPanelLanguage: (lang, opts) => applyPanelLanguage(lang, opts),
     renderModelQuotaForTest: (force = true) => renderModelQuota(force),
@@ -16916,6 +17171,7 @@
       if (typeof disposeMessageFork === 'function') disposeMessageFork();
       if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
       if (typeof disposeModelVisibility === 'function') disposeModelVisibility();
+      if (typeof disposeConversationActions === 'function') disposeConversationActions();
       try { if (typeof unsubscribeHakimiUpgradeChanged === 'function') unsubscribeHakimiUpgradeChanged(); } catch {}
       host.remove();
     }
@@ -16933,6 +17189,7 @@
   if (typeof initMessageFork === 'function') initMessageFork();
   if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
   if (typeof initModelVisibility === 'function') initModelVisibility();
+  if (typeof initConversationActions === 'function') initConversationActions();
   tick();
 })();
 

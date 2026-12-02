@@ -477,10 +477,11 @@ function replaceAsarIcon(rawOpts = {}) {
   const targetAsar = path.resolve(String(rawOpts.asarPath || ''));
   const iconPngPath = path.resolve(String(rawOpts.iconPng || ''));
 
+  assertNotOfficialAntigravityApp(targetAsar, 'replace icon in ASAR');
+
   if (!targetAsar || !fs.existsSync(targetAsar)) {
     throw new Error(`Target ASAR not found: ${targetAsar}`);
   }
-  assertNotOfficialAntigravityApp(targetAsar, 'replace icon in ASAR');
 
   if (!iconPngPath || !fs.existsSync(iconPngPath) || !fs.statSync(iconPngPath).isFile()) {
     throw new Error(`Icon PNG not found: ${iconPngPath}`);
