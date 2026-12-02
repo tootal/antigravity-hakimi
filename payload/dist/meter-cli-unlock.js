@@ -48,6 +48,31 @@ function isSupportedCliExecutable(filePath) {
   }
 }
 
+// Homebrew casks expose an agy shell wrapper instead of linking the binary directly.
+// Parse only the known, bounded wrapper format; never run or source shell code.
+function resolveHomebrewAgyWrapper(wrapperPath) {
+  const wrapperDir = path.dirname(wrapperPath);
+  const versionDir = path.dirname(wrapperDir);
+  const caskDir = path.dirname(versionDir);
+  if (path.basename(wrapperPath) !== 'agy' ||
+      path.basename(wrapperDir) !== '.homebrew-command-wrappers' ||
+      path.basename(caskDir) !== 'antigravity-cli' ||
+      path.basename(path.dirname(caskDir)) !== 'Caskroom') return null;
+  try {
+    const stat = fs.statSync(wrapperPath);
+    if (!stat.isFile() || stat.size > 4096) return null;
+    const source = fs.readFileSync(wrapperPath, 'utf8').replace(/\r\n/g, '\n').trim();
+    const match = /^#!\/bin\/(?:bash|sh)\n(?:AGY_CLI_DISABLE_AUTO_UPDATE=(?:"true"|'true'|true)[ \t]+)?exec[ \t]+(?:"([^"$`\\\r\n]+)"|'([^'\r\n]+)')[ \t]+"\$@"[ \t]*$/.exec(source);
+    if (!match) return null;
+    const target = match[1] || match[2];
+    if (!path.isAbsolute(target) || path.basename(target) !== 'antigravity' ||
+        fs.realpathSync(path.dirname(target)) !== versionDir) return null;
+    return fs.realpathSync(target);
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Detect host `agy` CLI Mach-O (macOS) or ELF64 (Linux) binary while tracking
  * broken symlinks and strictly ignoring any path resolving inside official Antigravity.app.
@@ -110,6 +135,7 @@ function detectAgyCliBinary(options = {}) {
     } catch {
       continue;
     }
+    resolvedReal = resolveHomebrewAgyWrapper(resolvedReal) || resolvedReal;
 
     if (isOfficialAntigravityPath(resolvedReal)) {
       if (!options.binaryPath) continue;

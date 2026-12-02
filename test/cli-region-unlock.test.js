@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 const cli = require('../payload/dist/meter-cli-unlock');
 
 function branch(from, to, condition = 1) {
@@ -85,6 +86,114 @@ function inWorkspace(fn) {
     fs.rmSync(work, { recursive: true, force: true });
   }
 }
+
+function homebrewFixture(work, input, prefix = 'opt/homebrew') {
+  const versionDir = path.join(work, prefix, 'Caskroom', 'antigravity-cli', '1.5.20,6722198040346624');
+  const wrapper = path.join(versionDir, '.homebrew-command-wrappers', 'agy');
+  const binary = path.join(versionDir, 'antigravity');
+  const entry = path.join(work, prefix, 'bin', 'agy');
+  fs.mkdirSync(path.dirname(wrapper), { recursive: true });
+  fs.mkdirSync(path.dirname(entry), { recursive: true });
+  fs.writeFileSync(binary, input.buf, { mode: 0o755 });
+  const source = `#!/bin/bash\nAGY_CLI_DISABLE_AUTO_UPDATE="true" exec "${binary}"  "$@"\n`;
+  fs.writeFileSync(wrapper, source, { mode: 0o755 });
+  fs.symlinkSync(wrapper, entry);
+  return { binary, wrapper, entry, source };
+}
+
+test('Homebrew agy discovery follows command wrappers and preserves broken-link diagnostics', () => inWorkspace((work, input) => {
+  const broken = path.join(work, 'old-agy');
+  fs.symlinkSync(path.join(work, 'missing'), broken);
+  for (const prefix of ['opt/homebrew', 'usr/local', 'custom prefix']) {
+    const brew = homebrewFixture(work, input, prefix);
+    const found = cli.detectAgyCliBinary({ searchPaths: [broken, brew.entry] });
+    assert.equal(found.found, true);
+    assert.equal(found.binaryPath, brew.entry);
+    assert.equal(found.realPath, fs.realpathSync(brew.binary));
+    assert.deepEqual(found.brokenSymlinks, [{ path: broken, target: path.join(work, 'missing') }]);
+    assert.equal(cli.analyzeAgyCli(brew.entry).regionUnlock.status, 'unpatched');
+  }
+}));
+
+test('CLI apply patches the Homebrew binary without changing its wrapper or entry link', () => inWorkspace((work, input) => {
+  const brew = homebrewFixture(work, input);
+  const result = cli.applyAgyCliUnlock({
+    searchPaths: [brew.entry], homeDir: path.join(work, 'home'), stateDir: path.join(work, 'state'),
+    skipBackup: true, skipCodesign: true, syncConfigFiles: false,
+  });
+  assert.equal(result.ok, true, result.error);
+  assert.equal(result.found, true);
+  assert.equal(result.analysis.regionUnlock.status, 'patched');
+  assert.equal(fs.readFileSync(brew.wrapper, 'utf8'), brew.source);
+  assert.equal(fs.readlinkSync(brew.entry), brew.wrapper);
+  assert.equal(fs.readFileSync(brew.binary).readUInt32LE(input.allowedBranch), input.buf.readUInt32LE(input.allowedBranch));
+}));
+
+test('Homebrew discovery never executes scripts or follows dynamic, extra-command or missing targets', () => inWorkspace((work, input) => {
+  const brew = homebrewFixture(work, input);
+  const marker = path.join(work, 'executed');
+  const invalid = [
+    `${brew.source}touch "${marker}"\n`,
+    `#!/bin/bash\nexec "$(touch '${marker}')" "$@"\n`,
+    `#!/bin/bash\nexec "${input.source}" "$@"\n`,
+    '#!/bin/bash\nexec "$HOME/antigravity" "$@"\n',
+    '#!/bin/bash\n' + ' '.repeat(4096) + brew.source,
+  ];
+  for (const source of invalid) {
+    fs.writeFileSync(brew.wrapper, source);
+    assert.equal(cli.detectAgyCliBinary({ searchPaths: [brew.entry] }).found, false);
+  }
+  fs.writeFileSync(brew.wrapper, brew.source);
+  fs.unlinkSync(brew.binary);
+  assert.equal(cli.detectAgyCliBinary({ searchPaths: [brew.entry] }).found, false);
+  assert.equal(fs.existsSync(marker), false);
+}));
+
+test('Homebrew wrapper targets retain official bundle protection, including symlinks', () => inWorkspace((work, input) => {
+  const brew = homebrewFixture(work, input);
+  const official = path.join(work, 'Antigravity.app', 'Contents', 'agy');
+  fs.mkdirSync(path.dirname(official), { recursive: true });
+  fs.writeFileSync(official, input.buf);
+  fs.unlinkSync(brew.binary);
+  fs.symlinkSync(official, brew.binary);
+  assert.equal(cli.detectAgyCliBinary({ searchPaths: [brew.entry] }).found, false);
+  assert.equal(cli.applyAgyCliUnlock({ binaryPath: brew.entry }).code, 'OFFICIAL_APP_FORBIDDEN');
+  assert.deepEqual(fs.readFileSync(official), input.buf);
+}));
+
+test('Python fallback analyzes Homebrew wrappers automatically and via --binary without writes', (t) => inWorkspace((work, input) => {
+  if (spawnSync('python3', ['--version']).status !== 0) return t.skip('python3 unavailable');
+  const brew = homebrewFixture(work, input, 'custom prefix');
+  const script = path.resolve(__dirname, '../unlock/agy-cli/agy-patch.py');
+  const env = { ...process.env, PYTHONDONTWRITEBYTECODE: '1', AGY_CLI_BIN: brew.entry, HOME: path.join(work, 'home') };
+  for (const args of [[], ['--binary', brew.entry]]) {
+    const result = spawnSync('python3', [script, ...args, '--dry-run'], { env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    assert.ok(result.stdout.includes(fs.realpathSync(brew.binary)));
+  }
+  assert.equal(fs.readFileSync(brew.wrapper, 'utf8'), brew.source);
+  assert.deepEqual(fs.readFileSync(brew.binary), input.buf);
+}));
+
+test('Python fallback rejects unsupported wrapper commands without executing them', (t) => inWorkspace((work, input) => {
+  if (spawnSync('python3', ['--version']).status !== 0) return t.skip('python3 unavailable');
+  const brew = homebrewFixture(work, input);
+  const marker = path.join(work, 'executed');
+  const script = path.resolve(__dirname, '../unlock/agy-cli/agy-patch.py');
+  for (const source of [
+    `${brew.source}touch "${marker}"\n`,
+    `#!/bin/bash\nexec "$(touch '${marker}')" "$@"\n`,
+    `#!/bin/bash\nexec "${input.source}" "$@"\n`,
+    '#!/bin/bash\n' + ' '.repeat(4096) + brew.source,
+  ]) {
+    fs.writeFileSync(brew.wrapper, source);
+    const result = spawnSync('python3', [script, '--binary', brew.entry, '--dry-run'], { encoding: 'utf8' });
+    assert.notEqual(result.status, 0);
+    assert.equal(fs.readFileSync(brew.wrapper, 'utf8'), source);
+  }
+  assert.equal(fs.existsSync(marker), false);
+  assert.deepEqual(fs.readFileSync(brew.binary), input.buf);
+}));
 
 test('CLI apply consumes the App analyzer branchOffset/patchedWord contract', () => inWorkspace((work, input) => {
   const options = {

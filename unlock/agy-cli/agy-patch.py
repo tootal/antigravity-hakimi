@@ -454,6 +454,36 @@ def is_supported_executable(path):
     return False
 
 
+def resolve_homebrew_agy_wrapper(wrapper_path):
+    """Resolve Homebrew's known wrapper format without executing shell code."""
+    wrapper_dir = os.path.dirname(wrapper_path)
+    version_dir = os.path.dirname(wrapper_dir)
+    cask_dir = os.path.dirname(version_dir)
+    if (os.path.basename(wrapper_path) != "agy"
+            or os.path.basename(wrapper_dir) != ".homebrew-command-wrappers"
+            or os.path.basename(cask_dir) != "antigravity-cli"
+            or os.path.basename(os.path.dirname(cask_dir)) != "Caskroom"):
+        return None
+    try:
+        if not os.path.isfile(wrapper_path) or os.stat(wrapper_path).st_size > 4096:
+            return None
+        with open(wrapper_path, "r", encoding="utf-8") as fh:
+            source = fh.read().strip()
+        match = re.fullmatch(
+            r'''\#!/bin/(?:bash|sh)\n(?:AGY_CLI_DISABLE_AUTO_UPDATE=(?:"true"|'true'|true)[ \t]+)?'''
+            r'''exec[ \t]+(?:"([^"$`\\\r\n]+)"|'([^'\r\n]+)')[ \t]+"\$@"[ \t]*''', source)
+        if not match:
+            return None
+        target = match.group(1) or match.group(2)
+        if (not os.path.isabs(target) or os.path.basename(target) != "antigravity"
+                or os.path.realpath(os.path.dirname(target)) != version_dir
+                or not os.path.exists(target)):
+            return None
+        return os.path.realpath(target)
+    except (OSError, UnicodeError):
+        return None
+
+
 def detect_default_agy_binary():
     home = os.path.expanduser("~")
     candidates = []
@@ -481,6 +511,7 @@ def detect_default_agy_binary():
         if not os.path.exists(absp):
             continue
         realp = os.path.realpath(absp)
+        realp = resolve_homebrew_agy_wrapper(realp) or realp
         try:
             assert_not_official_antigravity(realp)
         except PatchError:
@@ -539,6 +570,7 @@ def main():
     if not os.path.exists(src):
         sys.exit(f"no such file: {src}")
     src_real = os.path.realpath(src)
+    src_real = resolve_homebrew_agy_wrapper(src_real) or src_real
     assert_not_official_antigravity(src_real)
 
     with open(src_real, "rb") as fh:

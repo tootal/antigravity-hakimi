@@ -104,6 +104,8 @@ python3 linux/hakimi-linux.py install-timer   # 更新后自动重打（systemd 
 
 `linux/hakimi-linux.py` 的详细说明（目标发现规则、备份清单、定时器、运行中进程处理）见 [`linux/README.md`](linux/README.md)。
 
+macOS 上通过 Homebrew 安装的 `agy` 若指向 `.homebrew-command-wrappers/agy` 启动脚本，Node.js 与 Python 工具会静态解析该 cask 的标准包装格式，定位同版本目录内的真实 `antigravity` 二进制再检测/修补；自动检测与 `--binary` 均支持，包装脚本和入口软链接保持不变，官方 `.app` 路径保护同样适用。
+
 ### 3. 为已构建的 `哈基米.app` 快速换图标
 
 `set-hakimi-icon.sh` 原位替换 `.icns` 与 `app.asar/icon.png` 并刷新完整性与签名（约 1~2 秒，不重新复制 `language_server`）：
