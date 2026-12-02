@@ -274,6 +274,28 @@
           </div>
         </div>
 
+        <div class="ctx-settings-card" id="network-settings-card">
+          <div class="ctx-settings-card-hdr">
+            <div class="ctx-settings-card-title" data-i18n="network.title">🌐 网络代理</div>
+            <span id="network-settings-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+          </div>
+          <div class="ctx-settings-card-desc" data-i18n="network.desc">为客户端和后台模型服务设置代理。保存后重启生效，后续从 Dock 或 Finder 打开时自动使用。</div>
+          <label class="ctx-toggle-row" for="network-enabled">
+            <span class="ctx-toggle-row-text">
+              <span class="ctx-toggle-row-title" data-i18n="network.enable">启用自定义代理</span>
+              <span class="ctx-toggle-row-sub" data-i18n="network.offNote">关闭时沿用外部代理配置。</span>
+            </span>
+            <button id="network-enabled" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" aria-label="启用自定义代理" data-i18n-aria="network.enable" disabled><span class="ctx-switch-thumb"></span></button>
+          </label>
+          <label class="network-address-label" for="network-address" data-i18n="network.address">HTTP 代理地址</label>
+          <input id="network-address" class="network-address-input" type="url" placeholder="http://127.0.0.1:7897" spellcheck="false" autocomplete="off" disabled />
+          <div class="ctx-settings-card-actions">
+            <button id="network-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="network.save" disabled>保存设置</button>
+            <button id="network-restart" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="network.restart" hidden>立即重启</button>
+          </div>
+          <div id="network-result" class="ctx-client-lang-note" role="status" hidden></div>
+        </div>
+
         <!-- 1. 客户端界面语言 (哈基米) -->
         <div class="ctx-settings-card" id="client-lang-card">
           <div class="ctx-settings-card-hdr">

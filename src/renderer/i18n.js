@@ -336,6 +336,20 @@
     'speed.sampleCount': { 'zh-CN': '样本数：{n} 条', 'zh-TW': '樣本數：{n} 筆', en: 'Samples: {n}' },
     'speed.latestAt': { 'zh-CN': '最近：{time}', 'zh-TW': '最近：{time}', en: 'Latest: {time}' },
 
+    "network.title": {"zh-CN": "🌐 网络代理", "zh-TW": "🌐 網路代理", "en": "🌐 Network Proxy"},
+    "network.desc": {"zh-CN": "为客户端和后台模型服务设置代理。保存后重启生效，后续从 Dock 或 Finder 打开时自动使用。", "zh-TW": "為用戶端和背景模型服務設定代理。儲存後重啟生效，之後從 Dock 或 Finder 開啟時自動使用。", "en": "Set a proxy for the client and background model service. Save and restart to apply; future Dock and Finder launches reuse it."},
+    "network.enable": {"zh-CN": "启用自定义代理", "zh-TW": "啟用自訂代理", "en": "Use custom proxy"},
+    "network.offNote": {"zh-CN": "关闭时沿用外部代理配置。", "zh-TW": "關閉時沿用外部代理設定。", "en": "When off, keep externally supplied proxy settings."},
+    "network.address": {"zh-CN": "HTTP 代理地址", "zh-TW": "HTTP 代理位址", "en": "HTTP proxy address"},
+    "network.save": {"zh-CN": "保存设置", "zh-TW": "儲存設定", "en": "Save settings"},
+    "network.restart": {"zh-CN": "立即重启", "zh-TW": "立即重啟", "en": "Restart now"},
+    "network.unsaved": {"zh-CN": "未保存", "zh-TW": "尚未儲存", "en": "Unsaved"},
+    "network.pending": {"zh-CN": "待重启生效", "zh-TW": "待重啟生效", "en": "Restart required"},
+    "network.on": {"zh-CN": "已启用", "zh-TW": "已啟用", "en": "Enabled"},
+    "network.off": {"zh-CN": "未启用", "zh-TW": "未啟用", "en": "Off"},
+    "network.savedPending": {"zh-CN": "已保存，重启后生效。", "zh-TW": "已儲存，重啟後生效。", "en": "Saved. Restart to apply."},
+    "network.saved": {"zh-CN": "已保存。", "zh-TW": "已儲存。", "en": "Saved."},
+
     // 齿轮设置页
     'settings.back': { 'zh-CN': '‹ 返回', 'zh-TW': '‹ 返回', en: '‹ Back' },
     'settings.title': { 'zh-CN': '设置（语言、网络代理与外观）', 'zh-TW': '設定（語言、網路代理與外觀）', en: 'Settings (Language, Proxy & Appearance)' },

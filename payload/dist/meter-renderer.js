@@ -1574,6 +1574,11 @@
     .ctx-selector-hint{font-size:10px;color:var(--ag-text-muted);line-height:1.35;margin-top:4px}
 
     .ctx-settings-card-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px}
+    .network-address-label{font-size:11px;font-weight:600;color:var(--ag-text-secondary)}
+    .network-address-input{box-sizing:border-box;width:100%;min-width:0;padding:8px 10px;border:1px solid var(--ag-border-subcard);border-radius:6px;background:var(--ag-bg-subcard);color:var(--ag-text-primary);font:inherit;font-size:12px}
+    .network-address-input:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
+    .network-address-input:disabled{opacity:.55}
+    #network-settings-card[hidden]{display:none!important}
 
     .ctx-tier-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
     .ctx-tier-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);color:var(--ag-text-secondary);cursor:pointer;text-align:center;min-width:0;transition:all .14s ease}
@@ -1948,6 +1953,28 @@
           <div id="hakimi-upgrade-result" class="unlock-result-box" style="display:none;">
             <div id="hakimi-upgrade-result-text" class="unlock-result-text"></div>
           </div>
+        </div>
+
+        <div class="ctx-settings-card" id="network-settings-card">
+          <div class="ctx-settings-card-hdr">
+            <div class="ctx-settings-card-title" data-i18n="network.title">🌐 网络代理</div>
+            <span id="network-settings-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+          </div>
+          <div class="ctx-settings-card-desc" data-i18n="network.desc">为客户端和后台模型服务设置代理。保存后重启生效，后续从 Dock 或 Finder 打开时自动使用。</div>
+          <label class="ctx-toggle-row" for="network-enabled">
+            <span class="ctx-toggle-row-text">
+              <span class="ctx-toggle-row-title" data-i18n="network.enable">启用自定义代理</span>
+              <span class="ctx-toggle-row-sub" data-i18n="network.offNote">关闭时沿用外部代理配置。</span>
+            </span>
+            <button id="network-enabled" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" aria-label="启用自定义代理" data-i18n-aria="network.enable" disabled><span class="ctx-switch-thumb"></span></button>
+          </label>
+          <label class="network-address-label" for="network-address" data-i18n="network.address">HTTP 代理地址</label>
+          <input id="network-address" class="network-address-input" type="url" placeholder="http://127.0.0.1:7897" spellcheck="false" autocomplete="off" disabled />
+          <div class="ctx-settings-card-actions">
+            <button id="network-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="network.save" disabled>保存设置</button>
+            <button id="network-restart" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="network.restart" hidden>立即重启</button>
+          </div>
+          <div id="network-result" class="ctx-client-lang-note" role="status" hidden></div>
         </div>
 
         <!-- 1. 客户端界面语言 (哈基米) -->
@@ -2893,6 +2920,20 @@
     'speed.avg': { 'zh-CN': '均值：{val}', 'zh-TW': '均值：{val}', en: 'Avg: {val}' },
     'speed.sampleCount': { 'zh-CN': '样本数：{n} 条', 'zh-TW': '樣本數：{n} 筆', en: 'Samples: {n}' },
     'speed.latestAt': { 'zh-CN': '最近：{time}', 'zh-TW': '最近：{time}', en: 'Latest: {time}' },
+
+    "network.title": {"zh-CN": "🌐 网络代理", "zh-TW": "🌐 網路代理", "en": "🌐 Network Proxy"},
+    "network.desc": {"zh-CN": "为客户端和后台模型服务设置代理。保存后重启生效，后续从 Dock 或 Finder 打开时自动使用。", "zh-TW": "為用戶端和背景模型服務設定代理。儲存後重啟生效，之後從 Dock 或 Finder 開啟時自動使用。", "en": "Set a proxy for the client and background model service. Save and restart to apply; future Dock and Finder launches reuse it."},
+    "network.enable": {"zh-CN": "启用自定义代理", "zh-TW": "啟用自訂代理", "en": "Use custom proxy"},
+    "network.offNote": {"zh-CN": "关闭时沿用外部代理配置。", "zh-TW": "關閉時沿用外部代理設定。", "en": "When off, keep externally supplied proxy settings."},
+    "network.address": {"zh-CN": "HTTP 代理地址", "zh-TW": "HTTP 代理位址", "en": "HTTP proxy address"},
+    "network.save": {"zh-CN": "保存设置", "zh-TW": "儲存設定", "en": "Save settings"},
+    "network.restart": {"zh-CN": "立即重启", "zh-TW": "立即重啟", "en": "Restart now"},
+    "network.unsaved": {"zh-CN": "未保存", "zh-TW": "尚未儲存", "en": "Unsaved"},
+    "network.pending": {"zh-CN": "待重启生效", "zh-TW": "待重啟生效", "en": "Restart required"},
+    "network.on": {"zh-CN": "已启用", "zh-TW": "已啟用", "en": "Enabled"},
+    "network.off": {"zh-CN": "未启用", "zh-TW": "未啟用", "en": "Off"},
+    "network.savedPending": {"zh-CN": "已保存，重启后生效。", "zh-TW": "已儲存，重啟後生效。", "en": "Saved. Restart to apply."},
+    "network.saved": {"zh-CN": "已保存。", "zh-TW": "已儲存。", "en": "Saved."},
 
     // 齿轮设置页
     'settings.back': { 'zh-CN': '‹ 返回', 'zh-TW': '‹ 返回', en: '‹ Back' },
@@ -13583,6 +13624,114 @@
   bindSpeedFilterGroup(SPEED_ORIGIN_MAP, v => { speedOriginFilter = v; });
   bindSpeedFilterGroup(SPEED_METRIC_MAP, v => { speedMetric = v; });
 
+  const networkCard = el('network-settings-card');
+  const networkEnabled = el('network-enabled');
+  const networkAddress = el('network-address');
+  const networkBadge = el('network-settings-badge');
+  const networkSave = el('network-save');
+  const networkRestart = el('network-restart');
+  const networkResult = el('network-result');
+  let savedNetworkSettings = null;
+  let networkSaving = false;
+  let networkRestarting = false;
+
+  function renderNetworkSettings() {
+    if (!networkCard) return;
+    networkCard.hidden = Boolean(getRemoteSshMeta());
+    if (!savedNetworkSettings) return;
+    const enabled = networkEnabled.getAttribute('aria-checked') === 'true';
+    const dirty = enabled !== savedNetworkSettings.enabled || networkAddress.value.trim() !== savedNetworkSettings.url;
+    const pending = savedNetworkSettings.restartRequired;
+    networkEnabled.disabled = networkSaving || networkRestarting;
+    networkAddress.disabled = networkSaving || networkRestarting || !enabled;
+    networkSave.disabled = networkSaving || networkRestarting || !dirty;
+    networkRestart.hidden = dirty || !pending;
+    networkRestart.disabled = networkSaving || networkRestarting || dirty || !pending;
+    let status = savedNetworkSettings.enabled ? 'on' : 'off';
+    if (pending) status = 'pending';
+    if (dirty) status = 'unsaved';
+    networkBadge.textContent = t(`network.${status}`);
+    networkBadge.className = `key-pill ${dirty || pending ? 'pill-warn' : savedNetworkSettings.enabled ? 'pill-ok' : 'pill-muted'}`;
+  }
+
+  function showNetworkResult(text) {
+    networkResult.textContent = text;
+    networkResult.hidden = false;
+  }
+
+  async function refreshNetworkSettings() {
+    if (!networkCard || getRemoteSshMeta()) return;
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.networkSettings : null;
+    if (typeof apiFn !== 'function') {
+      if (networkBadge) networkBadge.textContent = t('mod.readFail');
+      showNetworkResult(t('msg.noHostBridge'));
+      return;
+    }
+    try {
+      const res = await apiFn();
+      if (!res?.ok) throw new Error(res?.error || t('mod.readFail'));
+      savedNetworkSettings = res.data;
+      networkEnabled.setAttribute('aria-checked', String(res.data.enabled));
+      networkEnabled.dataset.checked = String(res.data.enabled);
+      networkAddress.value = res.data.url;
+      renderNetworkSettings();
+    } catch (error) {
+      networkBadge.textContent = t('mod.readFail');
+      showNetworkResult(error?.message || t('mod.readFail'));
+    }
+  }
+
+  networkEnabled?.addEventListener('click', () => {
+    const enabled = networkEnabled.getAttribute('aria-checked') !== 'true';
+    networkEnabled.setAttribute('aria-checked', String(enabled));
+    networkEnabled.dataset.checked = String(enabled);
+    renderNetworkSettings();
+  });
+  networkAddress?.addEventListener('input', renderNetworkSettings);
+  networkSave?.addEventListener('click', async () => {
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.networkSettings : null;
+    if (typeof apiFn !== 'function') {
+      showNetworkResult(t('msg.noHostBridge'));
+      return;
+    }
+    networkSaving = true;
+    renderNetworkSettings();
+    try {
+      const res = await apiFn({
+        enabled: networkEnabled.getAttribute('aria-checked') === 'true',
+        url: networkAddress.value
+      });
+      if (!res?.ok) throw new Error(res?.error || t('msg.saveFail'));
+      savedNetworkSettings = res.data;
+      networkAddress.value = res.data.url;
+      showNetworkResult(t(res.data.restartRequired ? 'network.savedPending' : 'network.saved'));
+    } catch (error) {
+      showNetworkResult(error?.message || t('msg.saveFail'));
+    } finally {
+      networkSaving = false;
+      renderNetworkSettings();
+    }
+  });
+  networkRestart?.addEventListener('click', async () => {
+    if (networkRestarting) return;
+    networkRestarting = true;
+    renderNetworkSettings();
+    try {
+      const res = await invokeRestartHostApi();
+      if (!res?.ok || res.supported === false) {
+        networkRestarting = false;
+        renderNetworkSettings();
+        showNetworkResult(res?.error || t('msg.noHostBridge'));
+      }
+    } catch (error) {
+      networkRestarting = false;
+      renderNetworkSettings();
+      showNetworkResult(error?.message || t('msg.noHostBridge'));
+    }
+  });
+  renderNetworkSettings();
+  void refreshNetworkSettings();
+
   // -------------------------------------------------------------
   // -------------------------------------------------------------
   // 模块 1.5: 插件面板语言 (Context Meter) 与客户端语言 (Antigravity)
@@ -13639,6 +13788,7 @@
     setPanelLanguageInternal(nextLang);
     syncPanelLanguageButtons(nextLang);
     applyStaticPanelTranslations(shadow);
+    renderNetworkSettings();
 
     try {
       if (colorDrawerArrow && colorDrawerBody) {
@@ -15115,6 +15265,7 @@
   };
   document.addEventListener('click', outside);
   document.addEventListener('keydown', escape);
+
 
   // =========================================================================
   // 模块 4: 数据渲染、完整本地 Token 历史读取与首次使用日起算时间轴

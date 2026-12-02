@@ -905,7 +905,8 @@ test('packHakimiAsar wraps dist/updater.js at module boundary, preserves updater
   try {
     const srcTree = path.join(tmp, 'src-tree');
     fs.mkdirSync(path.join(srcTree, 'dist'), { recursive: true });
-    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.35.1' }));
+    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.35.1', main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(srcTree, 'dist', 'main.js'), '"use strict";\n');
     fs.writeFileSync(
       path.join(srcTree, 'dist', 'utils.js'),
       [

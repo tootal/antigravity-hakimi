@@ -209,6 +209,14 @@ bash ./build-hakimi.sh --stage-only --local
 
 ---
 
+## 网络代理
+
+在 Context Meter 的「配置」页打开「网络代理」，启用自定义代理并填写 HTTP 代理地址（例如 Clash 的 `http://127.0.0.1:7897`），点击「保存设置」，再选择「立即重启」或稍后自行重启。
+
+配置保存在 macOS 用户目录的 `~/Library/Application Support/AntigravityContextMeter/modules.json`，应用启动时在官方主入口执行前读取，向后台进程注入 `HTTP_PROXY` / `HTTPS_PROXY` 及对应小写变量，并为本机 Electron session 设置同一代理。Dock/Finder 启动、账号冷切换和应用内更新重启都会重新加载配置。本地回环通信保持直连。
+
+关闭自定义代理并重启后，恢复启动时继承的外部代理环境。首版支持无认证的 HTTP 代理入口；Remote SSH 窗口沿用独立 SSH 通道，隐藏此配置卡片。
+
 ## 致谢与上游项目
 
 - **Context Meter / 看板与汉化基础**：本项目的前端监控面板、纯 Token 统计与桌面端简体中文化运行时基于 [`elviscjn-cjn/antigravity-context-viewer`](https://github.com/elviscjn-cjn/antigravity-context-viewer)（`v0.8.3`）演进，在此基础上构建了 macOS Apple Silicon 独立 `/Applications/哈基米.app` 打包体系、双源静默自动升级与原子冷替换、自适应账号地区与 `agy` CLI 解锁、Remote SSH 远端自动解锁、左下角模型额度/Effort/快捷键卡片、macOS 钥匙串多账号冷切换及自定义图标能力。

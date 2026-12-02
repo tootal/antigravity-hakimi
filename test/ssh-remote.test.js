@@ -357,6 +357,8 @@ test('decorateBootstrapScript produces valid POSIX sh syntax and packHakimiAsar 
   try {
     const srcDir = path.join(tmp, 'src');
     fs.mkdirSync(path.join(srcDir, 'dist', 'remote'), { recursive: true });
+    fs.writeFileSync(path.join(srcDir, 'package.json'), JSON.stringify({ name: 'antigravity', main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(srcDir, 'dist', 'main.js'), '"use strict";\n');
     fs.writeFileSync(
       path.join(srcDir, 'dist', 'utils.js'),
       [

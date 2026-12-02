@@ -89,7 +89,8 @@ function createSyntheticAppBundle(bundleDir, {
   const tmpSrc = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-icon-src-'));
   try {
     fs.mkdirSync(path.join(tmpSrc, 'dist'), { recursive: true });
-    fs.writeFileSync(path.join(tmpSrc, 'package.json'), JSON.stringify({ name: 'antigravity', version }));
+    fs.writeFileSync(path.join(tmpSrc, 'package.json'), JSON.stringify({ name: 'antigravity', version, main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(tmpSrc, 'dist', 'main.js'), '"use strict";\n');
     fs.writeFileSync(path.join(tmpSrc, 'icon.png'), iconPngBuf);
     fs.writeFileSync(
       path.join(tmpSrc, 'dist', 'utils.js'),
