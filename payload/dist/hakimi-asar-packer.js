@@ -21,6 +21,7 @@ const {
   WINDOW_LOAD_ANCHOR_RE,
   validateSyntax,
   generateMeterUtilsCode,
+  generateSleepBlockerUtilsCode,
   generateMeterPreloadCode,
   generateMarkdownPreloadCode,
   generateChinesePreloadCode,
@@ -54,6 +55,7 @@ const PAYLOAD_FILES = [
   'hakimi-codesign.js',
   'hakimi-icon-manager.js',
   'hakimi-network.js',
+  'hakimi-power-save.js',
   'hakimi-upgrade-helper.js',
   'hakimi-updater.js',
   'local-api.js',
@@ -241,6 +243,14 @@ function packHakimiAsar(rawOpts = {}) {
       `        const _mWin = createWindow(\`\${constants_1.WINDOW_ORIGIN}:\${port}/\`);${hooks.createHook}`,
       'showOrCreateWindow'
     );
+    if (/\bclass\s+SleepBlocker\b/.test(utils) || utils.includes('exports.SleepBlocker = SleepBlocker;')) {
+      utils = replaceUniqueExact(
+        utils,
+        'exports.SleepBlocker = SleepBlocker;',
+        `exports.SleepBlocker = SleepBlocker;${generateSleepBlockerUtilsCode()}`,
+        'SleepBlocker'
+      );
+    }
 
     if (!validateSyntax(utils, 'dist/utils.js')) {
       throw new Error('Syntax validation failed for injected dist/utils.js');
@@ -364,7 +374,8 @@ function packHakimiAsar(rawOpts = {}) {
       !inspect.markdownFixReady ||
       !inspect.chineseReady ||
       inspect.chineseStatus !== 'ready' ||
-      (inspect.updaterSupported && !inspect.updaterReady)
+      (inspect.updaterSupported && !inspect.updaterReady) ||
+      (inspect.sleepBlockerSupported && !inspect.sleepBlockerReady)
     ) {
       throw new Error(`Packed ASAR failed inspectDiskModules check: ${JSON.stringify(inspect)}`);
     }

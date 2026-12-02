@@ -1549,18 +1549,33 @@
     .ctx-speed-empty[hidden],.ctx-svg-wrap[hidden]{display:none!important}
     .ctx-active-test-note{font-size:10.5px;color:var(--ag-text-muted);background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:6px;padding:7px 9px;line-height:1.4}
 
-    /* 设置视图 */
+    /* 设置视图（紧凑可折叠卡片列表） */
     .ctx-settings-header{display:flex;align-items:center;gap:8px;padding-bottom:8px;margin-bottom:4px;border-bottom:1px solid var(--ag-border-subtle)}
     .ctx-back-btn{background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);color:var(--ag-text-primary);border-radius:5px;padding:3px 9px;font-size:11px;font-weight:500;cursor:pointer}
     .ctx-back-btn:hover{background:var(--ag-btn-hover)}
     .ctx-settings-title{font-size:12px;font-weight:600;color:var(--ag-text-primary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .ctx-settings-card{background:var(--ag-bg-card);border:1px solid var(--ag-border-card);border-radius:8px;padding:10px 11px;margin-bottom:8px;display:flex;flex-direction:column;gap:7px}
-    .ctx-settings-card-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
-    .ctx-settings-card-title{font-size:12px;font-weight:600;color:var(--ag-text-primary)}
-    .ctx-settings-card-desc{font-size:10.5px;color:var(--ag-text-muted);line-height:1.45}
+    .ctx-settings-card{background:var(--ag-bg-card);border:1px solid var(--ag-border-card);border-radius:7px;padding:0;margin-bottom:5px;display:flex;flex-direction:column;gap:0;overflow:hidden}
+    .ctx-settings-card:last-child{margin-bottom:0}
+    .ctx-settings-card[hidden]{display:none!important}
+    .ctx-settings-card-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:nowrap}
+    .ctx-settings-card-toggle{width:100%;padding:7px 10px;border:0;background:transparent;text-align:left;cursor:pointer;border-radius:7px;transition:background-color .14s ease}
+    .ctx-settings-card-toggle:hover{background:var(--ag-btn-hover)}
+    .ctx-settings-card[data-collapsed="false"] .ctx-settings-card-toggle,
+    .ctx-settings-color-card .ctx-settings-card-toggle[aria-expanded="true"]{border-bottom-left-radius:0;border-bottom-right-radius:0}
+    .ctx-settings-card-title{font-size:11.5px;font-weight:600;color:var(--ag-text-primary);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .ctx-settings-card-hdr-right{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+    .ctx-settings-card-hdr-right .key-pill{font-size:10.5px;padding:1px 7px;white-space:nowrap}
+    .ctx-settings-card-chevron{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;font-size:10px;line-height:1;color:var(--ag-text-muted);transition:transform .16s cubic-bezier(0.22,1,0.36,1),color .14s ease}
+    .ctx-settings-card[data-collapsed="false"] .ctx-settings-card-chevron,
+    .ctx-settings-card-toggle[aria-expanded="true"] .ctx-settings-card-chevron{transform:rotate(180deg);color:var(--ag-text-primary)}
+    .ctx-settings-card-body{display:flex;flex-direction:column;gap:5px;padding:7px 10px 9px;border-top:1px solid var(--ag-border-subtle)}
+    .ctx-settings-card-body[hidden]{display:none!important}
+    .ctx-settings-color-card .drawer-body{margin-top:0}
+    .ctx-settings-card-desc{font-size:10.5px;color:var(--ag-text-muted);line-height:1.38}
     .ctx-lang-segmented{display:flex;width:100%;box-sizing:border-box}
-    .ctx-lang-segmented .ctx-seg-btn{flex:1 1 0;min-width:0;text-align:center;padding:5px 8px;font-size:11px}
-    .ctx-client-lang-note{font-size:10.5px;color:var(--ag-text-muted);background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:6px;padding:6px 8px;margin-top:8px;line-height:1.45}
+    .ctx-lang-segmented .ctx-seg-btn{flex:1 1 0;min-width:0;text-align:center;padding:4px 7px;font-size:11px}
+    .ctx-client-lang-note{font-size:10px;color:var(--ag-text-muted);background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:6px;padding:5px 7px;margin-top:0;line-height:1.38}
+    .ctx-client-lang-note[hidden]{display:none!important}
     .ctx-pref-actions{flex-wrap:wrap}
     .ctx-preset-btn{min-width:0}
     .ctx-preset-sub{overflow-wrap:anywhere}
@@ -1568,17 +1583,19 @@
     .ctx-metric-value,.ctx-metric-side{min-width:0;overflow-wrap:anywhere}
 
     /* 结果框内联重启操作区与增强设置中心 */
-    .unlock-result-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px}
+    .unlock-result-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px}
     .unlock-result-actions[hidden],.ctx-enhance-confirm[hidden],.ctx-preset-preview-box[hidden]{display:none!important}
-    .ctx-result-manual-note{font-size:10px;color:var(--ag-text-secondary);line-height:1.4;margin-top:4px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:5px;padding:5px 7px}
-    .ctx-selector-hint{font-size:10px;color:var(--ag-text-muted);line-height:1.35;margin-top:4px}
+    .ctx-result-manual-note{font-size:10px;color:var(--ag-text-secondary);line-height:1.38;margin-top:4px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:5px;padding:5px 7px}
+    .ctx-selector-hint{font-size:10px;color:var(--ag-text-muted);line-height:1.35;margin-top:3px}
 
-    .ctx-settings-card-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:2px}
-    .network-address-label{font-size:11px;font-weight:600;color:var(--ag-text-secondary)}
-    .network-address-input{box-sizing:border-box;width:100%;min-width:0;padding:8px 10px;border:1px solid var(--ag-border-subcard);border-radius:6px;background:var(--ag-bg-subcard);color:var(--ag-text-primary);font:inherit;font-size:12px}
+    .ctx-settings-card-actions{display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:1px}
+    .ctx-settings-card .unlock-btn{padding:4px 10px;font-size:11px}
+    .ctx-settings-card .unlock-result-box{padding:5px 8px;margin-top:1px;font-size:10.5px}
+    .network-address-label{font-size:10.5px;font-weight:600;color:var(--ag-text-secondary)}
+    .network-address-input{box-sizing:border-box;width:100%;min-width:0;padding:5px 8px;border:1px solid var(--ag-border-subcard);border-radius:6px;background:var(--ag-bg-subcard);color:var(--ag-text-primary);font:inherit;font-size:11px}
     .network-address-input:focus-visible{outline:2px solid #2563eb;outline-offset:1px}
     .network-address-input:disabled{opacity:.55}
-    #network-settings-card[hidden]{display:none!important}
+    #network-settings-card[hidden],#sleep-blocker-card[hidden]{display:none!important}
 
     .ctx-tier-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
     .ctx-tier-btn{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;padding:6px 4px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);color:var(--ag-text-secondary);cursor:pointer;text-align:center;min-width:0;transition:all .14s ease}
@@ -1594,12 +1611,12 @@
     .ctx-tier-matrix-v{color:var(--ag-text-secondary);overflow-wrap:anywhere}
     .ctx-tier-note-warn{font-size:10px;color:var(--ag-text-muted);background:rgba(234,179,8,0.07);border:1px solid rgba(234,179,8,0.22);border-radius:5px;padding:5px 8px;line-height:1.4}
 
-    .ctx-toggle-list{display:flex;flex-direction:column;gap:6px}
-    .ctx-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:10px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:6px;padding:7px 9px;cursor:pointer;user-select:none;transition:border-color .14s ease,background-color .14s ease}
+    .ctx-toggle-list{display:flex;flex-direction:column;gap:4px}
+    .ctx-toggle-row{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:6px;padding:5px 8px;cursor:pointer;user-select:none;transition:border-color .14s ease,background-color .14s ease}
     .ctx-toggle-row:hover{border-color:var(--ag-btn-border-hover);background:var(--ag-bg-card-hover)}
-    .ctx-toggle-row-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
+    .ctx-toggle-row-text{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
     .ctx-toggle-row-title{font-size:11px;font-weight:600;color:var(--ag-text-primary)}
-    .ctx-toggle-row-sub{font-size:10px;color:var(--ag-text-muted);line-height:1.35}
+    .ctx-toggle-row-sub{font-size:10px;color:var(--ag-text-muted);line-height:1.32}
     .ctx-switch{position:relative;display:inline-flex;align-items:center;box-sizing:border-box;width:32px;height:18px;padding:2px;margin:0;border:0;border-radius:999px;cursor:pointer;flex-shrink:0;background:rgba(128,128,128,0.28);box-shadow:inset 0 0 0 1px rgba(128,128,128,0.26);transition:background-color .16s ease,box-shadow .16s ease}
     .ctx-switch:focus-visible{outline:2px solid #38bdf8;outline-offset:2px}
     .ctx-switch[data-checked="true"]{background:#2563eb;box-shadow:inset 0 0 0 1px rgba(37,99,235,0.4)}
@@ -1625,8 +1642,8 @@
     .hakimi-upgrade-diag-title{font-size:11px;font-weight:600;color:#f59e0b}
     .hakimi-upgrade-diag-body{font-size:10px;line-height:1.45;color:var(--ag-text-secondary);white-space:pre-wrap;word-break:break-word;user-select:text;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
 
-    .acc-settings-list{display:flex;flex-direction:column;gap:5px;margin:2px 0}
-    .acc-settings-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 8px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard)}
+    .acc-settings-list{display:flex;flex-direction:column;gap:4px;margin:0}
+    .acc-settings-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 7px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard)}
     .acc-settings-row-info{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
     .acc-settings-row-info strong{font-size:11px;color:var(--ag-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .acc-settings-row-info span{font-size:10px;color:var(--ag-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1634,12 +1651,12 @@
     .acc-settings-mini-btn{padding:2px 8px;font-size:10.5px}
 
     /* 应用内换图标卡片与预览区 */
-    .hakimi-icon-preview-row{display:flex;align-items:center;gap:11px;padding:8px 10px;border-radius:7px;background:var(--ag-bg-subcard);border:1px dashed var(--ag-border-subcard);transition:border-color .15s ease,background-color .15s ease}
+    .hakimi-icon-preview-row{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:6px;background:var(--ag-bg-subcard);border:1px dashed var(--ag-border-subcard);transition:border-color .15s ease,background-color .15s ease}
     .hakimi-icon-preview-row.is-dragover{border-color:#38bdf8;background:rgba(56,189,248,0.1)}
-    .hakimi-icon-tiles{display:inline-flex;align-items:center;gap:7px;flex-shrink:0}
-    .hakimi-icon-tile-group{display:inline-flex;flex-direction:column;align-items:center;gap:3px}
+    .hakimi-icon-tiles{display:inline-flex;align-items:center;gap:6px;flex-shrink:0}
+    .hakimi-icon-tile-group{display:inline-flex;flex-direction:column;align-items:center;gap:2px}
     .hakimi-icon-tile-group[hidden]{display:none!important}
-    .hakimi-icon-tile{position:relative;width:48px;height:48px;padding:3px;border-radius:11px;border:1px solid var(--ag-border-card);background-color:rgba(128,128,128,0.12);background-image:linear-gradient(45deg,rgba(128,128,128,0.14) 25%,transparent 25%,transparent 75%,rgba(128,128,128,0.14) 75%),linear-gradient(45deg,rgba(128,128,128,0.14) 25%,transparent 25%,transparent 75%,rgba(128,128,128,0.14) 75%);background-size:10px 10px;background-position:0 0,5px 5px;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}
+    .hakimi-icon-tile{position:relative;width:40px;height:40px;padding:3px;border-radius:9px;border:1px solid var(--ag-border-card);background-color:rgba(128,128,128,0.12);background-image:linear-gradient(45deg,rgba(128,128,128,0.14) 25%,transparent 25%,transparent 75%,rgba(128,128,128,0.14) 75%),linear-gradient(45deg,rgba(128,128,128,0.14) 25%,transparent 25%,transparent 75%,rgba(128,128,128,0.14) 75%);background-size:10px 10px;background-position:0 0,5px 5px;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;box-sizing:border-box;flex-shrink:0}
     button.hakimi-icon-tile{cursor:pointer;transition:border-color .15s ease,transform .12s ease}
     button.hakimi-icon-tile:hover{border-color:#38bdf8;transform:scale(1.03)}
     .hakimi-icon-tile-next{border-color:rgba(34,197,94,0.55)}
@@ -1927,183 +1944,242 @@
         </div>
 
         <!-- 0. 自动更新（官方反重力 & 哈基米） -->
-        <div class="ctx-settings-card" id="hakimi-upgrade-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="upgrade.card.title">🚀 自动更新（反重力 &amp; 哈基米）</div>
-            <span id="hakimi-upgrade-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div id="hakimi-upgrade-desc" class="ctx-settings-card-desc" data-i18n="upgrade.card.desc">后台静默检测官方 Antigravity 与哈基米 main 更新并在独立沙盒完成补丁与验签，仅全部通过后提示重启替换；试构建失败时安全保留当前版本。</div>
-          <div id="hakimi-upgrade-meta" class="ctx-client-lang-note">—</div>
-          <label class="ctx-toggle-row" for="btn-hakimi-upgrade-official-only">
-            <span class="ctx-toggle-row-title" data-i18n="upgrade.topbarOfficialOnly">仅在 Antigravity 升级时显示顶栏提醒</span>
-            <button id="btn-hakimi-upgrade-official-only" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" data-i18n-aria="upgrade.topbarOfficialOnly">
-              <span class="ctx-switch-thumb"></span>
-            </button>
-          </label>
-          <div id="hakimi-upgrade-diag" class="hakimi-upgrade-diag" hidden>
-            <div id="hakimi-upgrade-diag-title" class="hakimi-upgrade-diag-title"></div>
-            <div id="hakimi-upgrade-diag-body" class="hakimi-upgrade-diag-body"></div>
-          </div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-hakimi-upgrade-install" class="unlock-btn unlock-btn-upgrade" type="button" hidden data-i18n="upgrade.btn.install">立即重启并更新</button>
-            <button id="btn-hakimi-upgrade-sync" class="unlock-btn unlock-btn-primary" type="button" data-i18n="upgrade.btn.sync">立即检查更新</button>
-            <button id="btn-hakimi-upgrade-force-main" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="upgrade.btn.forceMain">强制同步远程 main</button>
-            <button id="btn-hakimi-upgrade-copy-diag" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="upgrade.btn.copyDiag">复制诊断</button>
-          </div>
-          <div id="hakimi-upgrade-result" class="unlock-result-box" style="display:none;">
-            <div id="hakimi-upgrade-result-text" class="unlock-result-text"></div>
+        <div class="ctx-settings-card" id="hakimi-upgrade-card" data-collapsed="true">
+          <button id="btn-collapse-hakimi-upgrade" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="hakimi-upgrade-body">
+            <span class="ctx-settings-card-title" data-i18n="upgrade.card.title">🚀 自动更新（反重力 &amp; 哈基米）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="hakimi-upgrade-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="hakimi-upgrade-body" class="ctx-settings-card-body" hidden>
+            <div id="hakimi-upgrade-desc" class="ctx-settings-card-desc" data-i18n="upgrade.card.desc">后台静默检测官方 Antigravity 与哈基米 main 更新并在独立沙盒完成补丁与验签，仅全部通过后提示重启替换；试构建失败时安全保留当前版本。</div>
+            <div id="hakimi-upgrade-meta" class="ctx-client-lang-note">—</div>
+            <label class="ctx-toggle-row" for="btn-hakimi-upgrade-official-only">
+              <span class="ctx-toggle-row-title" data-i18n="upgrade.topbarOfficialOnly">仅在 Antigravity 升级时显示顶栏提醒</span>
+              <button id="btn-hakimi-upgrade-official-only" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" data-i18n-aria="upgrade.topbarOfficialOnly">
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+            <div id="hakimi-upgrade-diag" class="hakimi-upgrade-diag" hidden>
+              <div id="hakimi-upgrade-diag-title" class="hakimi-upgrade-diag-title"></div>
+              <div id="hakimi-upgrade-diag-body" class="hakimi-upgrade-diag-body"></div>
+            </div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-hakimi-upgrade-install" class="unlock-btn unlock-btn-upgrade" type="button" hidden data-i18n="upgrade.btn.install">立即重启并更新</button>
+              <button id="btn-hakimi-upgrade-sync" class="unlock-btn unlock-btn-primary" type="button" data-i18n="upgrade.btn.sync">立即检查更新</button>
+              <button id="btn-hakimi-upgrade-force-main" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="upgrade.btn.forceMain">强制同步远程 main</button>
+              <button id="btn-hakimi-upgrade-copy-diag" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="upgrade.btn.copyDiag">复制诊断</button>
+            </div>
+            <div id="hakimi-upgrade-result" class="unlock-result-box" style="display:none;">
+              <div id="hakimi-upgrade-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
-        <div class="ctx-settings-card" id="network-settings-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="network.title">🌐 网络代理</div>
-            <span id="network-settings-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div class="ctx-settings-card-desc" data-i18n="network.desc">为客户端和后台模型服务设置代理。保存后重启生效，后续从 Dock 或 Finder 打开时自动使用。</div>
-          <label class="ctx-toggle-row" for="network-enabled">
-            <span class="ctx-toggle-row-text">
-              <span class="ctx-toggle-row-title" data-i18n="network.enable">启用自定义代理</span>
-              <span class="ctx-toggle-row-sub" data-i18n="network.offNote">关闭时沿用外部代理配置。</span>
+        <!-- 0.5 防休眠与熄屏策略 -->
+        <div class="ctx-settings-card" id="sleep-blocker-card" data-collapsed="true">
+          <button id="btn-collapse-sleep-blocker" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="sleep-blocker-body">
+            <span class="ctx-settings-card-title" data-i18n="sleepBlocker.title">🌙 防休眠与熄屏</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="sleep-blocker-badge" class="key-pill pill-muted">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
             </span>
-            <button id="network-enabled" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" aria-label="启用自定义代理" data-i18n-aria="network.enable" disabled><span class="ctx-switch-thumb"></span></button>
-          </label>
-          <label class="network-address-label" for="network-address" data-i18n="network.address">HTTP 代理地址</label>
-          <input id="network-address" class="network-address-input" type="url" placeholder="http://127.0.0.1:7897" spellcheck="false" autocomplete="off" disabled />
-          <div class="ctx-settings-card-actions">
-            <button id="network-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="network.save" disabled>保存设置</button>
-            <button id="network-restart" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="network.restart" hidden>立即重启</button>
+          </button>
+          <div id="sleep-blocker-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="sleepBlocker.desc">优化原生「保持电脑处于唤醒状态」：默认仅防系统休眠并允许自动熄屏；需要长时间桌面操控（Computer Use）时可开启保持常亮，即时生效无需重启。</div>
+            <label class="ctx-toggle-row" for="btn-toggle-keep-display-awake">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="sleepBlocker.keepDisplayAwake">防休眠时保持屏幕常亮</span>
+                <span class="ctx-toggle-row-sub" data-i18n="sleepBlocker.keepDisplayAwakeSub">默认关闭（允许自动熄屏，仅防系统休眠）；开启后恢复官方常亮模式</span>
+              </span>
+              <button id="btn-toggle-keep-display-awake" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" aria-label="防休眠时保持屏幕常亮" data-i18n-aria="sleepBlocker.keepDisplayAwake" disabled>
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+            <div id="sleep-blocker-status-note" class="ctx-client-lang-note" role="status">—</div>
           </div>
-          <div id="network-result" class="ctx-client-lang-note" role="status" hidden></div>
+        </div>
+
+        <div class="ctx-settings-card" id="network-settings-card" data-collapsed="true">
+          <button id="btn-collapse-network-settings" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="network-settings-body">
+            <span class="ctx-settings-card-title" data-i18n="network.title">🌐 网络代理</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="network-settings-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="network-settings-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="network.desc">为客户端和后台模型服务设置代理。保存后重启生效，后续从 Dock 或 Finder 打开时自动使用。</div>
+            <label class="ctx-toggle-row" for="network-enabled">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="network.enable">启用自定义代理</span>
+                <span class="ctx-toggle-row-sub" data-i18n="network.offNote">关闭时沿用外部代理配置。</span>
+              </span>
+              <button id="network-enabled" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" aria-label="启用自定义代理" data-i18n-aria="network.enable" disabled><span class="ctx-switch-thumb"></span></button>
+            </label>
+            <label class="network-address-label" for="network-address" data-i18n="network.address">HTTP 代理地址</label>
+            <input id="network-address" class="network-address-input" type="url" placeholder="http://127.0.0.1:7897" spellcheck="false" autocomplete="off" disabled />
+            <div class="ctx-settings-card-actions">
+              <button id="network-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="network.save" disabled>保存设置</button>
+              <button id="network-restart" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="network.restart" hidden>立即重启</button>
+            </div>
+            <div id="network-result" class="ctx-client-lang-note" role="status" hidden></div>
+          </div>
         </div>
 
         <!-- 1. 客户端界面语言 (哈基米) -->
-        <div class="ctx-settings-card" id="client-lang-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="settings.clientLang.title">🖥️ 客户端界面语言（哈基米）</div>
-            <span id="chinese-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div id="chinese-status-desc" class="ctx-settings-card-desc" data-i18n="settings.clientLang.detecting">正在检测桌面端汉化运行状态…</div>
-          <div class="ctx-segmented ctx-lang-segmented" id="client-lang-segmented" role="group" aria-label="客户端界面语言" data-i18n-aria="settings.clientLang.aria">
-            <button id="btn-client-lang-zh-CN" class="ctx-seg-btn" type="button" data-client-lang="zh-CN">简体中文</button>
-            <button id="btn-client-lang-en" class="ctx-seg-btn" type="button" data-client-lang="en">English</button>
-          </div>
-          <div id="client-lang-license-note" class="ctx-client-lang-note" data-i18n="settings.clientLang.licenseNote">说明：此设置控制桌面端壳层，与顶部插件面板语言相互独立。切换客户端语言在保存后需重启客户端完全生效。</div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-toggle-chinese-module" class="unlock-btn unlock-btn-primary" type="button" data-i18n="settings.clientLang.toggle">切换汉化状态</button>
-            <button id="btn-client-lang-restart" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="models.restartBtn">重启客户端使设置生效</button>
-          </div>
-          <div id="client-lang-result" class="unlock-result-box" style="display:none;">
-            <div id="client-lang-result-text" class="unlock-result-text"></div>
+        <div class="ctx-settings-card" id="client-lang-card" data-collapsed="true">
+          <button id="btn-collapse-client-lang" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="client-lang-body">
+            <span class="ctx-settings-card-title" data-i18n="settings.clientLang.title">🖥️ 客户端界面语言（哈基米）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="chinese-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="client-lang-body" class="ctx-settings-card-body" hidden>
+            <div id="chinese-status-desc" class="ctx-settings-card-desc" data-i18n="settings.clientLang.detecting">正在检测桌面端汉化运行状态…</div>
+            <div class="ctx-segmented ctx-lang-segmented" id="client-lang-segmented" role="group" aria-label="客户端界面语言" data-i18n-aria="settings.clientLang.aria">
+              <button id="btn-client-lang-zh-CN" class="ctx-seg-btn" type="button" data-client-lang="zh-CN">简体中文</button>
+              <button id="btn-client-lang-en" class="ctx-seg-btn" type="button" data-client-lang="en">English</button>
+            </div>
+            <div id="client-lang-license-note" class="ctx-client-lang-note" data-i18n="settings.clientLang.licenseNote">说明：此设置控制桌面端壳层，与顶部插件面板语言相互独立。切换客户端语言在保存后需重启客户端完全生效。</div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-toggle-chinese-module" class="unlock-btn unlock-btn-primary" type="button" data-i18n="settings.clientLang.toggle">切换汉化状态</button>
+              <button id="btn-client-lang-restart" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="models.restartBtn">重启客户端使设置生效</button>
+            </div>
+            <div id="client-lang-result" class="unlock-result-box" style="display:none;">
+              <div id="client-lang-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
         <!-- 2. agy CLI 地区解锁 -->
-        <div class="ctx-settings-card" id="cli-unlock-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="settings.cliUnlock.title">⌨️ agy CLI 地区解锁</div>
-            <span id="cli-unlock-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div id="cli-unlock-desc" class="ctx-settings-card-desc" data-i18n="settings.cliUnlock.desc">检测本机 agy 命令行二进制，应用账号地区解锁补丁并自动完成签名校验。</div>
-          <div id="cli-unlock-meta" class="ctx-client-lang-note">—</div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-cli-unlock-apply" class="unlock-btn unlock-btn-primary" type="button" data-i18n="settings.cliUnlock.applyBtn">一键应用 agy CLI 地区解锁</button>
-            <button id="btn-cli-unlock-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
-          </div>
-          <div id="cli-unlock-result" class="unlock-result-box" style="display:none;">
-            <div id="cli-unlock-result-text" class="unlock-result-text"></div>
+        <div class="ctx-settings-card" id="cli-unlock-card" data-collapsed="true">
+          <button id="btn-collapse-cli-unlock" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="cli-unlock-body">
+            <span class="ctx-settings-card-title" data-i18n="settings.cliUnlock.title">⌨️ agy CLI 地区解锁</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="cli-unlock-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="cli-unlock-body" class="ctx-settings-card-body" hidden>
+            <div id="cli-unlock-desc" class="ctx-settings-card-desc" data-i18n="settings.cliUnlock.desc">检测本机 agy 命令行二进制，应用账号地区解锁补丁并自动完成签名校验。</div>
+            <div id="cli-unlock-meta" class="ctx-client-lang-note">—</div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-cli-unlock-apply" class="unlock-btn unlock-btn-primary" type="button" data-i18n="settings.cliUnlock.applyBtn">一键应用 agy CLI 地区解锁</button>
+              <button id="btn-cli-unlock-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
+            </div>
+            <div id="cli-unlock-result" class="unlock-result-box" style="display:none;">
+              <div id="cli-unlock-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
         <!-- 3. 多账号快捷冷切换（macOS 系统钥匙串） -->
-        <div class="ctx-settings-card" id="accounts-settings-card" hidden>
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="accounts.settingsTitle">👤 多账号冷切换（钥匙串）</div>
-            <span id="accounts-settings-badge" class="key-pill pill-muted">0</span>
-          </div>
-          <div class="ctx-settings-card-desc" data-i18n="accounts.settingsDesc">仅在 macOS 系统钥匙串内搬运登录快照（零明文落盘），切号时通过外部接力进程全冷停重启以防串号，并保留共享历史对话；添加新账号前自动备份当前账号且不吊销原 Token。</div>
-          <div id="accounts-settings-summary" class="ctx-client-lang-note">—</div>
-          <div id="accounts-settings-list" class="acc-settings-list"></div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-accounts-settings-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>
-            <button id="btn-accounts-settings-add" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="accounts.addBtn">+ 添加新账号</button>
-            <button id="btn-accounts-settings-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
-          </div>
-          <div id="accounts-settings-result" class="unlock-result-box" style="display:none;">
-            <div id="accounts-settings-result-text" class="unlock-result-text"></div>
+        <div class="ctx-settings-card" id="accounts-settings-card" data-collapsed="true" hidden>
+          <button id="btn-collapse-accounts-settings" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="accounts-settings-body">
+            <span class="ctx-settings-card-title" data-i18n="accounts.settingsTitle">👤 多账号冷切换（钥匙串）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="accounts-settings-badge" class="key-pill pill-muted">0</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="accounts-settings-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="accounts.settingsDesc">仅在 macOS 系统钥匙串内搬运登录快照（零明文落盘），切号时通过外部接力进程全冷停重启以防串号，并保留共享历史对话；添加新账号前自动备份当前账号且不吊销原 Token。</div>
+            <div id="accounts-settings-summary" class="ctx-client-lang-note">—</div>
+            <div id="accounts-settings-list" class="acc-settings-list"></div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-accounts-settings-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>
+              <button id="btn-accounts-settings-add" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="accounts.addBtn">+ 添加新账号</button>
+              <button id="btn-accounts-settings-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
+            </div>
+            <div id="accounts-settings-result" class="unlock-result-box" style="display:none;">
+              <div id="accounts-settings-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
         <!-- 4. 应用图标自定义（哈基米） -->
-        <div class="ctx-settings-card" id="hakimi-icon-card" hidden>
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="icon.card.title">🖼️ 应用图标（哈基米）</div>
-            <span id="hakimi-icon-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div id="hakimi-icon-desc" class="ctx-settings-card-desc" data-i18n="icon.card.desc">选择或拖入本地图片（PNG / JPG / WebP / HEIC / ICNS）实时预览并替换 哈基米.app 图标；在沙盒完成签名校验后再原子冷替换重启，后续自动升级会自动沿用。</div>
-          <div id="hakimi-icon-dropzone" class="hakimi-icon-preview-row" role="region" aria-label="应用图标预览与拖放区" data-i18n-aria="icon.dropzoneAria">
-            <div class="hakimi-icon-tiles">
-              <div class="hakimi-icon-tile-group">
-                <button id="btn-hakimi-icon-tile-pick" class="hakimi-icon-tile" type="button" title="点击选择图片或拖入图片文件" data-i18n-title="icon.tilePickTitle">
-                  <img id="hakimi-icon-cur-img" class="hakimi-icon-img" alt="" hidden />
-                  <span id="hakimi-icon-cur-empty" class="hakimi-icon-empty">🖼️</span>
-                </button>
-                <span class="hakimi-icon-tile-cap" data-i18n="icon.cap.current">当前</span>
-              </div>
-              <span id="hakimi-icon-arrow" class="hakimi-icon-arrow" hidden aria-hidden="true">→</span>
-              <div id="hakimi-icon-next-wrap" class="hakimi-icon-tile-group" hidden>
-                <div class="hakimi-icon-tile hakimi-icon-tile-next">
-                  <img id="hakimi-icon-next-img" class="hakimi-icon-img" alt="" hidden />
-                  <span id="hakimi-icon-next-empty" class="hakimi-icon-empty">…</span>
+        <div class="ctx-settings-card" id="hakimi-icon-card" data-collapsed="true" hidden>
+          <button id="btn-collapse-hakimi-icon" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="hakimi-icon-body">
+            <span class="ctx-settings-card-title" data-i18n="icon.card.title">🖼️ 应用图标（哈基米）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="hakimi-icon-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="hakimi-icon-body" class="ctx-settings-card-body" hidden>
+            <div id="hakimi-icon-desc" class="ctx-settings-card-desc" data-i18n="icon.card.desc">选择或拖入本地图片（PNG / JPG / WebP / HEIC / ICNS）实时预览并替换 哈基米.app 图标；在沙盒完成签名校验后再原子冷替换重启，后续自动升级会自动沿用。</div>
+            <div id="hakimi-icon-dropzone" class="hakimi-icon-preview-row" role="region" aria-label="应用图标预览与拖放区" data-i18n-aria="icon.dropzoneAria">
+              <div class="hakimi-icon-tiles">
+                <div class="hakimi-icon-tile-group">
+                  <button id="btn-hakimi-icon-tile-pick" class="hakimi-icon-tile" type="button" title="点击选择图片或拖入图片文件" data-i18n-title="icon.tilePickTitle">
+                    <img id="hakimi-icon-cur-img" class="hakimi-icon-img" alt="" hidden />
+                    <span id="hakimi-icon-cur-empty" class="hakimi-icon-empty">🖼️</span>
+                  </button>
+                  <span class="hakimi-icon-tile-cap" data-i18n="icon.cap.current">当前</span>
                 </div>
-                <span class="hakimi-icon-tile-cap" data-i18n="icon.cap.preview">新图标</span>
+                <span id="hakimi-icon-arrow" class="hakimi-icon-arrow" hidden aria-hidden="true">→</span>
+                <div id="hakimi-icon-next-wrap" class="hakimi-icon-tile-group" hidden>
+                  <div class="hakimi-icon-tile hakimi-icon-tile-next">
+                    <img id="hakimi-icon-next-img" class="hakimi-icon-img" alt="" hidden />
+                    <span id="hakimi-icon-next-empty" class="hakimi-icon-empty">…</span>
+                  </div>
+                  <span class="hakimi-icon-tile-cap" data-i18n="icon.cap.preview">新图标</span>
+                </div>
+              </div>
+              <div class="hakimi-icon-meta-col">
+                <div id="hakimi-icon-meta" class="hakimi-icon-meta">—</div>
+                <label id="hakimi-icon-mask-wrap" class="hakimi-icon-mask-toggle" hidden>
+                  <input id="chk-hakimi-icon-mask" type="checkbox" checked />
+                  <span data-i18n="icon.maskLabel">自动添加 macOS 圆角留白遮罩</span>
+                </label>
               </div>
             </div>
-            <div class="hakimi-icon-meta-col">
-              <div id="hakimi-icon-meta" class="hakimi-icon-meta">—</div>
-              <label id="hakimi-icon-mask-wrap" class="hakimi-icon-mask-toggle" hidden>
-                <input id="chk-hakimi-icon-mask" type="checkbox" checked />
-                <span data-i18n="icon.maskLabel">自动添加 macOS 圆角留白遮罩</span>
-              </label>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-hakimi-icon-pick" class="unlock-btn unlock-btn-primary" type="button" data-i18n="icon.btn.pick">选择图片…</button>
+              <button id="btn-hakimi-icon-apply" class="unlock-btn unlock-btn-upgrade" type="button" hidden data-i18n="icon.btn.apply">应用并重启生效</button>
+              <button id="btn-hakimi-icon-clear" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="icon.btn.clear">取消选择</button>
+              <button id="btn-hakimi-icon-restore" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="icon.btn.restore">恢复默认图标</button>
             </div>
-          </div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-hakimi-icon-pick" class="unlock-btn unlock-btn-primary" type="button" data-i18n="icon.btn.pick">选择图片…</button>
-            <button id="btn-hakimi-icon-apply" class="unlock-btn unlock-btn-upgrade" type="button" hidden data-i18n="icon.btn.apply">应用并重启生效</button>
-            <button id="btn-hakimi-icon-clear" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="icon.btn.clear">取消选择</button>
-            <button id="btn-hakimi-icon-restore" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="icon.btn.restore">恢复默认图标</button>
-          </div>
-          <div id="hakimi-icon-result" class="unlock-result-box" style="display:none;">
-            <div id="hakimi-icon-result-text" class="unlock-result-text"></div>
+            <div id="hakimi-icon-result" class="unlock-result-box" style="display:none;">
+              <div id="hakimi-icon-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
         <!-- 5. 会话快捷按钮显示（归档 / 置顶防误触） -->
-        <div class="ctx-settings-card" id="conv-actions-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="settings.convActions.title">🔘 会话快捷按钮显示</div>
-            <span id="conv-actions-badge" class="key-pill pill-muted" data-i18n="settings.convActions.badgeAllShown">全部显示</span>
-          </div>
-          <div class="ctx-settings-card-desc" data-i18n="settings.convActions.desc">分别控制左侧边栏会话行外露的归档、置顶图标按钮显示，防止误触；隐藏后仍可在右侧「⋮」菜单或右键菜单中操作，实时生效无需重启。</div>
-          <div class="ctx-toggle-list">
-            <label class="ctx-toggle-row" for="btn-toggle-archive-visibility">
-              <span class="ctx-toggle-row-text">
-                <span class="ctx-toggle-row-title" data-i18n="settings.convActions.archiveTitle">显示归档按钮</span>
-                <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.archiveSub">关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档</span>
-              </span>
-              <button id="btn-toggle-archive-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.archiveTitle">
-                <span class="ctx-switch-thumb"></span>
-              </button>
-            </label>
-            <label class="ctx-toggle-row" for="btn-toggle-pin-visibility">
-              <span class="ctx-toggle-row-text">
-                <span class="ctx-toggle-row-title" data-i18n="settings.convActions.pinTitle">显示置顶按钮</span>
-                <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.pinSub">关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽</span>
-              </span>
-              <button id="btn-toggle-pin-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.pinTitle">
-                <span class="ctx-switch-thumb"></span>
-              </button>
-            </label>
+        <div class="ctx-settings-card" id="conv-actions-card" data-collapsed="true">
+          <button id="btn-collapse-conv-actions" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="conv-actions-body">
+            <span class="ctx-settings-card-title" data-i18n="settings.convActions.title">🔘 会话快捷按钮显示</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="conv-actions-badge" class="key-pill pill-muted" data-i18n="settings.convActions.badgeAllShown">全部显示</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="conv-actions-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="settings.convActions.desc">分别控制左侧边栏会话行外露的归档、置顶图标按钮显示，防止误触；隐藏后仍可在右侧「⋮」菜单或右键菜单中操作，实时生效无需重启。</div>
+            <div class="ctx-toggle-list">
+              <label class="ctx-toggle-row" for="btn-toggle-archive-visibility">
+                <span class="ctx-toggle-row-text">
+                  <span class="ctx-toggle-row-title" data-i18n="settings.convActions.archiveTitle">显示归档按钮</span>
+                  <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.archiveSub">关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档</span>
+                </span>
+                <button id="btn-toggle-archive-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.archiveTitle">
+                  <span class="ctx-switch-thumb"></span>
+                </button>
+              </label>
+              <label class="ctx-toggle-row" for="btn-toggle-pin-visibility">
+                <span class="ctx-toggle-row-text">
+                  <span class="ctx-toggle-row-title" data-i18n="settings.convActions.pinTitle">显示置顶按钮</span>
+                  <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.pinSub">关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽</span>
+                </span>
+                <button id="btn-toggle-pin-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.pinTitle">
+                  <span class="ctx-switch-thumb"></span>
+                </button>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -2114,12 +2190,14 @@
         </div>
 
         <!-- 6. 面板背景与指标颜色自定义 -->
-        <div class="tech-drawer">
-          <button id="btn-toggle-colors" class="drawer-trigger" aria-expanded="false" type="button">
-            <span class="drawer-trigger-left"><span data-i18n="settings.colors.title">🎨 指标与背景颜色自定义（默认跟随主题）</span></span>
-            <span id="color-drawer-arrow" class="drawer-arrow" data-i18n="drawer.expandSettings">▼ 展开设置</span>
+        <div class="ctx-settings-card ctx-settings-color-card" id="color-settings-card">
+          <button id="btn-toggle-colors" class="ctx-settings-card-hdr ctx-settings-card-toggle" aria-expanded="false" aria-controls="color-drawer-body" type="button">
+            <span class="ctx-settings-card-title" data-i18n="settings.colors.title">🎨 指标与背景颜色自定义（默认跟随主题）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="color-drawer-arrow" class="drawer-arrow" data-i18n="drawer.expandSettings">▼ 展开设置</span>
+            </span>
           </button>
-          <div id="color-drawer-body" class="drawer-body" style="display:none;">
+          <div id="color-drawer-body" class="ctx-settings-card-body drawer-body" style="display:none;">
             <div class="color-grid">
               <div class="color-item" style="grid-column:1 / -1">
                 <span class="color-item-lbl" data-i18n="settings.colors.panelBg">面板与菜单统一背景色（0级跟随 / 自定义）</span>
@@ -2934,6 +3012,17 @@
     "network.off": {"zh-CN": "未启用", "zh-TW": "未啟用", "en": "Off"},
     "network.savedPending": {"zh-CN": "已保存，重启后生效。", "zh-TW": "已儲存，重啟後生效。", "en": "Saved. Restart to apply."},
     "network.saved": {"zh-CN": "已保存。", "zh-TW": "已儲存。", "en": "Saved."},
+
+    'sleepBlocker.title': { 'zh-CN': '🌙 防休眠与熄屏', 'zh-TW': '🌙 防休眠與熄屏', en: '🌙 Sleep & Display' },
+    'sleepBlocker.desc': { 'zh-CN': '优化原生「保持电脑处于唤醒状态」：默认仅防系统休眠并允许自动熄屏；需要长时间桌面操控（Computer Use）时可开启保持常亮，即时生效无需重启。', 'zh-TW': '最佳化原生「保持電腦處於喚醒狀態」：預設僅防系統休眠並允許自動熄屏；需要長時間桌面操控（Computer Use）時可開啟保持常亮，即時生效無需重啟。', en: 'Optimizes native "Keep computer awake": prevents system sleep while allowing the display to turn off by default. Enable below to keep the screen awake (e.g. for Computer Use). Takes effect immediately.' },
+    'sleepBlocker.keepDisplayAwake': { 'zh-CN': '防休眠时保持屏幕常亮', 'zh-TW': '防休眠時保持螢幕常亮', en: 'Keep display awake while preventing sleep' },
+    'sleepBlocker.keepDisplayAwakeSub': { 'zh-CN': '默认关闭（允许自动熄屏，仅防系统休眠）；开启后恢复官方常亮模式', 'zh-TW': '預設關閉（允許自動熄屏，僅防系統休眠）；開啟後恢復官方常亮模式', en: 'Off by default (allows display sleep, prevents system sleep); turn on to restore display-awake mode' },
+    'sleepBlocker.badgeAllowSleep': { 'zh-CN': '允许熄屏', 'zh-TW': '允許熄屏', en: 'Allow display sleep' },
+    'sleepBlocker.badgeKeepAwake': { 'zh-CN': '保持常亮', 'zh-TW': '保持常亮', en: 'Keep display awake' },
+    'sleepBlocker.statusActiveAllow': { 'zh-CN': '当前生效：原生防休眠已开启，正在以「允许熄屏」模式运行（prevent-app-suspension）。', 'zh-TW': '目前生效：原生防休眠已開啟，正以「允許熄屏」模式運行（prevent-app-suspension）。', en: 'Active: Native Keep computer awake is ON, running in allow-display-sleep mode (prevent-app-suspension).' },
+    'sleepBlocker.statusActiveKeep': { 'zh-CN': '当前生效：原生防休眠已开启，正在以「保持常亮」模式运行（prevent-display-sleep）。', 'zh-TW': '目前生效：原生防休眠已開啟，正以「保持常亮」模式運行（prevent-display-sleep）。', en: 'Active: Native Keep computer awake is ON, running in keep-display-awake mode (prevent-display-sleep).' },
+    'sleepBlocker.statusNativeOff': { 'zh-CN': '原生「保持电脑处于唤醒状态」当前未开启；开启后将自动按此策略生效。', 'zh-TW': '原生「保持電腦處於喚醒狀態」目前未開啟；開啟後將自動按此策略生效。', en: 'Native "Keep computer awake" is currently off; this policy will apply automatically once enabled.' },
+    'sleepBlocker.statusUnpatched': { 'zh-CN': '主程序防休眠钩子尚未注入，请重新构建 哈基米.app 后生效。', 'zh-TW': '主程式防休眠鉤子尚未注入，請重新建置 哈基米.app 後生效。', en: 'Main-process sleep blocker hook is not installed; rebuild 哈基米.app to activate.' },
 
     // 齿轮设置页
     'settings.back': { 'zh-CN': '‹ 返回', 'zh-TW': '‹ 返回', en: '‹ Back' },
@@ -5635,6 +5724,7 @@
         void refreshCliUnlockDisplay();
         if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
         if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
+        if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } else {
@@ -13128,6 +13218,7 @@
       void refreshCliUnlockDisplay();
       if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
       if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
+      if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
       if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
     }
     positionFloatingPanels();
@@ -13733,6 +13824,130 @@
   void refreshNetworkSettings();
 
   // -------------------------------------------------------------
+  // 模块 1.2: 防休眠与熄屏策略（即时生效，无需重启）
+  // -------------------------------------------------------------
+  const sleepBlockerCard = el('sleep-blocker-card');
+  const sleepBlockerToggle = el('btn-toggle-keep-display-awake');
+  const sleepBlockerBadge = el('sleep-blocker-badge');
+  const sleepBlockerStatusNote = el('sleep-blocker-status-note');
+  let sleepBlockerState = {
+    keepDisplayAwake: false,
+    mode: 'prevent-app-suspension',
+    nativeKeepAwakeActive: false,
+    activeBlockerType: null,
+    patched: true,
+  };
+  let sleepBlockerLoaded = false;
+  let sleepBlockerSaving = false;
+  let sleepBlockerErrorText = '';
+
+  function renderSleepBlockerSettings() {
+    if (!sleepBlockerCard) return;
+    const isRemote = Boolean(getRemoteSshMeta());
+    sleepBlockerCard.hidden = isRemote;
+    if (isRemote) return;
+
+    const keepDisplayAwake = Boolean(sleepBlockerState.keepDisplayAwake);
+    if (sleepBlockerToggle) {
+      sleepBlockerToggle.setAttribute('aria-checked', String(keepDisplayAwake));
+      sleepBlockerToggle.setAttribute('data-checked', String(keepDisplayAwake));
+      if (sleepBlockerToggle.dataset) sleepBlockerToggle.dataset.checked = String(keepDisplayAwake);
+      sleepBlockerToggle.disabled = sleepBlockerSaving || !sleepBlockerLoaded;
+    }
+    if (sleepBlockerBadge) {
+      if (sleepBlockerErrorText && !sleepBlockerLoaded) {
+        sleepBlockerBadge.textContent = t('mod.readFail');
+        sleepBlockerBadge.className = 'key-pill pill-muted';
+      } else if (keepDisplayAwake) {
+        sleepBlockerBadge.textContent = t('sleepBlocker.badgeKeepAwake');
+        sleepBlockerBadge.className = 'key-pill pill-warn';
+      } else {
+        sleepBlockerBadge.textContent = t('sleepBlocker.badgeAllowSleep');
+        sleepBlockerBadge.className = 'key-pill pill-ok';
+      }
+    }
+    if (sleepBlockerStatusNote) {
+      if (sleepBlockerErrorText) {
+        sleepBlockerStatusNote.textContent = sleepBlockerErrorText;
+      } else if (!sleepBlockerLoaded) {
+        sleepBlockerStatusNote.textContent = t('settings.common.reading');
+      } else if (sleepBlockerState.patched === false) {
+        sleepBlockerStatusNote.textContent = t('sleepBlocker.statusUnpatched');
+      } else if (sleepBlockerState.nativeKeepAwakeActive) {
+        sleepBlockerStatusNote.textContent = keepDisplayAwake
+          ? t('sleepBlocker.statusActiveKeep')
+          : t('sleepBlocker.statusActiveAllow');
+      } else {
+        sleepBlockerStatusNote.textContent = t('sleepBlocker.statusNativeOff');
+      }
+    }
+  }
+
+  async function refreshSleepBlockerSettings() {
+    if (!sleepBlockerCard) return;
+    if (getRemoteSshMeta()) {
+      renderSleepBlockerSettings();
+      return;
+    }
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.sleepBlockerSettings : null;
+    if (typeof apiFn !== 'function') {
+      sleepBlockerLoaded = false;
+      sleepBlockerErrorText = t('msg.noHostBridge');
+      renderSleepBlockerSettings();
+      return;
+    }
+    try {
+      const res = await apiFn();
+      if (!res?.ok || !res.data) throw new Error(res?.error || t('mod.readFail'));
+      sleepBlockerState = {
+        keepDisplayAwake: res.data.keepDisplayAwake === true,
+        mode: res.data.mode || (res.data.keepDisplayAwake ? 'prevent-display-sleep' : 'prevent-app-suspension'),
+        nativeKeepAwakeActive: res.data.nativeKeepAwakeActive === true,
+        activeBlockerType: res.data.activeBlockerType || null,
+        patched: res.data.patched !== false,
+      };
+      sleepBlockerLoaded = true;
+      sleepBlockerErrorText = '';
+      renderSleepBlockerSettings();
+    } catch (error) {
+      sleepBlockerErrorText = error?.message || t('mod.readFail');
+      renderSleepBlockerSettings();
+    }
+  }
+
+  sleepBlockerToggle?.addEventListener('click', async () => {
+    if (sleepBlockerSaving || !sleepBlockerLoaded) return;
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.sleepBlockerSettings : null;
+    if (typeof apiFn !== 'function') {
+      sleepBlockerErrorText = t('msg.noHostBridge');
+      renderSleepBlockerSettings();
+      return;
+    }
+    const nextKeepDisplayAwake = !sleepBlockerState.keepDisplayAwake;
+    sleepBlockerSaving = true;
+    sleepBlockerErrorText = '';
+    renderSleepBlockerSettings();
+    try {
+      const res = await apiFn({ keepDisplayAwake: nextKeepDisplayAwake });
+      if (!res?.ok || !res.data) throw new Error(res?.error || t('msg.saveFail'));
+      sleepBlockerState = {
+        keepDisplayAwake: res.data.keepDisplayAwake === true,
+        mode: res.data.mode || (res.data.keepDisplayAwake ? 'prevent-display-sleep' : 'prevent-app-suspension'),
+        nativeKeepAwakeActive: res.data.nativeKeepAwakeActive === true,
+        activeBlockerType: res.data.activeBlockerType || null,
+        patched: res.data.patched !== false,
+      };
+      sleepBlockerLoaded = true;
+    } catch (error) {
+      sleepBlockerErrorText = error?.message || t('msg.saveFail');
+    } finally {
+      sleepBlockerSaving = false;
+      renderSleepBlockerSettings();
+    }
+  });
+  renderSleepBlockerSettings();
+  void refreshSleepBlockerSettings();
+
   // -------------------------------------------------------------
   // 模块 1.5: 插件面板语言 (Context Meter) 与客户端语言 (Antigravity)
   // -------------------------------------------------------------
@@ -13789,6 +14004,7 @@
     syncPanelLanguageButtons(nextLang);
     applyStaticPanelTranslations(shadow);
     renderNetworkSettings();
+    try { renderSleepBlockerSettings(); } catch {}
 
     try {
       if (colorDrawerArrow && colorDrawerBody) {
@@ -13829,6 +14045,7 @@
         void refreshCliUnlockDisplay();
         void refreshHakimiUpgradeStatus();
         void refreshHakimiIconStatus();
+        void refreshSleepBlockerSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } catch {}
@@ -15023,12 +15240,71 @@
     });
   }
 
+  // 紧凑配置卡片折叠展开管理（默认全部折叠为单行标题+徽章，点击展开）
+  const SETTINGS_COLLAPSIBLE_CARDS = [
+    { cardId: 'hakimi-upgrade-card', toggleId: 'btn-collapse-hakimi-upgrade', bodyId: 'hakimi-upgrade-body' },
+    { cardId: 'sleep-blocker-card', toggleId: 'btn-collapse-sleep-blocker', bodyId: 'sleep-blocker-body' },
+    { cardId: 'network-settings-card', toggleId: 'btn-collapse-network-settings', bodyId: 'network-settings-body' },
+    { cardId: 'client-lang-card', toggleId: 'btn-collapse-client-lang', bodyId: 'client-lang-body' },
+    { cardId: 'cli-unlock-card', toggleId: 'btn-collapse-cli-unlock', bodyId: 'cli-unlock-body' },
+    { cardId: 'accounts-settings-card', toggleId: 'btn-collapse-accounts-settings', bodyId: 'accounts-settings-body' },
+    { cardId: 'hakimi-icon-card', toggleId: 'btn-collapse-hakimi-icon', bodyId: 'hakimi-icon-body' },
+    { cardId: 'conv-actions-card', toggleId: 'btn-collapse-conv-actions', bodyId: 'conv-actions-body' },
+  ];
+
+  function setSettingsCardCollapsed(cardId, collapsed) {
+    const entry = SETTINGS_COLLAPSIBLE_CARDS.find((c) => c.cardId === cardId);
+    if (!entry) return false;
+    const cardEl = el(entry.cardId);
+    const toggleEl = el(entry.toggleId);
+    const bodyEl = el(entry.bodyId);
+    const nextCollapsed = Boolean(collapsed);
+    if (cardEl) {
+      cardEl.setAttribute('data-collapsed', String(nextCollapsed));
+      if (cardEl.dataset) cardEl.dataset.collapsed = String(nextCollapsed);
+    }
+    if (toggleEl) {
+      toggleEl.setAttribute('aria-expanded', String(!nextCollapsed));
+    }
+    if (bodyEl) {
+      bodyEl.hidden = nextCollapsed;
+    }
+    return !nextCollapsed;
+  }
+
+  function toggleSettingsCard(cardId, forceExpanded) {
+    const entry = SETTINGS_COLLAPSIBLE_CARDS.find((c) => c.cardId === cardId);
+    if (!entry) return false;
+    const bodyEl = el(entry.bodyId);
+    const curCollapsed = bodyEl ? Boolean(bodyEl.hidden) : true;
+    const nextCollapsed = typeof forceExpanded === 'boolean' ? !forceExpanded : !curCollapsed;
+    return setSettingsCardCollapsed(cardId, nextCollapsed);
+  }
+
+  function getSettingsCardsCollapsedState() {
+    const out = {};
+    for (const entry of SETTINGS_COLLAPSIBLE_CARDS) {
+      const bodyEl = el(entry.bodyId);
+      out[entry.cardId] = bodyEl ? Boolean(bodyEl.hidden) : true;
+    }
+    return out;
+  }
+
+  for (const entry of SETTINGS_COLLAPSIBLE_CARDS) {
+    setSettingsCardCollapsed(entry.cardId, true);
+    const toggleEl = el(entry.toggleId);
+    toggleEl?.addEventListener('click', () => {
+      toggleSettingsCard(entry.cardId);
+    });
+  }
+
   // 静默初始化检测各模块状态
   setTimeout(() => {
     void refreshModulesDisplay();
     void refreshCliUnlockDisplay();
     void refreshHakimiUpgradeStatus();
     void refreshHakimiIconStatus({ consumeLastResult: true });
+    void refreshSleepBlockerSettings();
   }, 500);
   setTimeout(() => {
     if (currentChineseEnabled) {
@@ -17307,6 +17583,9 @@
     getConvActionPrefsForTest: () => getConvActionPrefs(),
     setConvActionPrefsForTest: (patch) => setConvActionPrefs(patch),
     syncConvActionButtonsForTest: () => syncConversationActionButtons(),
+    refreshSleepBlockerForTest: () => refreshSleepBlockerSettings(),
+    toggleSettingsCardForTest: (cardId, forceExpanded) => toggleSettingsCard(cardId, forceExpanded),
+    getSettingsCardsCollapsedStateForTest: () => getSettingsCardsCollapsedState(),
     getPanelLanguage: () => getPanelLanguage(),
     setPanelLanguage: (lang, opts) => applyPanelLanguage(lang, opts),
     renderModelQuotaForTest: (force = true) => renderModelQuota(force),

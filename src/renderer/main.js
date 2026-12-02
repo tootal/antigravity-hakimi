@@ -166,6 +166,7 @@
         void refreshCliUnlockDisplay();
         if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
         if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
+        if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } else {
@@ -755,6 +756,7 @@
       void refreshCliUnlockDisplay();
       if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
       if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
+      if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
       if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
     }
     positionFloatingPanels();
@@ -2206,6 +2208,9 @@
     getConvActionPrefsForTest: () => getConvActionPrefs(),
     setConvActionPrefsForTest: (patch) => setConvActionPrefs(patch),
     syncConvActionButtonsForTest: () => syncConversationActionButtons(),
+    refreshSleepBlockerForTest: () => refreshSleepBlockerSettings(),
+    toggleSettingsCardForTest: (cardId, forceExpanded) => toggleSettingsCard(cardId, forceExpanded),
+    getSettingsCardsCollapsedStateForTest: () => getSettingsCardsCollapsedState(),
     getPanelLanguage: () => getPanelLanguage(),
     setPanelLanguage: (lang, opts) => applyPanelLanguage(lang, opts),
     renderModelQuotaForTest: (force = true) => renderModelQuota(force),

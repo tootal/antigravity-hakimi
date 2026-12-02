@@ -264,6 +264,22 @@ async function handleNetworkSettings(event, input) {
   }
 }
 
+async function handleSleepBlockerSettings(event, input) {
+  if (!isLocalMainFrameSender(event)) throw new Error('仅允许本机主聊天窗口');
+  if (getRemoteBackendForSender(event.sender)) {
+    return { ok: false, error: '请在本机窗口配置防休眠策略' };
+  }
+  try {
+    const { getSleepBlockerSettings, saveSleepBlockerSettings } = require('./hakimi-power-save');
+    return {
+      ok: true,
+      data: input === undefined ? getSleepBlockerSettings() : saveSleepBlockerSettings(input),
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
 async function handleRestartHost(event, options = {}) {
   const url = isLocalMainFrameSender(event);
   if (!url) throw new Error('仅允许本机主聊天窗口');
@@ -468,6 +484,7 @@ function registerIpcOnce() {
   ipcMain.handle('context-meter:restart-host', handleRestartHost);
 
   ipcMain.handle('context-meter:network-settings', handleNetworkSettings);
+  ipcMain.handle('context-meter:sleep-blocker-settings', handleSleepBlockerSettings);
 
   ipcMain.on('context-meter:get-chinese-config-sync', (event) => {
     try {
@@ -1592,6 +1609,7 @@ async function handleCodeBlockRunStop(event, runId, deps = {}) {
 
 exports.handleModulesStatus = handleModulesStatus;
 exports.handleNetworkSettings = handleNetworkSettings;
+exports.handleSleepBlockerSettings = handleSleepBlockerSettings;
 exports.handleToggleModule = handleToggleModule;
 exports.handleRestartHost = handleRestartHost;
 exports.probeRemoteAccountIdentity = probeRemoteAccountIdentity;

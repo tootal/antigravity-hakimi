@@ -246,183 +246,242 @@
         </div>
 
         <!-- 0. 自动更新（官方反重力 & 哈基米） -->
-        <div class="ctx-settings-card" id="hakimi-upgrade-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="upgrade.card.title">🚀 自动更新（反重力 &amp; 哈基米）</div>
-            <span id="hakimi-upgrade-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div id="hakimi-upgrade-desc" class="ctx-settings-card-desc" data-i18n="upgrade.card.desc">后台静默检测官方 Antigravity 与哈基米 main 更新并在独立沙盒完成补丁与验签，仅全部通过后提示重启替换；试构建失败时安全保留当前版本。</div>
-          <div id="hakimi-upgrade-meta" class="ctx-client-lang-note">—</div>
-          <label class="ctx-toggle-row" for="btn-hakimi-upgrade-official-only">
-            <span class="ctx-toggle-row-title" data-i18n="upgrade.topbarOfficialOnly">仅在 Antigravity 升级时显示顶栏提醒</span>
-            <button id="btn-hakimi-upgrade-official-only" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" data-i18n-aria="upgrade.topbarOfficialOnly">
-              <span class="ctx-switch-thumb"></span>
-            </button>
-          </label>
-          <div id="hakimi-upgrade-diag" class="hakimi-upgrade-diag" hidden>
-            <div id="hakimi-upgrade-diag-title" class="hakimi-upgrade-diag-title"></div>
-            <div id="hakimi-upgrade-diag-body" class="hakimi-upgrade-diag-body"></div>
-          </div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-hakimi-upgrade-install" class="unlock-btn unlock-btn-upgrade" type="button" hidden data-i18n="upgrade.btn.install">立即重启并更新</button>
-            <button id="btn-hakimi-upgrade-sync" class="unlock-btn unlock-btn-primary" type="button" data-i18n="upgrade.btn.sync">立即检查更新</button>
-            <button id="btn-hakimi-upgrade-force-main" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="upgrade.btn.forceMain">强制同步远程 main</button>
-            <button id="btn-hakimi-upgrade-copy-diag" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="upgrade.btn.copyDiag">复制诊断</button>
-          </div>
-          <div id="hakimi-upgrade-result" class="unlock-result-box" style="display:none;">
-            <div id="hakimi-upgrade-result-text" class="unlock-result-text"></div>
+        <div class="ctx-settings-card" id="hakimi-upgrade-card" data-collapsed="true">
+          <button id="btn-collapse-hakimi-upgrade" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="hakimi-upgrade-body">
+            <span class="ctx-settings-card-title" data-i18n="upgrade.card.title">🚀 自动更新（反重力 &amp; 哈基米）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="hakimi-upgrade-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="hakimi-upgrade-body" class="ctx-settings-card-body" hidden>
+            <div id="hakimi-upgrade-desc" class="ctx-settings-card-desc" data-i18n="upgrade.card.desc">后台静默检测官方 Antigravity 与哈基米 main 更新并在独立沙盒完成补丁与验签，仅全部通过后提示重启替换；试构建失败时安全保留当前版本。</div>
+            <div id="hakimi-upgrade-meta" class="ctx-client-lang-note">—</div>
+            <label class="ctx-toggle-row" for="btn-hakimi-upgrade-official-only">
+              <span class="ctx-toggle-row-title" data-i18n="upgrade.topbarOfficialOnly">仅在 Antigravity 升级时显示顶栏提醒</span>
+              <button id="btn-hakimi-upgrade-official-only" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" data-i18n-aria="upgrade.topbarOfficialOnly">
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+            <div id="hakimi-upgrade-diag" class="hakimi-upgrade-diag" hidden>
+              <div id="hakimi-upgrade-diag-title" class="hakimi-upgrade-diag-title"></div>
+              <div id="hakimi-upgrade-diag-body" class="hakimi-upgrade-diag-body"></div>
+            </div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-hakimi-upgrade-install" class="unlock-btn unlock-btn-upgrade" type="button" hidden data-i18n="upgrade.btn.install">立即重启并更新</button>
+              <button id="btn-hakimi-upgrade-sync" class="unlock-btn unlock-btn-primary" type="button" data-i18n="upgrade.btn.sync">立即检查更新</button>
+              <button id="btn-hakimi-upgrade-force-main" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="upgrade.btn.forceMain">强制同步远程 main</button>
+              <button id="btn-hakimi-upgrade-copy-diag" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="upgrade.btn.copyDiag">复制诊断</button>
+            </div>
+            <div id="hakimi-upgrade-result" class="unlock-result-box" style="display:none;">
+              <div id="hakimi-upgrade-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
-        <div class="ctx-settings-card" id="network-settings-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="network.title">🌐 网络代理</div>
-            <span id="network-settings-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div class="ctx-settings-card-desc" data-i18n="network.desc">为客户端和后台模型服务设置代理。保存后重启生效，后续从 Dock 或 Finder 打开时自动使用。</div>
-          <label class="ctx-toggle-row" for="network-enabled">
-            <span class="ctx-toggle-row-text">
-              <span class="ctx-toggle-row-title" data-i18n="network.enable">启用自定义代理</span>
-              <span class="ctx-toggle-row-sub" data-i18n="network.offNote">关闭时沿用外部代理配置。</span>
+        <!-- 0.5 防休眠与熄屏策略 -->
+        <div class="ctx-settings-card" id="sleep-blocker-card" data-collapsed="true">
+          <button id="btn-collapse-sleep-blocker" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="sleep-blocker-body">
+            <span class="ctx-settings-card-title" data-i18n="sleepBlocker.title">🌙 防休眠与熄屏</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="sleep-blocker-badge" class="key-pill pill-muted">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
             </span>
-            <button id="network-enabled" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" aria-label="启用自定义代理" data-i18n-aria="network.enable" disabled><span class="ctx-switch-thumb"></span></button>
-          </label>
-          <label class="network-address-label" for="network-address" data-i18n="network.address">HTTP 代理地址</label>
-          <input id="network-address" class="network-address-input" type="url" placeholder="http://127.0.0.1:7897" spellcheck="false" autocomplete="off" disabled />
-          <div class="ctx-settings-card-actions">
-            <button id="network-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="network.save" disabled>保存设置</button>
-            <button id="network-restart" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="network.restart" hidden>立即重启</button>
+          </button>
+          <div id="sleep-blocker-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="sleepBlocker.desc">优化原生「保持电脑处于唤醒状态」：默认仅防系统休眠并允许自动熄屏；需要长时间桌面操控（Computer Use）时可开启保持常亮，即时生效无需重启。</div>
+            <label class="ctx-toggle-row" for="btn-toggle-keep-display-awake">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="sleepBlocker.keepDisplayAwake">防休眠时保持屏幕常亮</span>
+                <span class="ctx-toggle-row-sub" data-i18n="sleepBlocker.keepDisplayAwakeSub">默认关闭（允许自动熄屏，仅防系统休眠）；开启后恢复官方常亮模式</span>
+              </span>
+              <button id="btn-toggle-keep-display-awake" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" aria-label="防休眠时保持屏幕常亮" data-i18n-aria="sleepBlocker.keepDisplayAwake" disabled>
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+            <div id="sleep-blocker-status-note" class="ctx-client-lang-note" role="status">—</div>
           </div>
-          <div id="network-result" class="ctx-client-lang-note" role="status" hidden></div>
+        </div>
+
+        <div class="ctx-settings-card" id="network-settings-card" data-collapsed="true">
+          <button id="btn-collapse-network-settings" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="network-settings-body">
+            <span class="ctx-settings-card-title" data-i18n="network.title">🌐 网络代理</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="network-settings-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="network-settings-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="network.desc">为客户端和后台模型服务设置代理。保存后重启生效，后续从 Dock 或 Finder 打开时自动使用。</div>
+            <label class="ctx-toggle-row" for="network-enabled">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="network.enable">启用自定义代理</span>
+                <span class="ctx-toggle-row-sub" data-i18n="network.offNote">关闭时沿用外部代理配置。</span>
+              </span>
+              <button id="network-enabled" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" aria-label="启用自定义代理" data-i18n-aria="network.enable" disabled><span class="ctx-switch-thumb"></span></button>
+            </label>
+            <label class="network-address-label" for="network-address" data-i18n="network.address">HTTP 代理地址</label>
+            <input id="network-address" class="network-address-input" type="url" placeholder="http://127.0.0.1:7897" spellcheck="false" autocomplete="off" disabled />
+            <div class="ctx-settings-card-actions">
+              <button id="network-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="network.save" disabled>保存设置</button>
+              <button id="network-restart" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="network.restart" hidden>立即重启</button>
+            </div>
+            <div id="network-result" class="ctx-client-lang-note" role="status" hidden></div>
+          </div>
         </div>
 
         <!-- 1. 客户端界面语言 (哈基米) -->
-        <div class="ctx-settings-card" id="client-lang-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="settings.clientLang.title">🖥️ 客户端界面语言（哈基米）</div>
-            <span id="chinese-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div id="chinese-status-desc" class="ctx-settings-card-desc" data-i18n="settings.clientLang.detecting">正在检测桌面端汉化运行状态…</div>
-          <div class="ctx-segmented ctx-lang-segmented" id="client-lang-segmented" role="group" aria-label="客户端界面语言" data-i18n-aria="settings.clientLang.aria">
-            <button id="btn-client-lang-zh-CN" class="ctx-seg-btn" type="button" data-client-lang="zh-CN">简体中文</button>
-            <button id="btn-client-lang-en" class="ctx-seg-btn" type="button" data-client-lang="en">English</button>
-          </div>
-          <div id="client-lang-license-note" class="ctx-client-lang-note" data-i18n="settings.clientLang.licenseNote">说明：此设置控制桌面端壳层，与顶部插件面板语言相互独立。切换客户端语言在保存后需重启客户端完全生效。</div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-toggle-chinese-module" class="unlock-btn unlock-btn-primary" type="button" data-i18n="settings.clientLang.toggle">切换汉化状态</button>
-            <button id="btn-client-lang-restart" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="models.restartBtn">重启客户端使设置生效</button>
-          </div>
-          <div id="client-lang-result" class="unlock-result-box" style="display:none;">
-            <div id="client-lang-result-text" class="unlock-result-text"></div>
+        <div class="ctx-settings-card" id="client-lang-card" data-collapsed="true">
+          <button id="btn-collapse-client-lang" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="client-lang-body">
+            <span class="ctx-settings-card-title" data-i18n="settings.clientLang.title">🖥️ 客户端界面语言（哈基米）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="chinese-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="client-lang-body" class="ctx-settings-card-body" hidden>
+            <div id="chinese-status-desc" class="ctx-settings-card-desc" data-i18n="settings.clientLang.detecting">正在检测桌面端汉化运行状态…</div>
+            <div class="ctx-segmented ctx-lang-segmented" id="client-lang-segmented" role="group" aria-label="客户端界面语言" data-i18n-aria="settings.clientLang.aria">
+              <button id="btn-client-lang-zh-CN" class="ctx-seg-btn" type="button" data-client-lang="zh-CN">简体中文</button>
+              <button id="btn-client-lang-en" class="ctx-seg-btn" type="button" data-client-lang="en">English</button>
+            </div>
+            <div id="client-lang-license-note" class="ctx-client-lang-note" data-i18n="settings.clientLang.licenseNote">说明：此设置控制桌面端壳层，与顶部插件面板语言相互独立。切换客户端语言在保存后需重启客户端完全生效。</div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-toggle-chinese-module" class="unlock-btn unlock-btn-primary" type="button" data-i18n="settings.clientLang.toggle">切换汉化状态</button>
+              <button id="btn-client-lang-restart" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="models.restartBtn">重启客户端使设置生效</button>
+            </div>
+            <div id="client-lang-result" class="unlock-result-box" style="display:none;">
+              <div id="client-lang-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
         <!-- 2. agy CLI 地区解锁 -->
-        <div class="ctx-settings-card" id="cli-unlock-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="settings.cliUnlock.title">⌨️ agy CLI 地区解锁</div>
-            <span id="cli-unlock-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div id="cli-unlock-desc" class="ctx-settings-card-desc" data-i18n="settings.cliUnlock.desc">检测本机 agy 命令行二进制，应用账号地区解锁补丁并自动完成签名校验。</div>
-          <div id="cli-unlock-meta" class="ctx-client-lang-note">—</div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-cli-unlock-apply" class="unlock-btn unlock-btn-primary" type="button" data-i18n="settings.cliUnlock.applyBtn">一键应用 agy CLI 地区解锁</button>
-            <button id="btn-cli-unlock-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
-          </div>
-          <div id="cli-unlock-result" class="unlock-result-box" style="display:none;">
-            <div id="cli-unlock-result-text" class="unlock-result-text"></div>
+        <div class="ctx-settings-card" id="cli-unlock-card" data-collapsed="true">
+          <button id="btn-collapse-cli-unlock" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="cli-unlock-body">
+            <span class="ctx-settings-card-title" data-i18n="settings.cliUnlock.title">⌨️ agy CLI 地区解锁</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="cli-unlock-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="cli-unlock-body" class="ctx-settings-card-body" hidden>
+            <div id="cli-unlock-desc" class="ctx-settings-card-desc" data-i18n="settings.cliUnlock.desc">检测本机 agy 命令行二进制，应用账号地区解锁补丁并自动完成签名校验。</div>
+            <div id="cli-unlock-meta" class="ctx-client-lang-note">—</div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-cli-unlock-apply" class="unlock-btn unlock-btn-primary" type="button" data-i18n="settings.cliUnlock.applyBtn">一键应用 agy CLI 地区解锁</button>
+              <button id="btn-cli-unlock-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
+            </div>
+            <div id="cli-unlock-result" class="unlock-result-box" style="display:none;">
+              <div id="cli-unlock-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
         <!-- 3. 多账号快捷冷切换（macOS 系统钥匙串） -->
-        <div class="ctx-settings-card" id="accounts-settings-card" hidden>
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="accounts.settingsTitle">👤 多账号冷切换（钥匙串）</div>
-            <span id="accounts-settings-badge" class="key-pill pill-muted">0</span>
-          </div>
-          <div class="ctx-settings-card-desc" data-i18n="accounts.settingsDesc">仅在 macOS 系统钥匙串内搬运登录快照（零明文落盘），切号时通过外部接力进程全冷停重启以防串号，并保留共享历史对话；添加新账号前自动备份当前账号且不吊销原 Token。</div>
-          <div id="accounts-settings-summary" class="ctx-client-lang-note">—</div>
-          <div id="accounts-settings-list" class="acc-settings-list"></div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-accounts-settings-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>
-            <button id="btn-accounts-settings-add" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="accounts.addBtn">+ 添加新账号</button>
-            <button id="btn-accounts-settings-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
-          </div>
-          <div id="accounts-settings-result" class="unlock-result-box" style="display:none;">
-            <div id="accounts-settings-result-text" class="unlock-result-text"></div>
+        <div class="ctx-settings-card" id="accounts-settings-card" data-collapsed="true" hidden>
+          <button id="btn-collapse-accounts-settings" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="accounts-settings-body">
+            <span class="ctx-settings-card-title" data-i18n="accounts.settingsTitle">👤 多账号冷切换（钥匙串）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="accounts-settings-badge" class="key-pill pill-muted">0</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="accounts-settings-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="accounts.settingsDesc">仅在 macOS 系统钥匙串内搬运登录快照（零明文落盘），切号时通过外部接力进程全冷停重启以防串号，并保留共享历史对话；添加新账号前自动备份当前账号且不吊销原 Token。</div>
+            <div id="accounts-settings-summary" class="ctx-client-lang-note">—</div>
+            <div id="accounts-settings-list" class="acc-settings-list"></div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-accounts-settings-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>
+              <button id="btn-accounts-settings-add" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="accounts.addBtn">+ 添加新账号</button>
+              <button id="btn-accounts-settings-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
+            </div>
+            <div id="accounts-settings-result" class="unlock-result-box" style="display:none;">
+              <div id="accounts-settings-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
         <!-- 4. 应用图标自定义（哈基米） -->
-        <div class="ctx-settings-card" id="hakimi-icon-card" hidden>
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="icon.card.title">🖼️ 应用图标（哈基米）</div>
-            <span id="hakimi-icon-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
-          </div>
-          <div id="hakimi-icon-desc" class="ctx-settings-card-desc" data-i18n="icon.card.desc">选择或拖入本地图片（PNG / JPG / WebP / HEIC / ICNS）实时预览并替换 哈基米.app 图标；在沙盒完成签名校验后再原子冷替换重启，后续自动升级会自动沿用。</div>
-          <div id="hakimi-icon-dropzone" class="hakimi-icon-preview-row" role="region" aria-label="应用图标预览与拖放区" data-i18n-aria="icon.dropzoneAria">
-            <div class="hakimi-icon-tiles">
-              <div class="hakimi-icon-tile-group">
-                <button id="btn-hakimi-icon-tile-pick" class="hakimi-icon-tile" type="button" title="点击选择图片或拖入图片文件" data-i18n-title="icon.tilePickTitle">
-                  <img id="hakimi-icon-cur-img" class="hakimi-icon-img" alt="" hidden />
-                  <span id="hakimi-icon-cur-empty" class="hakimi-icon-empty">🖼️</span>
-                </button>
-                <span class="hakimi-icon-tile-cap" data-i18n="icon.cap.current">当前</span>
-              </div>
-              <span id="hakimi-icon-arrow" class="hakimi-icon-arrow" hidden aria-hidden="true">→</span>
-              <div id="hakimi-icon-next-wrap" class="hakimi-icon-tile-group" hidden>
-                <div class="hakimi-icon-tile hakimi-icon-tile-next">
-                  <img id="hakimi-icon-next-img" class="hakimi-icon-img" alt="" hidden />
-                  <span id="hakimi-icon-next-empty" class="hakimi-icon-empty">…</span>
+        <div class="ctx-settings-card" id="hakimi-icon-card" data-collapsed="true" hidden>
+          <button id="btn-collapse-hakimi-icon" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="hakimi-icon-body">
+            <span class="ctx-settings-card-title" data-i18n="icon.card.title">🖼️ 应用图标（哈基米）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="hakimi-icon-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="hakimi-icon-body" class="ctx-settings-card-body" hidden>
+            <div id="hakimi-icon-desc" class="ctx-settings-card-desc" data-i18n="icon.card.desc">选择或拖入本地图片（PNG / JPG / WebP / HEIC / ICNS）实时预览并替换 哈基米.app 图标；在沙盒完成签名校验后再原子冷替换重启，后续自动升级会自动沿用。</div>
+            <div id="hakimi-icon-dropzone" class="hakimi-icon-preview-row" role="region" aria-label="应用图标预览与拖放区" data-i18n-aria="icon.dropzoneAria">
+              <div class="hakimi-icon-tiles">
+                <div class="hakimi-icon-tile-group">
+                  <button id="btn-hakimi-icon-tile-pick" class="hakimi-icon-tile" type="button" title="点击选择图片或拖入图片文件" data-i18n-title="icon.tilePickTitle">
+                    <img id="hakimi-icon-cur-img" class="hakimi-icon-img" alt="" hidden />
+                    <span id="hakimi-icon-cur-empty" class="hakimi-icon-empty">🖼️</span>
+                  </button>
+                  <span class="hakimi-icon-tile-cap" data-i18n="icon.cap.current">当前</span>
                 </div>
-                <span class="hakimi-icon-tile-cap" data-i18n="icon.cap.preview">新图标</span>
+                <span id="hakimi-icon-arrow" class="hakimi-icon-arrow" hidden aria-hidden="true">→</span>
+                <div id="hakimi-icon-next-wrap" class="hakimi-icon-tile-group" hidden>
+                  <div class="hakimi-icon-tile hakimi-icon-tile-next">
+                    <img id="hakimi-icon-next-img" class="hakimi-icon-img" alt="" hidden />
+                    <span id="hakimi-icon-next-empty" class="hakimi-icon-empty">…</span>
+                  </div>
+                  <span class="hakimi-icon-tile-cap" data-i18n="icon.cap.preview">新图标</span>
+                </div>
+              </div>
+              <div class="hakimi-icon-meta-col">
+                <div id="hakimi-icon-meta" class="hakimi-icon-meta">—</div>
+                <label id="hakimi-icon-mask-wrap" class="hakimi-icon-mask-toggle" hidden>
+                  <input id="chk-hakimi-icon-mask" type="checkbox" checked />
+                  <span data-i18n="icon.maskLabel">自动添加 macOS 圆角留白遮罩</span>
+                </label>
               </div>
             </div>
-            <div class="hakimi-icon-meta-col">
-              <div id="hakimi-icon-meta" class="hakimi-icon-meta">—</div>
-              <label id="hakimi-icon-mask-wrap" class="hakimi-icon-mask-toggle" hidden>
-                <input id="chk-hakimi-icon-mask" type="checkbox" checked />
-                <span data-i18n="icon.maskLabel">自动添加 macOS 圆角留白遮罩</span>
-              </label>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-hakimi-icon-pick" class="unlock-btn unlock-btn-primary" type="button" data-i18n="icon.btn.pick">选择图片…</button>
+              <button id="btn-hakimi-icon-apply" class="unlock-btn unlock-btn-upgrade" type="button" hidden data-i18n="icon.btn.apply">应用并重启生效</button>
+              <button id="btn-hakimi-icon-clear" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="icon.btn.clear">取消选择</button>
+              <button id="btn-hakimi-icon-restore" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="icon.btn.restore">恢复默认图标</button>
             </div>
-          </div>
-          <div class="ctx-settings-card-actions">
-            <button id="btn-hakimi-icon-pick" class="unlock-btn unlock-btn-primary" type="button" data-i18n="icon.btn.pick">选择图片…</button>
-            <button id="btn-hakimi-icon-apply" class="unlock-btn unlock-btn-upgrade" type="button" hidden data-i18n="icon.btn.apply">应用并重启生效</button>
-            <button id="btn-hakimi-icon-clear" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="icon.btn.clear">取消选择</button>
-            <button id="btn-hakimi-icon-restore" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="icon.btn.restore">恢复默认图标</button>
-          </div>
-          <div id="hakimi-icon-result" class="unlock-result-box" style="display:none;">
-            <div id="hakimi-icon-result-text" class="unlock-result-text"></div>
+            <div id="hakimi-icon-result" class="unlock-result-box" style="display:none;">
+              <div id="hakimi-icon-result-text" class="unlock-result-text"></div>
+            </div>
           </div>
         </div>
 
         <!-- 5. 会话快捷按钮显示（归档 / 置顶防误触） -->
-        <div class="ctx-settings-card" id="conv-actions-card">
-          <div class="ctx-settings-card-hdr">
-            <div class="ctx-settings-card-title" data-i18n="settings.convActions.title">🔘 会话快捷按钮显示</div>
-            <span id="conv-actions-badge" class="key-pill pill-muted" data-i18n="settings.convActions.badgeAllShown">全部显示</span>
-          </div>
-          <div class="ctx-settings-card-desc" data-i18n="settings.convActions.desc">分别控制左侧边栏会话行外露的归档、置顶图标按钮显示，防止误触；隐藏后仍可在右侧「⋮」菜单或右键菜单中操作，实时生效无需重启。</div>
-          <div class="ctx-toggle-list">
-            <label class="ctx-toggle-row" for="btn-toggle-archive-visibility">
-              <span class="ctx-toggle-row-text">
-                <span class="ctx-toggle-row-title" data-i18n="settings.convActions.archiveTitle">显示归档按钮</span>
-                <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.archiveSub">关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档</span>
-              </span>
-              <button id="btn-toggle-archive-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.archiveTitle">
-                <span class="ctx-switch-thumb"></span>
-              </button>
-            </label>
-            <label class="ctx-toggle-row" for="btn-toggle-pin-visibility">
-              <span class="ctx-toggle-row-text">
-                <span class="ctx-toggle-row-title" data-i18n="settings.convActions.pinTitle">显示置顶按钮</span>
-                <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.pinSub">关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽</span>
-              </span>
-              <button id="btn-toggle-pin-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.pinTitle">
-                <span class="ctx-switch-thumb"></span>
-              </button>
-            </label>
+        <div class="ctx-settings-card" id="conv-actions-card" data-collapsed="true">
+          <button id="btn-collapse-conv-actions" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="conv-actions-body">
+            <span class="ctx-settings-card-title" data-i18n="settings.convActions.title">🔘 会话快捷按钮显示</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="conv-actions-badge" class="key-pill pill-muted" data-i18n="settings.convActions.badgeAllShown">全部显示</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="conv-actions-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="settings.convActions.desc">分别控制左侧边栏会话行外露的归档、置顶图标按钮显示，防止误触；隐藏后仍可在右侧「⋮」菜单或右键菜单中操作，实时生效无需重启。</div>
+            <div class="ctx-toggle-list">
+              <label class="ctx-toggle-row" for="btn-toggle-archive-visibility">
+                <span class="ctx-toggle-row-text">
+                  <span class="ctx-toggle-row-title" data-i18n="settings.convActions.archiveTitle">显示归档按钮</span>
+                  <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.archiveSub">关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档</span>
+                </span>
+                <button id="btn-toggle-archive-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.archiveTitle">
+                  <span class="ctx-switch-thumb"></span>
+                </button>
+              </label>
+              <label class="ctx-toggle-row" for="btn-toggle-pin-visibility">
+                <span class="ctx-toggle-row-text">
+                  <span class="ctx-toggle-row-title" data-i18n="settings.convActions.pinTitle">显示置顶按钮</span>
+                  <span class="ctx-toggle-row-sub" data-i18n="settings.convActions.pinSub">关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽</span>
+                </span>
+                <button id="btn-toggle-pin-visibility" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" data-i18n-aria="settings.convActions.pinTitle">
+                  <span class="ctx-switch-thumb"></span>
+                </button>
+              </label>
+            </div>
           </div>
         </div>
 
@@ -433,12 +492,14 @@
         </div>
 
         <!-- 6. 面板背景与指标颜色自定义 -->
-        <div class="tech-drawer">
-          <button id="btn-toggle-colors" class="drawer-trigger" aria-expanded="false" type="button">
-            <span class="drawer-trigger-left"><span data-i18n="settings.colors.title">🎨 指标与背景颜色自定义（默认跟随主题）</span></span>
-            <span id="color-drawer-arrow" class="drawer-arrow" data-i18n="drawer.expandSettings">▼ 展开设置</span>
+        <div class="ctx-settings-card ctx-settings-color-card" id="color-settings-card">
+          <button id="btn-toggle-colors" class="ctx-settings-card-hdr ctx-settings-card-toggle" aria-expanded="false" aria-controls="color-drawer-body" type="button">
+            <span class="ctx-settings-card-title" data-i18n="settings.colors.title">🎨 指标与背景颜色自定义（默认跟随主题）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="color-drawer-arrow" class="drawer-arrow" data-i18n="drawer.expandSettings">▼ 展开设置</span>
+            </span>
           </button>
-          <div id="color-drawer-body" class="drawer-body" style="display:none;">
+          <div id="color-drawer-body" class="ctx-settings-card-body drawer-body" style="display:none;">
             <div class="color-grid">
               <div class="color-item" style="grid-column:1 / -1">
                 <span class="color-item-lbl" data-i18n="settings.colors.panelBg">面板与菜单统一背景色（0级跟随 / 自定义）</span>
