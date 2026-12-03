@@ -1677,6 +1677,69 @@
     .hakimi-icon-modal-row{display:flex;align-items:flex-start;gap:12px}
     .hakimi-icon-modal-row .ag-modal-body{white-space:pre-line;flex:1;min-width:0}
 
+    /* 本轮重置周期本机占比卡片 */
+    .qc-card{background:var(--ag-bg-card);border:1px solid var(--ag-border-card);border-radius:8px;padding:9px 11px;margin-bottom:10px;display:flex;flex-direction:column;gap:7px}
+    .qc-card[hidden]{display:none!important}
+    .qc-header{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .qc-title{font-size:12px;font-weight:600;color:var(--ag-text-primary);white-space:nowrap}
+    .qc-header-actions{display:inline-flex;align-items:center;gap:5px;flex-wrap:wrap}
+    .qc-btn{padding:2px 8px;font-size:10.5px}
+    .qc-btn.is-confirm{border-color:rgba(245,158,11,0.55);color:#f59e0b}
+    .qc-feedback{font-size:10.5px;line-height:1.35;padding:4px 8px;border-radius:5px;background:rgba(56,189,248,0.1);border:1px solid rgba(56,189,248,0.28);color:var(--ag-text-primary)}
+    .qc-feedback[data-tone="warn"]{background:rgba(245,158,11,0.1);border-color:rgba(245,158,11,0.35);color:#f59e0b}
+    .qc-feedback[data-tone="ok"]{background:rgba(34,197,94,0.1);border-color:rgba(34,197,94,0.32);color:#22c55e}
+    .qc-feedback[hidden]{display:none!important}
+    .qc-groups{display:flex;flex-direction:column;gap:6px}
+    .qc-group-row{background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:7px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+    .qc-group-row[data-alert="warn"]{border-color:rgba(245,158,11,0.48)}
+    .qc-group-row[data-alert="danger"]{border-color:rgba(239,68,68,0.58);background:rgba(239,68,68,0.08)}
+    .qc-group-top{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .qc-group-name-wrap{display:flex;align-items:baseline;gap:6px;min-width:0;flex-wrap:wrap}
+    .qc-group-name{font-size:11.5px;font-weight:600;color:var(--ag-text-primary)}
+    .qc-group-meta{font-size:10px;color:var(--ag-text-muted)}
+    .qc-group-right{display:inline-flex;align-items:center;gap:4px;flex-shrink:0}
+    .qc-group-hero{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap}
+    .qc-hero-left{display:inline-flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+    .qc-local-pct{font-size:16px;font-weight:700;letter-spacing:-0.02em;color:#38bdf8;font-variant-numeric:tabular-nums;line-height:1.15}
+    :host([data-theme="light"]) .qc-local-pct{color:#0284c7}
+    .qc-group-row[data-alert="warn"] .qc-local-pct{color:#f59e0b}
+    .qc-group-row[data-alert="danger"] .qc-local-pct{color:#ef4444}
+    .qc-alert-pill{font-size:10px;font-weight:600;padding:1px 6px;border-radius:999px;background:rgba(245,158,11,0.16);color:#f59e0b}
+    .qc-alert-pill[data-alert="danger"]{background:rgba(239,68,68,0.18);color:#f87171}
+    :host([data-theme="light"]) .qc-alert-pill[data-alert="danger"]{color:#dc2626}
+    .qc-hero-right{font-size:11px;color:var(--ag-text-secondary);font-variant-numeric:tabular-nums}
+    .qc-bar-track{position:relative;width:100%;height:6px;border-radius:999px;background:rgba(128,128,128,0.2);overflow:hidden}
+    .qc-bar-account{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:rgba(167,139,250,0.34);transition:width .25s ease}
+    .qc-bar-local{position:absolute;left:0;top:0;bottom:0;border-radius:999px;background:linear-gradient(90deg,#0ea5e9,#38bdf8);transition:width .25s ease}
+    .qc-group-row[data-alert="warn"] .qc-bar-local{background:linear-gradient(90deg,#d97706,#f59e0b)}
+    .qc-group-row[data-alert="danger"] .qc-bar-local{background:linear-gradient(90deg,#dc2626,#ef4444)}
+    .qc-bar-warn-mark{position:absolute;top:0;bottom:0;width:1.5px;background:rgba(245,158,11,0.9);pointer-events:none;z-index:2}
+    .qc-mini-btn{padding:1px 6px;font-size:10px;border-radius:4px;border:1px solid var(--ag-border-subcard);background:var(--ag-bg-card);color:var(--ag-text-secondary);cursor:pointer}
+    .qc-mini-btn:hover{color:var(--ag-text-primary);border-color:#38bdf8}
+    .qc-mini-btn.is-confirm{color:#f59e0b;border-color:rgba(245,158,11,0.55)}
+    .qc-empty{font-size:10.5px;color:var(--ag-text-muted);padding:4px 2px}
+    .qc-config-drawer{border-top:1px dashed var(--ag-border-subcard);padding-top:8px;display:flex;flex-direction:column;gap:8px}
+    .qc-config-drawer[hidden]{display:none!important}
+    .qc-cfg-section{display:flex;flex-direction:column;gap:5px}
+    .qc-cfg-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+    .qc-cfg-title{font-size:10.5px;font-weight:600;color:var(--ag-text-secondary)}
+    .qc-link-btn{background:transparent;border:0;padding:0;font-size:10px;color:var(--ag-text-muted);cursor:pointer;text-decoration:underline}
+    .qc-link-btn:hover{color:var(--ag-text-primary)}
+    .qc-advanced-weights{font-size:10px;color:var(--ag-text-muted)}
+    .qc-advanced-summary{cursor:pointer;user-select:none;padding:2px 0}
+    .qc-weights-wrap{display:flex;align-items:center;gap:6px;margin-top:5px}
+    .qc-weights-grid{flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+    .qc-field{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--ag-text-secondary);background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard);border-radius:5px;padding:3px 6px}
+    .qc-field span{flex-shrink:0}
+    .qc-input{width:100%;min-width:0;background:transparent;border:0;outline:none;color:var(--ag-text-primary);font:inherit;font-size:10.5px;font-variant-numeric:tabular-nums;text-align:right}
+    .qc-cfg-groups{display:flex;flex-direction:column;gap:5px}
+    .qc-cfg-group-row{display:grid;grid-template-columns:minmax(84px,1.1fr) minmax(76px,0.75fr) minmax(96px,0.95fr) auto;gap:5px;align-items:center}
+    .qc-cfg-group-lbl{font-size:10.5px;color:var(--ag-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .qc-cfg-input{width:100%;box-sizing:border-box;padding:4px 6px;border-radius:5px;border:1px solid var(--ag-border-subcard);background:var(--ag-bg-input);color:var(--ag-text-primary);font:inherit;font-size:10.5px;outline:none}
+    .qc-cfg-input:focus{border-color:#38bdf8}
+    .qc-cfg-footer{display:flex;justify-content:flex-end}
+    .qc-save-btn{padding:4px 12px;font-size:11px}
+
     @media (max-width:440px){
       .ctx-preset-grid{grid-template-columns:1fr}
       .ctx-tier-grid{grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -2183,6 +2246,28 @@
           </div>
         </div>
 
+        <!-- 5.6 拼车本机占比显示开关（默认关闭，拼车用户按需开启） -->
+        <div class="ctx-settings-card" id="quota-share-settings-card" data-collapsed="true">
+          <button id="btn-collapse-quota-share" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="quota-share-settings-body">
+            <span class="ctx-settings-card-title" data-i18n="settings.quotaShare.title">🚗 拼车本机占比</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="quota-share-settings-badge" class="key-pill pill-muted" data-i18n="settings.quotaShare.badgeOff">已关闭</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="quota-share-settings-body" class="ctx-settings-card-body" hidden>
+            <label class="ctx-toggle-row" for="btn-toggle-quota-local-share">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="settings.quotaShare.toggleTitle">显示本轮本机占比与预警</span>
+                <span class="ctx-toggle-row-sub" data-i18n="settings.quotaShare.toggleSub">默认关闭；多人拼车时开启，可在左下角额度卡片与 Token 面板查看本机占比、设置预警并一键复制</span>
+              </span>
+              <button id="btn-toggle-quota-local-share" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" data-i18n-aria="settings.quotaShare.toggleTitle">
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+          </div>
+        </div>
+
         <!-- 保留：兼容隐藏旧中文折叠触发节点 -->
         <div id="chinese-i18n-drawer" hidden>
           <button id="btn-toggle-chinese" type="button" hidden></button>
@@ -2380,8 +2465,44 @@
         </div>
       </div>
 
-      <!-- 专属 Token 统计页（卡片统计、热力图与调色抽屉） -->
+      <!-- 专属 Token 统计页（本轮周期对账、卡片统计、热力图与调色抽屉） -->
       <div id="tokens-main-view">
+        <!-- 本轮重置周期本机占比卡片 -->
+        <div id="quota-cycle-card" class="qc-card" hidden>
+          <div class="qc-header">
+            <span class="qc-title" data-i18n="qc.title">📊 本轮本机占比</span>
+            <div class="qc-header-actions">
+              <button id="btn-qc-copy" class="switch-pill-btn qc-btn" type="button" data-i18n="qc.btn.copy">复制</button>
+              <button id="btn-qc-config" class="switch-pill-btn qc-btn" type="button" aria-expanded="false" data-i18n="qc.btn.config">预警/校准</button>
+              <button id="btn-qc-reset-all" class="switch-pill-btn qc-btn" type="button" data-i18n="qc.btn.resetAll">重新计时</button>
+            </div>
+          </div>
+          <div id="qc-feedback" class="qc-feedback" hidden role="status"></div>
+          <div id="qc-groups" class="qc-groups"></div>
+          <div id="qc-config-drawer" class="qc-config-drawer" hidden>
+            <div class="qc-cfg-section">
+              <div class="qc-cfg-head">
+                <span class="qc-cfg-title" data-i18n="qc.cfg.groupsTitle">预警线与占比修正（选填，留空自动观测）</span>
+              </div>
+              <div id="qc-cfg-groups" class="qc-cfg-groups"></div>
+            </div>
+            <details class="qc-advanced-weights">
+              <summary class="qc-advanced-summary" data-i18n="qc.cfg.advancedWeights">高级权重设置（默认 1 : 4 : 0.1）</summary>
+              <div class="qc-weights-wrap">
+                <div class="qc-weights-grid">
+                  <label class="qc-field"><span data-i18n="qc.cfg.wInput">输入</span><input id="qc-w-input" class="qc-input" type="number" min="0" max="100" step="0.1" value="1" /></label>
+                  <label class="qc-field"><span data-i18n="qc.cfg.wOutput">输出</span><input id="qc-w-output" class="qc-input" type="number" min="0" max="100" step="0.1" value="4" /></label>
+                  <label class="qc-field"><span data-i18n="qc.cfg.wCache">缓存读</span><input id="qc-w-cache" class="qc-input" type="number" min="0" max="100" step="0.05" value="0.1" /></label>
+                </div>
+                <button id="btn-qc-reset-weights" class="qc-link-btn" type="button" data-i18n="qc.cfg.resetDefault">恢复默认</button>
+              </div>
+            </details>
+            <div class="qc-cfg-footer">
+              <button id="btn-qc-save-config" class="unlock-btn unlock-btn-primary qc-save-btn" type="button" data-i18n="qc.cfg.save">保存</button>
+            </div>
+          </div>
+        </div>
+
         <div class="token-stat-cards" id="token-stat-cards">
           <div class="t-card">
             <div class="t-card-lbl"><span data-i18n="tokens.card.total">累计处理 Token</span><span style="color:var(--ag-custom-token-accent,var(--ag-token-accent-default))">Total</span></div>
@@ -3862,7 +3983,58 @@
       'settings.convActions.archiveTitle': { 'zh-CN': '显示归档按钮', 'zh-TW': '顯示封存按鈕', en: 'Show Archive Button' },
       'settings.convActions.archiveSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的封存圖示，避免點擊或懸停時誤觸封存', en: 'Hide the inline Archive icon on sidebar conversation rows to avoid accidental archiving' },
       'settings.convActions.pinTitle': { 'zh-CN': '显示置顶按钮', 'zh-TW': '顯示置頂按鈕', en: 'Show Pin Button' },
-      'settings.convActions.pinSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的置頂圖示，介面更清爽', en: 'Hide the inline Pin icon on sidebar conversation rows for a cleaner sidebar' }
+      'settings.convActions.pinSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的置頂圖示，介面更清爽', en: 'Hide the inline Pin icon on sidebar conversation rows for a cleaner sidebar' },
+      'settings.quotaShare.title': { 'zh-CN': '🚗 拼车本机占比', 'zh-TW': '🚗 拼車本機佔比', en: '🚗 Shared-Account Local Share' },
+      'settings.quotaShare.badgeOff': { 'zh-CN': '已关闭', 'zh-TW': '已關閉', en: 'Off' },
+      'settings.quotaShare.badgeOn': { 'zh-CN': '已开启', 'zh-TW': '已開啟', en: 'On' },
+      'settings.quotaShare.toggleTitle': { 'zh-CN': '显示本轮本机占比与预警', 'zh-TW': '顯示本輪本機佔比與預警', en: 'Show Local Cycle Share & Alerts' },
+      'settings.quotaShare.toggleSub': { 'zh-CN': '默认关闭；多人拼车时开启，可在左下角额度卡片与 Token 面板查看本机占比、设置预警并一键复制', 'zh-TW': '預設關閉；多人拼車時開啟，可在左下角額度卡片與 Token 面板檢視本機佔比、設定預警並一鍵複製', en: 'Off by default. Enable when sharing an account to track this machine\'s cycle share, alerts, and quick copy.' },
+
+      // 本轮重置周期本机占比与拼车预警
+      'qc.title': { 'zh-CN': '📊 本轮本机占比', 'zh-TW': '📊 本輪本機佔比', en: '📊 Local Cycle Share' },
+      'qc.btn.copy': { 'zh-CN': '复制', 'zh-TW': '複製', en: 'Copy' },
+      'qc.btn.copied': { 'zh-CN': '✔ 已复制', 'zh-TW': '✔ 已複製', en: '✔ Copied' },
+      'qc.btn.copyFail': { 'zh-CN': '复制失败', 'zh-TW': '複製失敗', en: 'Copy failed' },
+      'qc.btn.config': { 'zh-CN': '预警/校准', 'zh-TW': '預警/校準', en: 'Alert / Calibrate' },
+      'qc.btn.resetAll': { 'zh-CN': '重新计时', 'zh-TW': '重新計時', en: 'Reset' },
+      'qc.btn.resetConfirm': { 'zh-CN': '确认重置?', 'zh-TW': '確認重置?', en: 'Confirm?' },
+      'qc.btn.calibrate': { 'zh-CN': '一键校准', 'zh-TW': '一鍵校準', en: 'Calibrate' },
+      'qc.btn.calibrateTip': { 'zh-CN': '本轮若由你独立使用，点击按当前降幅 ({drop}%) 锁定精准比例', 'zh-TW': '本輪若由你獨立使用，點擊依目前降幅 ({drop}%) 鎖定精準比例', en: 'Lock ratio using the observed {drop}% drop (for solo usage)' },
+      'qc.btn.clearCal': { 'zh-CN': '自动', 'zh-TW': '自動', en: 'Auto' },
+      'qc.btn.clearCalTip': { 'zh-CN': '切回自动观测模式', 'zh-TW': '切回自動觀測模式', en: 'Switch back to automatic tracking' },
+      'qc.btn.resetGroupTip': { 'zh-CN': '重新开始该配额池本轮计时', 'zh-TW': '重新開始該配額池本輪計時', en: 'Restart local cycle counter for this pool' },
+      'qc.accountTotal': { 'zh-CN': '账号总 {pct}%', 'zh-TW': '帳號總 {pct}%', en: 'Total {pct}%' },
+      'qc.accountUnknown': { 'zh-CN': '账号总 --', 'zh-TW': '帳號總 --', en: 'Total --' },
+      'qc.localMain': { 'zh-CN': '本机约 {pct}', 'zh-TW': '本機約 {pct}', en: 'Local ~{pct}' },
+      'qc.warnTag': { 'zh-CN': '⚠ 超 {warn}% 预警', 'zh-TW': '⚠ 超 {warn}% 預警', en: '⚠ Over {warn}%' },
+      'qc.nearTag': { 'zh-CN': '接近 {warn}% 预警', 'zh-TW': '接近 {warn}% 預警', en: 'Near {warn}%' },
+      'qc.warnLine': { 'zh-CN': '预警 {warn}%', 'zh-TW': '預警 {warn}%', en: 'Alert {warn}%' },
+      'qc.source.observed': { 'zh-CN': '自动观测', 'zh-TW': '自動觀測', en: 'Auto' },
+      'qc.source.calibrated': { 'zh-CN': '已校准', 'zh-TW': '已校準', en: 'Calibrated' },
+      'qc.reason.initial': { 'zh-CN': '首次监测', 'zh-TW': '首次監測', en: 'Initial' },
+      'qc.reason.natural_reset': { 'zh-CN': '自然重置', 'zh-TW': '自然重置', en: 'Scheduled reset' },
+      'qc.reason.reset_time_shifted': { 'zh-CN': '重置变更', 'zh-TW': '重置變更', en: 'Reset shifted' },
+      'qc.reason.fraction_rebounded': { 'zh-CN': '官方突发重置', 'zh-TW': '官方突發重置', en: 'Unexpected reset' },
+      'qc.reason.manual_reset': { 'zh-CN': '手动重置', 'zh-TW': '手動重置', en: 'Manual reset' },
+      'qc.empty': { 'zh-CN': '暂未读取到主额度周期。', 'zh-TW': '暫未讀取到主額度週期。', en: 'Primary quota cycle not ready yet.' },
+      'qc.sshUnsupported': { 'zh-CN': 'SSH 远端窗口不统计本机占比。', 'zh-TW': 'SSH 遠端視窗不統計本機佔比。', en: 'Local cycle share is unavailable in SSH windows.' },
+      'qc.cfg.groupsTitle': { 'zh-CN': '预警线与占比修正（选填，留空自动观测）', 'zh-TW': '預警線與佔比修正（選填，留空自動觀測）', en: 'Alert Limit & Ratio Correction (Optional)' },
+      'qc.cfg.warnPlaceholder': { 'zh-CN': '预警线 %', 'zh-TW': '預警線 %', en: 'Alert %' },
+      'qc.cfg.actualPlaceholder': { 'zh-CN': '修正当前约 %', 'zh-TW': '修正目前約 %', en: 'Fix current %' },
+      'qc.cfg.advancedWeights': { 'zh-CN': '高级权重设置（默认 1 : 4 : 0.1）', 'zh-TW': '進階權重設定（預設 1 : 4 : 0.1）', en: 'Advanced weights (default 1 : 4 : 0.1)' },
+      'qc.cfg.wInput': { 'zh-CN': '输入', 'zh-TW': '輸入', en: 'In' },
+      'qc.cfg.wOutput': { 'zh-CN': '输出', 'zh-TW': '輸出', en: 'Out' },
+      'qc.cfg.wCache': { 'zh-CN': '缓存读', 'zh-TW': '快取讀', en: 'Cache' },
+      'qc.cfg.resetDefault': { 'zh-CN': '恢复默认', 'zh-TW': '恢復預設', en: 'Reset' },
+      'qc.cfg.save': { 'zh-CN': '保存', 'zh-TW': '儲存', en: 'Save' },
+      'qc.cfg.saved': { 'zh-CN': '✔ 已保存', 'zh-TW': '✔ 已儲存', en: '✔ Saved' },
+      'qc.cfg.calibrated': { 'zh-CN': '✔ 已校准本机占比比例', 'zh-TW': '✔ 已校準本機佔比比例', en: '✔ Calibrated local ratio' },
+      'qc.cfg.cleared': { 'zh-CN': '✔ 已切回自动观测', 'zh-TW': '✔ 已切回自動觀測', en: '✔ Switched to automatic tracking' },
+      'qc.cfg.resetDone': { 'zh-CN': '✔ 已重新开始本轮计时', 'zh-TW': '✔ 已重新開始本輪計時', en: '✔ Cycle restarted' },
+      'qc.card.label': { 'zh-CN': '本机', 'zh-TW': '本機', en: 'Local' },
+      'qc.card.labelOver': { 'zh-CN': '⚠ 本机', 'zh-TW': '⚠ 本機', en: '⚠ Local' },
+      'qc.card.pctText': { 'zh-CN': '约 {pct}', 'zh-TW': '約 {pct}', en: '~{pct}' },
+      'qc.card.tip': { 'zh-CN': '本轮本机约用 {local} / 账号总 {total}（{source}，起自 {start}）· 点击复制或设置预警', 'zh-TW': '本輪本機約用 {local} / 帳號總 {total}（{source}，起自 {start}）· 點擊複製或設定預警', en: 'Local ~{local} / Account {total} ({source}, since {start}) · Click to copy or configure alert' }
   };
 
   function t(key, vars = null) {
@@ -7182,6 +7354,32 @@
     .quota-dot-ring[data-state="warn"]{stroke:var(--ag-quota-warn)}
     .quota-dot-ring[data-state="danger"]{stroke:var(--ag-quota-danger)}
     .quota-dot-ring[data-state="unknown"]{stroke:var(--ag-quota-muted)}
+    .quota-local-share{
+      display:block;width:100%;margin-top:6px;padding:0;border:0;border-radius:4px;
+      background:transparent;color:var(--ag-quota-sub);font:inherit;line-height:1.2;
+      cursor:pointer;text-align:left;box-sizing:border-box;
+      transition:color .14s ease,opacity .14s ease;
+    }
+    .quota-local-share[hidden]{display:none!important}
+    .quota-local-share-meta{display:flex;align-items:baseline;justify-content:space-between;gap:6px;width:100%;font-size:10.5px;line-height:1.2}
+    .quota-local-share-label{color:var(--ag-quota-sub);font-weight:500;transition:color .14s ease}
+    .quota-local-share-pct{flex-shrink:0;font-variant-numeric:tabular-nums;color:var(--ag-quota-sub);font-weight:500;transition:color .14s ease}
+    .quota-local-share:hover .quota-local-share-label,
+    .quota-local-share:hover .quota-local-share-pct{color:var(--ag-quota-text)}
+    .quota-local-share[data-alert="warn"] .quota-local-share-label,
+    .quota-local-share[data-alert="warn"] .quota-local-share-pct{color:var(--ag-quota-warn);font-weight:600}
+    .quota-local-share[data-alert="danger"] .quota-local-share-label,
+    .quota-local-share[data-alert="danger"] .quota-local-share-pct{color:var(--ag-quota-danger);font-weight:600}
+    .quota-local-share-track{position:relative;display:block;width:100%;height:3px;margin-top:4px;border-radius:999px;background:var(--ag-quota-track);overflow:hidden}
+    .quota-local-share-fill{display:block;height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,rgba(56,189,248,0.72),rgba(125,211,252,0.88));transition:width .28s cubic-bezier(0.22,1,0.36,1),background .16s ease}
+    :host([data-theme="light"]) .quota-local-share-fill,
+    :host([data-panel-tone="light"]) .quota-local-share-fill{background:linear-gradient(90deg,rgba(2,132,199,0.72),rgba(14,165,233,0.85))}
+    .quota-local-share[data-alert="warn"] .quota-local-share-fill{background:var(--ag-quota-warn-bar)}
+    .quota-local-share[data-alert="danger"] .quota-local-share-fill{background:var(--ag-quota-danger-bar)}
+    .quota-local-share-mark{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,255,255,0.45);pointer-events:none}
+    :host([data-theme="light"]) .quota-local-share-mark,
+    :host([data-panel-tone="light"]) .quota-local-share-mark{background:rgba(0,0,0,0.35)}
+    .quota-local-share-mark[hidden]{display:none!important}
   </style>
   <button id="model-quota-dot" type="button" hidden aria-label="展开模型额度">
     <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -7246,6 +7444,16 @@
       </div>
       <div id="model-quota-progress" class="quota-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="model-quota-label model-quota-description" aria-describedby="model-quota-amount"><div id="model-quota-progress-fill" class="quota-fill"></div></div>
     </div>
+    <button id="model-quota-local-share" class="quota-local-share" type="button" hidden data-alert="none">
+      <span class="quota-local-share-meta">
+        <span id="model-quota-local-share-label" class="quota-local-share-label"></span>
+        <span id="model-quota-local-share-text" class="quota-local-share-pct"></span>
+      </span>
+      <span class="quota-local-share-track" aria-hidden="true">
+        <span id="model-quota-local-share-fill" class="quota-local-share-fill"></span>
+        <span id="model-quota-local-share-mark" class="quota-local-share-mark" hidden></span>
+      </span>
+    </button>
     <div id="model-quota-row-5h" class="quota-row quota-row-5h" data-state="normal" hidden>
       <div class="quota-row-meta">
         <span class="quota-row-left">
@@ -7486,8 +7694,17 @@
       amount: qEl('model-quota-5h-amount'),
       progress: qEl('model-quota-5h-progress'),
       fill: qEl('model-quota-5h-progress-fill')
-    }
+    },
+    localShareBtn: qEl('model-quota-local-share'),
+    localShareLabel: qEl('model-quota-local-share-label'),
+    localShareText: qEl('model-quota-local-share-text'),
+    localShareFill: qEl('model-quota-local-share-fill'),
+    localShareMark: qEl('model-quota-local-share-mark')
   };
+  qDom.localShareBtn?.addEventListener('click', (e) => {
+    e?.stopPropagation?.();
+    showPanel('tokens');
+  });
   const msDom = {
     popover: msEl('model-shortcuts-popover'),
     title: msEl('ms-title'),
@@ -8621,6 +8838,10 @@
     }
     lastQuotaSidebarOpen = sidebarOpen;
     const effectiveMinimized = sidebarOpen ? userMinimized : !collapsedTempExpanded;
+    const qcEnabledFlag = typeof isQuotaLocalShareEnabled === 'function' && isQuotaLocalShareEnabled();
+    const qcSig = qcEnabledFlag && typeof currentQuotaCycleSummary !== 'undefined' && currentQuotaCycleSummary?.ready
+      ? `on:${currentQuotaCycleSummary.generatedAt || 0}:${(currentQuotaCycleSummary.groups || []).map(g => `${g.groupKey}:${g.localPct ?? ''}:${g.pctSource || ''}:${g.warnThresholdPct ?? ''}:${g.alertLevel || ''}`).join(',')}`
+      : 'qc0';
     const sig = [
       peekText,
       switcherInfo.baseLabel,
@@ -8640,6 +8861,7 @@
       quotaHost.isConnected ? 'conn1' : 'conn0',
       state.modelQuotaGroups.length,
       configs.length,
+      qcSig,
       Math.floor(Date.now() / 60000)
     ].join('|');
 
@@ -8784,6 +9006,48 @@
       amountText: show5h ? t(amountKey, { percent: percent5h }) : ''
     });
 
+    // 渲染本机本轮周期占比（仅开启拼车本机占比开关且本机窗口匹配到配额组时显示）
+    const matchedCycleGroup = (
+      typeof isQuotaLocalShareEnabled === 'function' &&
+      isQuotaLocalShareEnabled() &&
+      typeof findQuotaCycleGroupForModel === 'function' &&
+      !getRemoteSshMeta()
+    )
+      ? findQuotaCycleGroupForModel(modelCandidates)
+      : null;
+    if (qDom.localShareBtn) {
+      if (matchedCycleGroup) {
+        const localPctVal = typeof getGroupLocalPct === 'function' ? getGroupLocalPct(matchedCycleGroup) : (Number(matchedCycleGroup.localPct ?? matchedCycleGroup.estimatedPct ?? 0) || 0);
+        const pctDisplay = typeof formatQcPct === 'function' ? formatQcPct(localPctVal) : `${Math.round(localPctVal)}%`;
+        const alertState = matchedCycleGroup.alertLevel || 'none';
+        qSetHidden(qDom.localShareBtn, false);
+        qSetAttr(qDom.localShareBtn, 'data-alert', alertState);
+        qSetText(qDom.localShareLabel, t(alertState === 'danger' ? 'qc.card.labelOver' : 'qc.card.label'));
+        qSetText(qDom.localShareText, t('qc.card.pctText', { pct: pctDisplay }));
+        if (qDom.localShareFill) {
+          const wStr = `${Math.min(100, Math.max(0, localPctVal))}%`;
+          if (qDom.localShareFill.style.width !== wStr) qDom.localShareFill.style.width = wStr;
+        }
+        if (qDom.localShareMark) {
+          const warnLine = matchedCycleGroup.warnThresholdPct;
+          const showMark = Boolean(warnLine != null && warnLine > 0 && warnLine < 100);
+          qSetHidden(qDom.localShareMark, !showMark);
+          if (showMark) qDom.localShareMark.style.left = `${warnLine}%`;
+        }
+        const totalStr = matchedCycleGroup.accountUsedPct != null ? `${matchedCycleGroup.accountUsedPct}%` : '--';
+        const srcStr = t(matchedCycleGroup.pctSource === 'calibrated' ? 'qc.source.calibrated' : 'qc.source.observed');
+        const startStr = typeof formatQcTimeShort === 'function' ? formatQcTimeShort(matchedCycleGroup.startedAt) : '—';
+        const shareTip = t('qc.card.tip', { local: pctDisplay, total: totalStr, source: srcStr, start: startStr });
+        qSetAttr(qDom.localShareBtn, 'title', shareTip);
+        qSetAttr(qDom.localShareBtn, 'aria-label', shareTip);
+      } else {
+        qSetHidden(qDom.localShareBtn, true);
+        qSetAttr(qDom.localShareBtn, 'data-alert', 'none');
+        qSetText(qDom.localShareLabel, '');
+        qSetText(qDom.localShareText, '');
+      }
+    }
+
     // 宿主预警状态与收起态同心环（仅当存在 5h 且未收起 5h 时展示内环，否则单环）
     const worstState = (show5h && state5h === 'danger') || primaryState === 'danger'
       ? 'danger'
@@ -8860,7 +9124,10 @@
       title: qDom.card?.title || '',
       configsCount: state.modelQuotaConfigs.length,
       groupsCount: state.modelQuotaGroups.length,
-      quotaSynced: state.quotaSynced
+      quotaSynced: state.quotaSynced,
+      localShareVisible: Boolean(qDom.localShareBtn && !qDom.localShareBtn.hidden),
+      localShareText: qDom.localShareText?.textContent || '',
+      localShareAlert: qDom.localShareBtn?.getAttribute('data-alert') || 'none'
     };
   }
 
@@ -8876,6 +9143,688 @@
     observedQuotaNav = null;
     try { shortcutsHost.remove(); } catch {}
     try { quotaHost.remove(); } catch {}
+  }
+
+  // =========================================================================
+  // 本轮重置周期本机占比：默认关闭（拼车按需开启）、自动观测、百分比校准、预警与极简复制
+  // =========================================================================
+  const QC_ENABLED_STORAGE_KEY = 'ag_quota_local_share_enabled_v1';
+  let quotaLocalShareEnabled = false;
+  let currentQuotaCycleSummary = null;
+  let qcConfigDrawerOpen = false;
+  let qcConfigHydratedSig = '';
+  let qcFeedbackTimer = null;
+  let qcCopyBtnTimer = null;
+  let qcResetConfirmKey = null;
+  let qcResetConfirmTimer = null;
+  let lastCopiedQuotaCycleReport = '';
+
+  (() => {
+    const bootUi = (typeof window !== 'undefined' && window.__AGContextMeterSettings?.uiPreferences) || null;
+    if (bootUi && typeof bootUi.quotaLocalShareEnabled === 'boolean') {
+      quotaLocalShareEnabled = bootUi.quotaLocalShareEnabled;
+      return;
+    }
+    try {
+      const saved = localStorage?.getItem(QC_ENABLED_STORAGE_KEY);
+      if (saved === 'true' || saved === 'false') {
+        quotaLocalShareEnabled = saved === 'true';
+      }
+    } catch {}
+  })();
+
+  const qcSettingsCardEl = el('quota-share-settings-card');
+  const qcSettingsBadgeEl = el('quota-share-settings-badge');
+  const qcSettingsToggleBtn = el('btn-toggle-quota-local-share');
+  const qcCardEl = el('quota-cycle-card');
+  const qcGroupsEl = el('qc-groups');
+  const qcFeedbackEl = el('qc-feedback');
+  const qcConfigDrawerEl = el('qc-config-drawer');
+  const qcCfgGroupsEl = el('qc-cfg-groups');
+  const qcBtnCopy = el('btn-qc-copy');
+  const qcBtnConfig = el('btn-qc-config');
+  const qcBtnResetAll = el('btn-qc-reset-all');
+  const qcBtnResetWeights = el('btn-qc-reset-weights');
+  const qcBtnSaveConfig = el('btn-qc-save-config');
+  const qcInputWIn = el('qc-w-input');
+  const qcInputWOut = el('qc-w-output');
+  const qcInputWCache = el('qc-w-cache');
+
+  function formatQcPct(pct) {
+    const n = Math.max(0, Number(pct) || 0);
+    if (n === 0) return '0%';
+    if (n >= 10 || Math.abs(n - Math.round(n)) < 0.05) return `${Math.round(n)}%`;
+    return `${Number(n.toFixed(1))}%`;
+  }
+
+  function formatQcTimeShort(tsOrIso) {
+    if (!tsOrIso) return '—';
+    const d = new Date(tsOrIso);
+    if (Number.isNaN(d.getTime())) return '—';
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    const h = String(d.getHours()).padStart(2, '0');
+    const min = String(d.getMinutes()).padStart(2, '0');
+    return `${m}/${day} ${h}:${min}`;
+  }
+
+  function formatQcReason(reason) {
+    const key = `qc.reason.${reason || 'initial'}`;
+    const res = t(key);
+    return res !== key ? res : t('qc.reason.initial');
+  }
+
+  function showQcFeedback(text, tone = 'ok', ttlMs = 3600) {
+    if (!qcFeedbackEl) return;
+    if (qcFeedbackTimer) { clearTimeout(qcFeedbackTimer); qcFeedbackTimer = null; }
+    if (!text) {
+      qcFeedbackEl.hidden = true;
+      qcFeedbackEl.textContent = '';
+      return;
+    }
+    qcFeedbackEl.textContent = text;
+    qcFeedbackEl.setAttribute('data-tone', tone);
+    qcFeedbackEl.hidden = false;
+    if (ttlMs > 0) {
+      qcFeedbackTimer = setTimeout(() => {
+        qcFeedbackTimer = null;
+        if (!state.disposed && qcFeedbackEl) {
+          qcFeedbackEl.hidden = true;
+        }
+      }, ttlMs);
+    }
+  }
+
+  function clearQcResetConfirm() {
+    if (qcResetConfirmTimer) { clearTimeout(qcResetConfirmTimer); qcResetConfirmTimer = null; }
+    const hadConfirm = qcResetConfirmKey !== null;
+    qcResetConfirmKey = null;
+    if (qcBtnResetAll) {
+      removeClass(qcBtnResetAll, 'is-confirm');
+      qcBtnResetAll.textContent = t('qc.btn.resetAll');
+    }
+    if (hadConfirm && currentQuotaCycleSummary) {
+      renderQuotaCycleGroupsList(currentQuotaCycleSummary);
+    }
+  }
+
+  function armQcResetConfirm(key) {
+    if (qcResetConfirmTimer) clearTimeout(qcResetConfirmTimer);
+    qcResetConfirmKey = key;
+    if (key === '__all__' && qcBtnResetAll) {
+      addClass(qcBtnResetAll, 'is-confirm');
+      qcBtnResetAll.textContent = t('qc.btn.resetConfirm');
+    } else if (currentQuotaCycleSummary) {
+      renderQuotaCycleGroupsList(currentQuotaCycleSummary);
+    }
+    qcResetConfirmTimer = setTimeout(() => {
+      qcResetConfirmTimer = null;
+      clearQcResetConfirm();
+    }, 5000);
+  }
+
+  function normalizeQcGroupMatchKey(name) {
+    return String(name || '')
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '') || 'default';
+  }
+
+  function findQuotaCycleGroupForModel(modelCandidates) {
+    const summary = currentQuotaCycleSummary;
+    if (!summary || summary.supported === false || !Array.isArray(summary.groups) || !summary.groups.length) {
+      return null;
+    }
+    const core = typeof __AGContextMeterCore !== 'undefined' ? __AGContextMeterCore : null;
+    if (core && typeof core.findMatchedQuotaGroup === 'function') {
+      const pseudoGroups = summary.groups.map(g => ({ displayName: g.displayName, buckets: [] }));
+      const matched = core.findMatchedQuotaGroup(modelCandidates, pseudoGroups);
+      if (matched) {
+        const key = normalizeQcGroupMatchKey(matched.displayName);
+        const found = summary.groups.find(g => g.groupKey === key);
+        if (found) return found;
+      }
+    }
+    return summary.groups.length === 1 ? summary.groups[0] : null;
+  }
+
+  function getGroupLocalPct(g) {
+    if (!g || typeof g !== 'object') return 0;
+    if (g.localPct != null && Number.isFinite(Number(g.localPct))) return Number(g.localPct);
+    if (g.estimatedPct != null && Number.isFinite(Number(g.estimatedPct))) return Number(g.estimatedPct);
+    if (g.observedLocalPct != null && Number.isFinite(Number(g.observedLocalPct))) return Number(g.observedLocalPct);
+    return 0;
+  }
+
+  function buildQuotaCycleCopyText(summary = currentQuotaCycleSummary) {
+    if (!summary || !Array.isArray(summary.groups) || !summary.groups.length) return '';
+    const lang = typeof getPanelLanguage === 'function' ? getPanelLanguage() : 'zh-CN';
+    const isEn = lang === 'en';
+    const isTw = lang === 'zh-TW';
+
+    const formatRow = (g) => {
+      const localStr = formatQcPct(getGroupLocalPct(g));
+      const totalStr = g.accountUsedPct != null ? `${g.accountUsedPct}%` : '--';
+      const resetStr = g.resetTime
+        ? (isEn
+            ? `resets ${formatQcTimeShort(g.resetTime)}`
+            : `${typeof formatResetTimeZh === 'function' ? formatResetTimeZh(g.resetTime) : formatQcTimeShort(g.resetTime)} 重置`)
+        : '';
+      if (isEn) {
+        return `${g.displayName}: Local ~${localStr} / Account ${totalStr}${resetStr ? ` (${resetStr})` : ''}`;
+      }
+      if (isTw) {
+        return `${g.displayName}：本機約 ${localStr} / 帳號總 ${totalStr}${resetStr ? `（${resetStr}）` : ''}`;
+      }
+      return `${g.displayName}：本机约 ${localStr} / 账号总 ${totalStr}${resetStr ? `（${resetStr}）` : ''}`;
+    };
+
+    if (summary.groups.length === 1) {
+      const prefix = isEn ? 'Local cycle share — ' : (isTw ? '本輪本機用量 — ' : '本轮本机用量 — ');
+      return `${prefix}${formatRow(summary.groups[0])}`;
+    }
+
+    const header = isEn ? 'Local cycle share:' : (isTw ? '本輪本機用量：' : '本轮本机用量：');
+    return [header, ...summary.groups.map(g => `- ${formatRow(g)}`)].join('\n');
+  }
+
+  async function copyQuotaCycleReport() {
+    const text = buildQuotaCycleCopyText(currentQuotaCycleSummary);
+    if (!text) return false;
+    lastCopiedQuotaCycleReport = text;
+    let copied = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+        copied = true;
+      }
+    } catch {}
+    if (!copied && typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body?.appendChild(ta);
+        ta.select?.();
+        copied = Boolean(document.execCommand('copy'));
+        ta.remove();
+      } catch {}
+    }
+    if (qcBtnCopy) {
+      if (qcCopyBtnTimer) clearTimeout(qcCopyBtnTimer);
+      qcBtnCopy.textContent = copied ? t('qc.btn.copied') : t('qc.btn.copyFail');
+      qcCopyBtnTimer = setTimeout(() => {
+        qcCopyBtnTimer = null;
+        if (!state.disposed && qcBtnCopy) qcBtnCopy.textContent = t('qc.btn.copy');
+      }, 2200);
+    }
+    return copied;
+  }
+
+  function hydrateQuotaCycleConfigInputs(summary, force = false) {
+    if (!summary || !qcCfgGroupsEl) return;
+    const w = summary.weights || { input: 1, output: 4, cacheRead: 0.1 };
+    const sig = `${currentPanelLanguage}|${summary.accountEmail || ''}|${w.input}:${w.output}:${w.cacheRead}|${(summary.groups || []).map(g => `${g.groupKey}:${g.pctSource || ''}:${g.warnThresholdPct ?? ''}`).join(',')}`;
+    if (!force && sig === qcConfigHydratedSig && qcCfgGroupsEl.children.length > 0) return;
+    qcConfigHydratedSig = sig;
+
+    if (qcInputWIn) qcInputWIn.value = String(w.input ?? 1);
+    if (qcInputWOut) qcInputWOut.value = String(w.output ?? 4);
+    if (qcInputWCache) qcInputWCache.value = String(w.cacheRead ?? 0.1);
+
+    qcCfgGroupsEl.replaceChildren();
+    for (const g of (summary.groups || [])) {
+      const row = document.createElement('div');
+      row.className = 'qc-cfg-group-row';
+      row.setAttribute('data-group-key', g.groupKey);
+
+      const lbl = document.createElement('span');
+      lbl.className = 'qc-cfg-group-lbl';
+      lbl.textContent = g.displayName;
+      lbl.title = g.displayName;
+
+      const warnInput = document.createElement('input');
+      warnInput.className = 'qc-cfg-input';
+      warnInput.type = 'number';
+      warnInput.min = '0';
+      warnInput.max = '100';
+      warnInput.step = '1';
+      warnInput.setAttribute('data-qc-field', 'warnPct');
+      warnInput.setAttribute('data-group-key', g.groupKey);
+      warnInput.setAttribute('placeholder', t('qc.cfg.warnPlaceholder'));
+      warnInput.value = g.warnThresholdPct != null ? String(g.warnThresholdPct) : '';
+
+      const actualInput = document.createElement('input');
+      actualInput.className = 'qc-cfg-input';
+      actualInput.type = 'number';
+      actualInput.min = '0';
+      actualInput.max = '100';
+      actualInput.step = '1';
+      actualInput.setAttribute('data-qc-field', 'actualPct');
+      actualInput.setAttribute('data-group-key', g.groupKey);
+      actualInput.setAttribute('placeholder', t('qc.cfg.actualPlaceholder'));
+      actualInput.value = '';
+
+      row.appendChild(lbl);
+      row.appendChild(warnInput);
+      row.appendChild(actualInput);
+
+      if (g.pctSource === 'calibrated') {
+        const autoBtn = document.createElement('button');
+        autoBtn.className = 'qc-mini-btn';
+        autoBtn.type = 'button';
+        autoBtn.textContent = t('qc.btn.clearCal');
+        autoBtn.title = t('qc.btn.clearCalTip');
+        autoBtn.addEventListener('click', () => { void triggerQuotaCycleCalibrate(g.groupKey, { clearReference: true }); });
+        row.appendChild(autoBtn);
+      } else {
+        const spacer = document.createElement('span');
+        row.appendChild(spacer);
+      }
+
+      qcCfgGroupsEl.appendChild(row);
+    }
+  }
+
+  function applyUpdatedQuotaCycleSummary(nextSummary) {
+    if (!nextSummary || typeof nextSummary !== 'object') return;
+    currentQuotaCycleSummary = nextSummary;
+    ANTIGRAVITY_TOKEN_DATA.quotaCycleSummary = nextSummary;
+    if (ANTIGRAVITY_TOKEN_DATA.rawPayload && typeof ANTIGRAVITY_TOKEN_DATA.rawPayload === 'object') {
+      ANTIGRAVITY_TOKEN_DATA.rawPayload.quotaCycleSummary = nextSummary;
+    }
+    renderQuotaCycleCard(nextSummary, { forceHydrateConfig: qcConfigDrawerOpen });
+    if (typeof renderModelQuota === 'function') renderModelQuota(true);
+  }
+
+  async function saveQuotaCycleConfigFromUI() {
+    const saveApi = typeof window !== 'undefined' ? window.contextMeterAPI?.saveQuotaCycleConfig : null;
+    const calApi = typeof window !== 'undefined' ? window.contextMeterAPI?.calibrateQuotaCycle : null;
+    if (typeof saveApi !== 'function') {
+      showQcFeedback(t('msg.noHostBridge'), 'warn');
+      return { ok: false, error: t('msg.noHostBridge') };
+    }
+    const weights = {
+      input: Number(qcInputWIn?.value),
+      output: Number(qcInputWOut?.value),
+      cacheRead: Number(qcInputWCache?.value)
+    };
+    const groups = {};
+    const pendingActualCalibrations = [];
+    if (qcCfgGroupsEl) {
+      for (const row of qcCfgGroupsEl.children) {
+        const gk = row.getAttribute?.('data-group-key');
+        if (!gk) continue;
+        const warnEl = row.querySelector?.('[data-qc-field="warnPct"]');
+        const actualEl = row.querySelector?.('[data-qc-field="actualPct"]');
+        const rawWarn = String(warnEl?.value ?? '').trim();
+        const rawActual = String(actualEl?.value ?? '').trim();
+        const warnNum = rawWarn !== '' ? Number(rawWarn) : null;
+        groups[gk] = {
+          warnThresholdPct: Number.isFinite(warnNum) && warnNum > 0 && warnNum <= 100 ? warnNum : null
+        };
+        if (rawActual !== '') {
+          const actualNum = Number(rawActual);
+          if (Number.isFinite(actualNum) && actualNum > 0 && actualNum <= 100) {
+            pendingActualCalibrations.push({ groupKey: gk, actualPct: actualNum });
+          }
+        }
+      }
+    }
+    try {
+      let lastRes = await saveApi({
+        accountEmail: currentQuotaCycleSummary?.accountEmail || undefined,
+        weights,
+        groups
+      });
+      if (!lastRes?.ok) {
+        showQcFeedback(lastRes?.error || t('msg.unknownErr'), 'warn');
+        return lastRes || { ok: false };
+      }
+      if (pendingActualCalibrations.length && typeof calApi === 'function') {
+        for (const item of pendingActualCalibrations) {
+          const calRes = await calApi({
+            accountEmail: currentQuotaCycleSummary?.accountEmail || undefined,
+            groupKey: item.groupKey,
+            actualPct: item.actualPct
+          });
+          if (!calRes?.ok) {
+            if (lastRes.summary) applyUpdatedQuotaCycleSummary(lastRes.summary);
+            showQcFeedback(calRes?.error || t('msg.unknownErr'), 'warn', 4200);
+            return calRes || { ok: false };
+          }
+          lastRes = calRes;
+        }
+      }
+      if (lastRes.summary) applyUpdatedQuotaCycleSummary(lastRes.summary);
+      showQcFeedback(t('qc.cfg.saved'), 'ok');
+      return lastRes;
+    } catch (err) {
+      showQcFeedback(err?.message || t('msg.unknownErr'), 'warn');
+      return { ok: false, error: err?.message };
+    }
+  }
+
+  async function triggerQuotaCycleReset(groupKey = null) {
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.resetQuotaCycle : null;
+    if (typeof apiFn !== 'function') {
+      showQcFeedback(t('msg.noHostBridge'), 'warn');
+      return { ok: false, error: t('msg.noHostBridge') };
+    }
+    try {
+      const res = await apiFn({
+        accountEmail: currentQuotaCycleSummary?.accountEmail || undefined,
+        groupKey: groupKey || null
+      });
+      clearQcResetConfirm();
+      if (!res?.ok) {
+        showQcFeedback(res?.error || t('msg.unknownErr'), 'warn');
+        return res || { ok: false };
+      }
+      if (res.summary) applyUpdatedQuotaCycleSummary(res.summary);
+      showQcFeedback(t('qc.cfg.resetDone'), 'ok');
+      return res;
+    } catch (err) {
+      clearQcResetConfirm();
+      showQcFeedback(err?.message || t('msg.unknownErr'), 'warn');
+      return { ok: false, error: err?.message };
+    }
+  }
+
+  async function triggerQuotaCycleCalibrate(groupKey, extra = {}) {
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.calibrateQuotaCycle : null;
+    if (typeof apiFn !== 'function') {
+      showQcFeedback(t('msg.noHostBridge'), 'warn');
+      return { ok: false, error: t('msg.noHostBridge') };
+    }
+    try {
+      const res = await apiFn({
+        accountEmail: currentQuotaCycleSummary?.accountEmail || undefined,
+        groupKey,
+        ...(extra && typeof extra === 'object' ? extra : {})
+      });
+      if (!res?.ok) {
+        showQcFeedback(res?.error || t('msg.unknownErr'), 'warn', 4200);
+        return res || { ok: false };
+      }
+      if (res.summary) applyUpdatedQuotaCycleSummary(res.summary);
+      showQcFeedback(extra?.clearReference ? t('qc.cfg.cleared') : t('qc.cfg.calibrated'), 'ok', 3600);
+      return res;
+    } catch (err) {
+      showQcFeedback(err?.message || t('msg.unknownErr'), 'warn');
+      return { ok: false, error: err?.message };
+    }
+  }
+
+  function renderQuotaCycleGroupsList(summary) {
+    if (!qcGroupsEl) return;
+    qcGroupsEl.replaceChildren();
+    if (!summary || !Array.isArray(summary.groups) || !summary.groups.length) {
+      const empty = document.createElement('div');
+      empty.className = 'qc-empty';
+      empty.textContent = summary?.supported === false ? t('qc.sshUnsupported') : t('qc.empty');
+      qcGroupsEl.appendChild(empty);
+      return;
+    }
+
+    for (const g of summary.groups) {
+      const localPct = getGroupLocalPct(g);
+      const localPctStr = formatQcPct(localPct);
+      const alertState = g.alertLevel || 'none';
+
+      const row = document.createElement('div');
+      row.className = 'qc-group-row';
+      row.setAttribute('data-group-key', g.groupKey);
+      row.setAttribute('data-alert', alertState);
+
+      // Row 1: group name, countdown & reset reason, quick actions
+      const top = document.createElement('div');
+      top.className = 'qc-group-top';
+
+      const nameWrap = document.createElement('div');
+      nameWrap.className = 'qc-group-name-wrap';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'qc-group-name';
+      nameEl.textContent = g.displayName;
+      nameWrap.appendChild(nameEl);
+
+      const metaParts = [];
+      if (g.resetTime && typeof formatQuotaResetCountdown === 'function') {
+        const cd = formatQuotaResetCountdown(g.resetTime);
+        if (cd) metaParts.push(cd);
+      }
+      if (g.resetReason && g.resetReason !== 'initial') {
+        metaParts.push(formatQcReason(g.resetReason));
+      }
+      metaParts.push(t(g.pctSource === 'calibrated' ? 'qc.source.calibrated' : 'qc.source.observed'));
+
+      const metaEl = document.createElement('span');
+      metaEl.className = 'qc-group-meta';
+      metaEl.textContent = metaParts.join(' · ');
+      nameWrap.appendChild(metaEl);
+
+      const rightActions = document.createElement('div');
+      rightActions.className = 'qc-group-right';
+
+      if (g.canCalibrate && g.observedAccountDrop && g.pctSource !== 'calibrated') {
+        const calBtn = document.createElement('button');
+        calBtn.className = 'qc-mini-btn';
+        calBtn.type = 'button';
+        calBtn.textContent = `⚡ ${t('qc.btn.calibrate')}`;
+        calBtn.title = t('qc.btn.calibrateTip', { drop: Math.round(g.observedAccountDrop * 100) });
+        calBtn.addEventListener('click', () => { void triggerQuotaCycleCalibrate(g.groupKey); });
+        rightActions.appendChild(calBtn);
+      }
+
+      const resetBtn = document.createElement('button');
+      const isArmed = qcResetConfirmKey === g.groupKey;
+      resetBtn.className = `qc-mini-btn${isArmed ? ' is-confirm' : ''}`;
+      resetBtn.type = 'button';
+      resetBtn.textContent = isArmed ? t('qc.btn.resetConfirm') : '↻';
+      resetBtn.title = t('qc.btn.resetGroupTip');
+      resetBtn.setAttribute('aria-label', t('qc.btn.resetGroupTip'));
+      resetBtn.addEventListener('click', () => {
+        if (qcResetConfirmKey === g.groupKey) {
+          void triggerQuotaCycleReset(g.groupKey);
+        } else {
+          armQcResetConfirm(g.groupKey);
+        }
+      });
+      rightActions.appendChild(resetBtn);
+
+      top.appendChild(nameWrap);
+      top.appendChild(rightActions);
+      row.appendChild(top);
+
+      // Row 2: Prominent percentage hero + account total
+      const hero = document.createElement('div');
+      hero.className = 'qc-group-hero';
+
+      const heroLeft = document.createElement('div');
+      heroLeft.className = 'qc-hero-left';
+
+      const pctEl = document.createElement('span');
+      pctEl.className = 'qc-local-pct';
+      pctEl.textContent = t('qc.localMain', { pct: localPctStr });
+      heroLeft.appendChild(pctEl);
+
+      if ((alertState === 'danger' || alertState === 'warn') && g.warnThresholdPct != null) {
+        const pill = document.createElement('span');
+        pill.className = 'qc-alert-pill';
+        pill.setAttribute('data-alert', alertState);
+        pill.textContent = t(alertState === 'danger' ? 'qc.warnTag' : 'qc.nearTag', { warn: g.warnThresholdPct });
+        heroLeft.appendChild(pill);
+      }
+
+      const heroRight = document.createElement('span');
+      heroRight.className = 'qc-hero-right';
+      const rightParts = [
+        g.accountUsedPct != null ? t('qc.accountTotal', { pct: g.accountUsedPct }) : t('qc.accountUnknown')
+      ];
+      if (g.warnThresholdPct != null) {
+        rightParts.push(t('qc.warnLine', { warn: g.warnThresholdPct }));
+      }
+      heroRight.textContent = rightParts.join(' · ');
+
+      hero.appendChild(heroLeft);
+      hero.appendChild(heroRight);
+      row.appendChild(hero);
+
+      // Row 3: Stacked comparison bar (account total underlay + prominent local share overlay + alert tick)
+      const track = document.createElement('div');
+      track.className = 'qc-bar-track';
+
+      if (g.accountUsedPct != null && g.accountUsedPct > 0) {
+        const accBar = document.createElement('div');
+        accBar.className = 'qc-bar-account';
+        accBar.style.width = `${Math.min(100, Math.max(0, g.accountUsedPct))}%`;
+        track.appendChild(accBar);
+      }
+
+      const localBar = document.createElement('div');
+      localBar.className = 'qc-bar-local';
+      localBar.style.width = `${Math.min(100, Math.max(0, localPct))}%`;
+      track.appendChild(localBar);
+
+      if (g.warnThresholdPct != null && g.warnThresholdPct > 0 && g.warnThresholdPct < 100) {
+        const mark = document.createElement('div');
+        mark.className = 'qc-bar-warn-mark';
+        mark.style.left = `${g.warnThresholdPct}%`;
+        track.appendChild(mark);
+      }
+      row.appendChild(track);
+
+      qcGroupsEl.appendChild(row);
+    }
+  }
+
+  function isQuotaLocalShareEnabled() {
+    return Boolean(quotaLocalShareEnabled);
+  }
+
+  function renderQuotaCycleSettingsUI() {
+    if (qcSettingsCardEl) {
+      qcSettingsCardEl.hidden = Boolean(getRemoteSshMeta());
+    }
+    const enabled = Boolean(quotaLocalShareEnabled);
+    if (qcSettingsToggleBtn) {
+      qcSettingsToggleBtn.setAttribute('aria-checked', String(enabled));
+      qcSettingsToggleBtn.setAttribute('data-checked', String(enabled));
+    }
+    if (qcSettingsBadgeEl) {
+      qcSettingsBadgeEl.textContent = t(enabled ? 'settings.quotaShare.badgeOn' : 'settings.quotaShare.badgeOff');
+      qcSettingsBadgeEl.className = `key-pill ${enabled ? 'pill-ok' : 'pill-muted'}`;
+    }
+  }
+
+  function setQuotaLocalShareEnabled(next, persist = true) {
+    const val = Boolean(next);
+    quotaLocalShareEnabled = val;
+    if (persist) {
+      userActionSeq++;
+      try { localStorage?.setItem(QC_ENABLED_STORAGE_KEY, String(val)); } catch {}
+      try {
+        if (typeof window !== 'undefined' && window.__AGContextMeterSettings && typeof window.__AGContextMeterSettings === 'object') {
+          window.__AGContextMeterSettings.uiPreferences = {
+            ...(window.__AGContextMeterSettings.uiPreferences || {}),
+            quotaLocalShareEnabled: val
+          };
+        }
+      } catch {}
+      if (typeof saveSettingsPayloadBridge === 'function') {
+        void saveSettingsPayloadBridge({ uiPreferences: { quotaLocalShareEnabled: val } });
+      }
+    }
+    renderQuotaCycleSettingsUI();
+    renderQuotaCycleCard();
+    if (typeof renderModelQuota === 'function') renderModelQuota(true);
+    return val;
+  }
+
+  function hydrateQuotaLocalSharePref(uiPrefs) {
+    if (!uiPrefs || typeof uiPrefs !== 'object' || typeof uiPrefs.quotaLocalShareEnabled !== 'boolean') {
+      return false;
+    }
+    const changed = uiPrefs.quotaLocalShareEnabled !== quotaLocalShareEnabled;
+    quotaLocalShareEnabled = uiPrefs.quotaLocalShareEnabled;
+    try { localStorage?.setItem(QC_ENABLED_STORAGE_KEY, String(quotaLocalShareEnabled)); } catch {}
+    renderQuotaCycleSettingsUI();
+    if (changed) {
+      renderQuotaCycleCard();
+      if (typeof renderModelQuota === 'function') renderModelQuota(true);
+    }
+    return changed;
+  }
+
+  qcSettingsToggleBtn?.addEventListener('click', () => {
+    setQuotaLocalShareEnabled(!quotaLocalShareEnabled, true);
+  });
+
+  function renderQuotaCycleCard(summary = currentQuotaCycleSummary, opts = {}) {
+    if (!qcCardEl) return;
+    if (summary !== undefined) currentQuotaCycleSummary = summary;
+    const data = currentQuotaCycleSummary;
+    const isSsh = Boolean(getRemoteSshMeta()) || data?.supported === false;
+    if (!quotaLocalShareEnabled || isSsh || !data || !data.ready) {
+      qcCardEl.hidden = true;
+      return;
+    }
+
+    qcCardEl.hidden = false;
+    renderQuotaCycleGroupsList(data);
+    if (qcConfigDrawerEl) {
+      qcConfigDrawerEl.hidden = !qcConfigDrawerOpen;
+    }
+    if (qcBtnConfig) {
+      qcBtnConfig.setAttribute('aria-expanded', String(qcConfigDrawerOpen));
+    }
+    if (qcConfigDrawerOpen || opts.forceHydrateConfig) {
+      hydrateQuotaCycleConfigInputs(data, Boolean(opts.forceHydrateConfig));
+    }
+  }
+
+  qcBtnCopy?.addEventListener('click', () => { void copyQuotaCycleReport(); });
+  qcBtnConfig?.addEventListener('click', () => {
+    qcConfigDrawerOpen = !qcConfigDrawerOpen;
+    if (qcConfigDrawerEl) qcConfigDrawerEl.hidden = !qcConfigDrawerOpen;
+    qcBtnConfig.setAttribute('aria-expanded', String(qcConfigDrawerOpen));
+    if (qcConfigDrawerOpen && currentQuotaCycleSummary) {
+      hydrateQuotaCycleConfigInputs(currentQuotaCycleSummary, true);
+    }
+  });
+  qcBtnResetAll?.addEventListener('click', () => {
+    if (qcResetConfirmKey === '__all__') {
+      void triggerQuotaCycleReset(null);
+    } else {
+      armQcResetConfirm('__all__');
+    }
+  });
+  qcBtnResetWeights?.addEventListener('click', () => {
+    if (qcInputWIn) qcInputWIn.value = '1';
+    if (qcInputWOut) qcInputWOut.value = '4';
+    if (qcInputWCache) qcInputWCache.value = '0.1';
+  });
+  qcBtnSaveConfig?.addEventListener('click', () => { void saveQuotaCycleConfigFromUI(); });
+
+  function getQuotaCycleSnapshotForTest() {
+    return {
+      enabled: Boolean(quotaLocalShareEnabled),
+      visible: Boolean(qcCardEl && !qcCardEl.hidden),
+      configOpen: qcConfigDrawerOpen,
+      groupsCount: currentQuotaCycleSummary?.groups?.length || 0,
+      lastCopiedReport: lastCopiedQuotaCycleReport,
+      summary: currentQuotaCycleSummary
+    };
+  }
+
+  function disposeQuotaCycle() {
+    if (qcFeedbackTimer) { clearTimeout(qcFeedbackTimer); qcFeedbackTimer = null; }
+    if (qcCopyBtnTimer) { clearTimeout(qcCopyBtnTimer); qcCopyBtnTimer = null; }
+    if (qcResetConfirmTimer) { clearTimeout(qcResetConfirmTimer); qcResetConfirmTimer = null; }
+    qcResetConfirmKey = null;
   }
 
   // =========================================================================
@@ -14032,6 +14981,8 @@
     try { if (typeof syncCodeBlockRunButtons === 'function') syncCodeBlockRunButtons(); } catch {}
     try { if (typeof syncModelVisibilityPanels === 'function') syncModelVisibilityPanels(); } catch {}
     try { if (typeof renderConvActionSettingsUI === 'function') renderConvActionSettingsUI(); } catch {}
+    try { if (typeof renderQuotaCycleSettingsUI === 'function') renderQuotaCycleSettingsUI(); } catch {}
+    try { if (typeof renderQuotaCycleCard === 'function') renderQuotaCycleCard(); } catch {}
     try {
       if (typeof renderPlanDetail === 'function' && ANTIGRAVITY_TOKEN_DATA?.planStatus) {
         renderPlanDetail(ANTIGRAVITY_TOKEN_DATA.planStatus);
@@ -15250,6 +16201,7 @@
     { cardId: 'accounts-settings-card', toggleId: 'btn-collapse-accounts-settings', bodyId: 'accounts-settings-body' },
     { cardId: 'hakimi-icon-card', toggleId: 'btn-collapse-hakimi-icon', bodyId: 'hakimi-icon-body' },
     { cardId: 'conv-actions-card', toggleId: 'btn-collapse-conv-actions', bodyId: 'conv-actions-body' },
+    { cardId: 'quota-share-settings-card', toggleId: 'btn-collapse-quota-share', bodyId: 'quota-share-settings-body' },
   ];
 
   function setSettingsCardCollapsed(cardId, collapsed) {
@@ -15723,6 +16675,13 @@
         state.quotaSynced = true;
         quotaUpdated = true;
       }
+      if (payload.quotaCycleSummary !== undefined) {
+        ANTIGRAVITY_TOKEN_DATA.quotaCycleSummary = payload.quotaCycleSummary;
+        if (typeof renderQuotaCycleCard === 'function') {
+          renderQuotaCycleCard(payload.quotaCycleSummary);
+        }
+        quotaUpdated = true;
+      }
       if (quotaUpdated) renderModelQuota(true);
     }
 
@@ -15982,6 +16941,9 @@
         if (typeof hydrateConvActionPrefs === 'function') {
           hydrateConvActionPrefs(settingsRes.uiPreferences);
         }
+        if (typeof hydrateQuotaLocalSharePref === 'function') {
+          hydrateQuotaLocalSharePref(settingsRes.uiPreferences);
+        }
       } else {
         try {
           const localLang = localStorage?.getItem('ag_panel_language');
@@ -16000,7 +16962,8 @@
             quotaMinimized: userMinimized,
             quotaDisplayMode,
             hiddenModels: typeof getHiddenModelsList === 'function' ? getHiddenModelsList() : [],
-            ...(typeof getConvActionPrefs === 'function' ? getConvActionPrefs() : {})
+            ...(typeof getConvActionPrefs === 'function' ? getConvActionPrefs() : {}),
+            quotaLocalShareEnabled: typeof isQuotaLocalShareEnabled === 'function' ? isQuotaLocalShareEnabled() : false
           }
         };
       }
@@ -17592,6 +18555,13 @@
     toggleModelQuota5hForTest: () => toggleModelQuota5hState(),
     setModelQuotaMinimizedForTest: (val) => setModelQuotaMinimizedState(val),
     getModelQuotaStateForTest: () => getModelQuotaStateSnapshot(),
+    getQuotaCycleSnapshotForTest: () => getQuotaCycleSnapshotForTest(),
+    setQuotaLocalShareEnabledForTest: (enabled) => setQuotaLocalShareEnabled(enabled, true),
+    buildQuotaCycleReportForTest: () => buildQuotaCycleCopyText(),
+    copyQuotaCycleReportForTest: () => copyQuotaCycleReport(),
+    saveQuotaCycleConfigForTest: () => saveQuotaCycleConfigFromUI(),
+    resetQuotaCycleForTest: (groupKey = null) => triggerQuotaCycleReset(groupKey),
+    calibrateQuotaCycleForTest: (groupKey, extra) => triggerQuotaCycleCalibrate(groupKey, extra),
     inspectModelSwitcherForTest: () => inspectHostModelSwitcherState(),
     executeModelSwitchActionForTest: (actionId, opts) => executeModelSwitchAction(actionId, opts),
     getModelShortcutsForTest: () => sanitizeModelShortcutsConfig(modelShortcutsConfig),
@@ -17634,6 +18604,7 @@
       try { document.getElementById('ag-wco-spacer')?.remove?.(); } catch {}
       try { document.getElementById('ag-topbar-host-fix')?.remove?.(); } catch {}
       disposeModelQuota();
+      if (typeof disposeQuotaCycle === 'function') disposeQuotaCycle();
       if (typeof disposeAccountSwitcher === 'function') disposeAccountSwitcher();
       if (typeof disposeMessageFork === 'function') disposeMessageFork();
       if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
@@ -17657,6 +18628,7 @@
   if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
   if (typeof initModelVisibility === 'function') initModelVisibility();
   if (typeof initConversationActions === 'function') initConversationActions();
+  if (typeof renderQuotaCycleSettingsUI === 'function') renderQuotaCycleSettingsUI();
   tick();
 })();
 

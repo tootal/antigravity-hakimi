@@ -20,7 +20,10 @@ const {
   invalidateRemoteAccountCaches,
   flushPricingLedger,
   getPluginSettings,
-  savePluginSettings
+  savePluginSettings,
+  saveQuotaCycleConfig,
+  resetQuotaCycleManual,
+  calibrateQuotaCycleGroup
 } = require('./meter-collector');
 const { isValidExternalUrl, parseUserPlanStatus } = require('./meter-core');
 const {
@@ -314,11 +317,11 @@ function registerIpcOnce() {
     const url = isLocalMainFrameSender(event);
     if (!url) throw new Error('仅允许本机主聊天窗口');
     try {
+      const remote = getRemoteBackendForSender(event?.sender);
       const hasFinalCall = Array.isArray(calls) && calls.some(c => c?.status === 'final');
-      const res = recordModelCalls(calls);
+      const res = recordModelCalls(calls, remote ? { remoteHostId: remote.hostId } : undefined);
       const changed = Boolean(res && typeof res === 'object' ? (res.ok !== false && res.changed) : res);
       if (changed && hasFinalCall) {
-        const remote = getRemoteBackendForSender(event?.sender);
         markConversationTurnCompleted(remote ? remote.hostId : 'local');
       }
       if (res && typeof res === 'object') {
@@ -699,6 +702,10 @@ function registerIpcOnce() {
       return { ok: false, error: e.message };
     }
   });
+
+  ipcMain.handle('context-meter:quota-cycle-save-config', (event, payload) => handleQuotaCycleSaveConfig(event, payload));
+  ipcMain.handle('context-meter:quota-cycle-reset', (event, payload) => handleQuotaCycleReset(event, payload));
+  ipcMain.handle('context-meter:quota-cycle-calibrate', (event, payload) => handleQuotaCycleCalibrate(event, payload));
 }
 
 function getWindowWebContents(win) {
@@ -1607,6 +1614,66 @@ async function handleCodeBlockRunStop(event, runId, deps = {}) {
   }
 }
 
+async function handleQuotaCycleSaveConfig(event, payload, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'SSH 远端窗口暂不支持本机周期对账配置' };
+  }
+  try {
+    const fn = typeof deps.saveQuotaCycleConfig === 'function' ? deps.saveQuotaCycleConfig : saveQuotaCycleConfig;
+    return fn(payload && typeof payload === 'object' ? payload : {});
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+async function handleQuotaCycleReset(event, payload, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'SSH 远端窗口暂不支持重置本机周期统计' };
+  }
+  try {
+    const fn = typeof deps.resetQuotaCycleManual === 'function' ? deps.resetQuotaCycleManual : resetQuotaCycleManual;
+    return fn(payload && typeof payload === 'object' ? payload : {});
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+async function handleQuotaCycleCalibrate(event, payload, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'SSH 远端窗口暂不支持本机周期基准校准' };
+  }
+  try {
+    const fn = typeof deps.calibrateQuotaCycleGroup === 'function' ? deps.calibrateQuotaCycleGroup : calibrateQuotaCycleGroup;
+    return fn(payload && typeof payload === 'object' ? payload : {});
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
 exports.handleModulesStatus = handleModulesStatus;
 exports.handleNetworkSettings = handleNetworkSettings;
 exports.handleSleepBlockerSettings = handleSleepBlockerSettings;
@@ -1621,6 +1688,9 @@ exports.handleForkSession = handleForkSession;
 exports.handleCodeBlockCwd = handleCodeBlockCwd;
 exports.handleCodeBlockRun = handleCodeBlockRun;
 exports.handleCodeBlockRunStop = handleCodeBlockRunStop;
+exports.handleQuotaCycleSaveConfig = handleQuotaCycleSaveConfig;
+exports.handleQuotaCycleReset = handleQuotaCycleReset;
+exports.handleQuotaCycleCalibrate = handleQuotaCycleCalibrate;
 exports.setAppQuitting = setAppQuitting;
 exports.getAppQuitting = getAppQuitting;
 exports.shouldInterceptWindowClose = shouldInterceptWindowClose;

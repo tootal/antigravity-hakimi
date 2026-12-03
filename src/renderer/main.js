@@ -260,6 +260,7 @@
   /* @INSERT_DROPDOWN_MODULE */
   /* @INSERT_MODEL_SWITCHER_MODULE */
   /* @INSERT_MODEL_QUOTA_MODULE */
+  /* @INSERT_QUOTA_CYCLE_MODULE */
   /* @INSERT_ACCOUNT_SWITCHER_MODULE */
   /* @INSERT_MESSAGE_FORK_MODULE */
   /* @INSERT_CODE_BLOCK_RUNNER_MODULE */
@@ -1082,6 +1083,13 @@
         state.quotaSynced = true;
         quotaUpdated = true;
       }
+      if (payload.quotaCycleSummary !== undefined) {
+        ANTIGRAVITY_TOKEN_DATA.quotaCycleSummary = payload.quotaCycleSummary;
+        if (typeof renderQuotaCycleCard === 'function') {
+          renderQuotaCycleCard(payload.quotaCycleSummary);
+        }
+        quotaUpdated = true;
+      }
       if (quotaUpdated) renderModelQuota(true);
     }
 
@@ -1341,6 +1349,9 @@
         if (typeof hydrateConvActionPrefs === 'function') {
           hydrateConvActionPrefs(settingsRes.uiPreferences);
         }
+        if (typeof hydrateQuotaLocalSharePref === 'function') {
+          hydrateQuotaLocalSharePref(settingsRes.uiPreferences);
+        }
       } else {
         try {
           const localLang = localStorage?.getItem('ag_panel_language');
@@ -1359,7 +1370,8 @@
             quotaMinimized: userMinimized,
             quotaDisplayMode,
             hiddenModels: typeof getHiddenModelsList === 'function' ? getHiddenModelsList() : [],
-            ...(typeof getConvActionPrefs === 'function' ? getConvActionPrefs() : {})
+            ...(typeof getConvActionPrefs === 'function' ? getConvActionPrefs() : {}),
+            quotaLocalShareEnabled: typeof isQuotaLocalShareEnabled === 'function' ? isQuotaLocalShareEnabled() : false
           }
         };
       }
@@ -2217,6 +2229,13 @@
     toggleModelQuota5hForTest: () => toggleModelQuota5hState(),
     setModelQuotaMinimizedForTest: (val) => setModelQuotaMinimizedState(val),
     getModelQuotaStateForTest: () => getModelQuotaStateSnapshot(),
+    getQuotaCycleSnapshotForTest: () => getQuotaCycleSnapshotForTest(),
+    setQuotaLocalShareEnabledForTest: (enabled) => setQuotaLocalShareEnabled(enabled, true),
+    buildQuotaCycleReportForTest: () => buildQuotaCycleCopyText(),
+    copyQuotaCycleReportForTest: () => copyQuotaCycleReport(),
+    saveQuotaCycleConfigForTest: () => saveQuotaCycleConfigFromUI(),
+    resetQuotaCycleForTest: (groupKey = null) => triggerQuotaCycleReset(groupKey),
+    calibrateQuotaCycleForTest: (groupKey, extra) => triggerQuotaCycleCalibrate(groupKey, extra),
     inspectModelSwitcherForTest: () => inspectHostModelSwitcherState(),
     executeModelSwitchActionForTest: (actionId, opts) => executeModelSwitchAction(actionId, opts),
     getModelShortcutsForTest: () => sanitizeModelShortcutsConfig(modelShortcutsConfig),
@@ -2259,6 +2278,7 @@
       try { document.getElementById('ag-wco-spacer')?.remove?.(); } catch {}
       try { document.getElementById('ag-topbar-host-fix')?.remove?.(); } catch {}
       disposeModelQuota();
+      if (typeof disposeQuotaCycle === 'function') disposeQuotaCycle();
       if (typeof disposeAccountSwitcher === 'function') disposeAccountSwitcher();
       if (typeof disposeMessageFork === 'function') disposeMessageFork();
       if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
@@ -2282,6 +2302,7 @@
   if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
   if (typeof initModelVisibility === 'function') initModelVisibility();
   if (typeof initConversationActions === 'function') initConversationActions();
+  if (typeof renderQuotaCycleSettingsUI === 'function') renderQuotaCycleSettingsUI();
   tick();
 })();
 

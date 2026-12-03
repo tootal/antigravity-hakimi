@@ -485,6 +485,28 @@
           </div>
         </div>
 
+        <!-- 5.6 拼车本机占比显示开关（默认关闭，拼车用户按需开启） -->
+        <div class="ctx-settings-card" id="quota-share-settings-card" data-collapsed="true">
+          <button id="btn-collapse-quota-share" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="quota-share-settings-body">
+            <span class="ctx-settings-card-title" data-i18n="settings.quotaShare.title">🚗 拼车本机占比</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="quota-share-settings-badge" class="key-pill pill-muted" data-i18n="settings.quotaShare.badgeOff">已关闭</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="quota-share-settings-body" class="ctx-settings-card-body" hidden>
+            <label class="ctx-toggle-row" for="btn-toggle-quota-local-share">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="settings.quotaShare.toggleTitle">显示本轮本机占比与预警</span>
+                <span class="ctx-toggle-row-sub" data-i18n="settings.quotaShare.toggleSub">默认关闭；多人拼车时开启，可在左下角额度卡片与 Token 面板查看本机占比、设置预警并一键复制</span>
+              </span>
+              <button id="btn-toggle-quota-local-share" class="ctx-switch" type="button" role="switch" aria-checked="false" data-checked="false" data-i18n-aria="settings.quotaShare.toggleTitle">
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+          </div>
+        </div>
+
         <!-- 保留：兼容隐藏旧中文折叠触发节点 -->
         <div id="chinese-i18n-drawer" hidden>
           <button id="btn-toggle-chinese" type="button" hidden></button>
@@ -682,8 +704,44 @@
         </div>
       </div>
 
-      <!-- 专属 Token 统计页（卡片统计、热力图与调色抽屉） -->
+      <!-- 专属 Token 统计页（本轮周期对账、卡片统计、热力图与调色抽屉） -->
       <div id="tokens-main-view">
+        <!-- 本轮重置周期本机占比卡片 -->
+        <div id="quota-cycle-card" class="qc-card" hidden>
+          <div class="qc-header">
+            <span class="qc-title" data-i18n="qc.title">📊 本轮本机占比</span>
+            <div class="qc-header-actions">
+              <button id="btn-qc-copy" class="switch-pill-btn qc-btn" type="button" data-i18n="qc.btn.copy">复制</button>
+              <button id="btn-qc-config" class="switch-pill-btn qc-btn" type="button" aria-expanded="false" data-i18n="qc.btn.config">预警/校准</button>
+              <button id="btn-qc-reset-all" class="switch-pill-btn qc-btn" type="button" data-i18n="qc.btn.resetAll">重新计时</button>
+            </div>
+          </div>
+          <div id="qc-feedback" class="qc-feedback" hidden role="status"></div>
+          <div id="qc-groups" class="qc-groups"></div>
+          <div id="qc-config-drawer" class="qc-config-drawer" hidden>
+            <div class="qc-cfg-section">
+              <div class="qc-cfg-head">
+                <span class="qc-cfg-title" data-i18n="qc.cfg.groupsTitle">预警线与占比修正（选填，留空自动观测）</span>
+              </div>
+              <div id="qc-cfg-groups" class="qc-cfg-groups"></div>
+            </div>
+            <details class="qc-advanced-weights">
+              <summary class="qc-advanced-summary" data-i18n="qc.cfg.advancedWeights">高级权重设置（默认 1 : 4 : 0.1）</summary>
+              <div class="qc-weights-wrap">
+                <div class="qc-weights-grid">
+                  <label class="qc-field"><span data-i18n="qc.cfg.wInput">输入</span><input id="qc-w-input" class="qc-input" type="number" min="0" max="100" step="0.1" value="1" /></label>
+                  <label class="qc-field"><span data-i18n="qc.cfg.wOutput">输出</span><input id="qc-w-output" class="qc-input" type="number" min="0" max="100" step="0.1" value="4" /></label>
+                  <label class="qc-field"><span data-i18n="qc.cfg.wCache">缓存读</span><input id="qc-w-cache" class="qc-input" type="number" min="0" max="100" step="0.05" value="0.1" /></label>
+                </div>
+                <button id="btn-qc-reset-weights" class="qc-link-btn" type="button" data-i18n="qc.cfg.resetDefault">恢复默认</button>
+              </div>
+            </details>
+            <div class="qc-cfg-footer">
+              <button id="btn-qc-save-config" class="unlock-btn unlock-btn-primary qc-save-btn" type="button" data-i18n="qc.cfg.save">保存</button>
+            </div>
+          </div>
+        </div>
+
         <div class="token-stat-cards" id="token-stat-cards">
           <div class="t-card">
             <div class="t-card-lbl"><span data-i18n="tokens.card.total">累计处理 Token</span><span style="color:var(--ag-custom-token-accent,var(--ag-token-accent-default))">Total</span></div>

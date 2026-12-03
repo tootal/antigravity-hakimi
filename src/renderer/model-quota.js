@@ -211,6 +211,32 @@
     .quota-dot-ring[data-state="warn"]{stroke:var(--ag-quota-warn)}
     .quota-dot-ring[data-state="danger"]{stroke:var(--ag-quota-danger)}
     .quota-dot-ring[data-state="unknown"]{stroke:var(--ag-quota-muted)}
+    .quota-local-share{
+      display:block;width:100%;margin-top:6px;padding:0;border:0;border-radius:4px;
+      background:transparent;color:var(--ag-quota-sub);font:inherit;line-height:1.2;
+      cursor:pointer;text-align:left;box-sizing:border-box;
+      transition:color .14s ease,opacity .14s ease;
+    }
+    .quota-local-share[hidden]{display:none!important}
+    .quota-local-share-meta{display:flex;align-items:baseline;justify-content:space-between;gap:6px;width:100%;font-size:10.5px;line-height:1.2}
+    .quota-local-share-label{color:var(--ag-quota-sub);font-weight:500;transition:color .14s ease}
+    .quota-local-share-pct{flex-shrink:0;font-variant-numeric:tabular-nums;color:var(--ag-quota-sub);font-weight:500;transition:color .14s ease}
+    .quota-local-share:hover .quota-local-share-label,
+    .quota-local-share:hover .quota-local-share-pct{color:var(--ag-quota-text)}
+    .quota-local-share[data-alert="warn"] .quota-local-share-label,
+    .quota-local-share[data-alert="warn"] .quota-local-share-pct{color:var(--ag-quota-warn);font-weight:600}
+    .quota-local-share[data-alert="danger"] .quota-local-share-label,
+    .quota-local-share[data-alert="danger"] .quota-local-share-pct{color:var(--ag-quota-danger);font-weight:600}
+    .quota-local-share-track{position:relative;display:block;width:100%;height:3px;margin-top:4px;border-radius:999px;background:var(--ag-quota-track);overflow:hidden}
+    .quota-local-share-fill{display:block;height:100%;width:0%;border-radius:999px;background:linear-gradient(90deg,rgba(56,189,248,0.72),rgba(125,211,252,0.88));transition:width .28s cubic-bezier(0.22,1,0.36,1),background .16s ease}
+    :host([data-theme="light"]) .quota-local-share-fill,
+    :host([data-panel-tone="light"]) .quota-local-share-fill{background:linear-gradient(90deg,rgba(2,132,199,0.72),rgba(14,165,233,0.85))}
+    .quota-local-share[data-alert="warn"] .quota-local-share-fill{background:var(--ag-quota-warn-bar)}
+    .quota-local-share[data-alert="danger"] .quota-local-share-fill{background:var(--ag-quota-danger-bar)}
+    .quota-local-share-mark{position:absolute;top:0;bottom:0;width:1px;background:rgba(255,255,255,0.45);pointer-events:none}
+    :host([data-theme="light"]) .quota-local-share-mark,
+    :host([data-panel-tone="light"]) .quota-local-share-mark{background:rgba(0,0,0,0.35)}
+    .quota-local-share-mark[hidden]{display:none!important}
   </style>
   <button id="model-quota-dot" type="button" hidden aria-label="展开模型额度">
     <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -275,6 +301,16 @@
       </div>
       <div id="model-quota-progress" class="quota-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-labelledby="model-quota-label model-quota-description" aria-describedby="model-quota-amount"><div id="model-quota-progress-fill" class="quota-fill"></div></div>
     </div>
+    <button id="model-quota-local-share" class="quota-local-share" type="button" hidden data-alert="none">
+      <span class="quota-local-share-meta">
+        <span id="model-quota-local-share-label" class="quota-local-share-label"></span>
+        <span id="model-quota-local-share-text" class="quota-local-share-pct"></span>
+      </span>
+      <span class="quota-local-share-track" aria-hidden="true">
+        <span id="model-quota-local-share-fill" class="quota-local-share-fill"></span>
+        <span id="model-quota-local-share-mark" class="quota-local-share-mark" hidden></span>
+      </span>
+    </button>
     <div id="model-quota-row-5h" class="quota-row quota-row-5h" data-state="normal" hidden>
       <div class="quota-row-meta">
         <span class="quota-row-left">
@@ -515,8 +551,17 @@
       amount: qEl('model-quota-5h-amount'),
       progress: qEl('model-quota-5h-progress'),
       fill: qEl('model-quota-5h-progress-fill')
-    }
+    },
+    localShareBtn: qEl('model-quota-local-share'),
+    localShareLabel: qEl('model-quota-local-share-label'),
+    localShareText: qEl('model-quota-local-share-text'),
+    localShareFill: qEl('model-quota-local-share-fill'),
+    localShareMark: qEl('model-quota-local-share-mark')
   };
+  qDom.localShareBtn?.addEventListener('click', (e) => {
+    e?.stopPropagation?.();
+    showPanel('tokens');
+  });
   const msDom = {
     popover: msEl('model-shortcuts-popover'),
     title: msEl('ms-title'),
@@ -1650,6 +1695,10 @@
     }
     lastQuotaSidebarOpen = sidebarOpen;
     const effectiveMinimized = sidebarOpen ? userMinimized : !collapsedTempExpanded;
+    const qcEnabledFlag = typeof isQuotaLocalShareEnabled === 'function' && isQuotaLocalShareEnabled();
+    const qcSig = qcEnabledFlag && typeof currentQuotaCycleSummary !== 'undefined' && currentQuotaCycleSummary?.ready
+      ? `on:${currentQuotaCycleSummary.generatedAt || 0}:${(currentQuotaCycleSummary.groups || []).map(g => `${g.groupKey}:${g.localPct ?? ''}:${g.pctSource || ''}:${g.warnThresholdPct ?? ''}:${g.alertLevel || ''}`).join(',')}`
+      : 'qc0';
     const sig = [
       peekText,
       switcherInfo.baseLabel,
@@ -1669,6 +1718,7 @@
       quotaHost.isConnected ? 'conn1' : 'conn0',
       state.modelQuotaGroups.length,
       configs.length,
+      qcSig,
       Math.floor(Date.now() / 60000)
     ].join('|');
 
@@ -1813,6 +1863,48 @@
       amountText: show5h ? t(amountKey, { percent: percent5h }) : ''
     });
 
+    // 渲染本机本轮周期占比（仅开启拼车本机占比开关且本机窗口匹配到配额组时显示）
+    const matchedCycleGroup = (
+      typeof isQuotaLocalShareEnabled === 'function' &&
+      isQuotaLocalShareEnabled() &&
+      typeof findQuotaCycleGroupForModel === 'function' &&
+      !getRemoteSshMeta()
+    )
+      ? findQuotaCycleGroupForModel(modelCandidates)
+      : null;
+    if (qDom.localShareBtn) {
+      if (matchedCycleGroup) {
+        const localPctVal = typeof getGroupLocalPct === 'function' ? getGroupLocalPct(matchedCycleGroup) : (Number(matchedCycleGroup.localPct ?? matchedCycleGroup.estimatedPct ?? 0) || 0);
+        const pctDisplay = typeof formatQcPct === 'function' ? formatQcPct(localPctVal) : `${Math.round(localPctVal)}%`;
+        const alertState = matchedCycleGroup.alertLevel || 'none';
+        qSetHidden(qDom.localShareBtn, false);
+        qSetAttr(qDom.localShareBtn, 'data-alert', alertState);
+        qSetText(qDom.localShareLabel, t(alertState === 'danger' ? 'qc.card.labelOver' : 'qc.card.label'));
+        qSetText(qDom.localShareText, t('qc.card.pctText', { pct: pctDisplay }));
+        if (qDom.localShareFill) {
+          const wStr = `${Math.min(100, Math.max(0, localPctVal))}%`;
+          if (qDom.localShareFill.style.width !== wStr) qDom.localShareFill.style.width = wStr;
+        }
+        if (qDom.localShareMark) {
+          const warnLine = matchedCycleGroup.warnThresholdPct;
+          const showMark = Boolean(warnLine != null && warnLine > 0 && warnLine < 100);
+          qSetHidden(qDom.localShareMark, !showMark);
+          if (showMark) qDom.localShareMark.style.left = `${warnLine}%`;
+        }
+        const totalStr = matchedCycleGroup.accountUsedPct != null ? `${matchedCycleGroup.accountUsedPct}%` : '--';
+        const srcStr = t(matchedCycleGroup.pctSource === 'calibrated' ? 'qc.source.calibrated' : 'qc.source.observed');
+        const startStr = typeof formatQcTimeShort === 'function' ? formatQcTimeShort(matchedCycleGroup.startedAt) : '—';
+        const shareTip = t('qc.card.tip', { local: pctDisplay, total: totalStr, source: srcStr, start: startStr });
+        qSetAttr(qDom.localShareBtn, 'title', shareTip);
+        qSetAttr(qDom.localShareBtn, 'aria-label', shareTip);
+      } else {
+        qSetHidden(qDom.localShareBtn, true);
+        qSetAttr(qDom.localShareBtn, 'data-alert', 'none');
+        qSetText(qDom.localShareLabel, '');
+        qSetText(qDom.localShareText, '');
+      }
+    }
+
     // 宿主预警状态与收起态同心环（仅当存在 5h 且未收起 5h 时展示内环，否则单环）
     const worstState = (show5h && state5h === 'danger') || primaryState === 'danger'
       ? 'danger'
@@ -1889,7 +1981,10 @@
       title: qDom.card?.title || '',
       configsCount: state.modelQuotaConfigs.length,
       groupsCount: state.modelQuotaGroups.length,
-      quotaSynced: state.quotaSynced
+      quotaSynced: state.quotaSynced,
+      localShareVisible: Boolean(qDom.localShareBtn && !qDom.localShareBtn.hidden),
+      localShareText: qDom.localShareText?.textContent || '',
+      localShareAlert: qDom.localShareBtn?.getAttribute('data-alert') || 'none'
     };
   }
 
