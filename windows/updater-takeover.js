@@ -44,8 +44,62 @@ try {
             const _hakimiUpdater = electron_updater_1.autoUpdater;
             const _hakimiOrigQuit = _hakimiUpdater.quitAndInstall.bind(_hakimiUpdater);
 
+            // 按需下载：guard 关掉了 autoDownload，所以「发现可用更新」之后
+            // 必须由用户点击显式触发 downloadUpdate()，否则状态永远停在
+            // AvailableForDownload，顶栏按钮点了也不会有任何反应。
+            let _hakimiDownloadPromise = null;
+            const _hakimiEnsureDownload = function () {
+                try {
+                    if (_hakimiUpdater.installerPath || _hakimiUpdater.downloadedUpdateHelper) {
+                        return Promise.resolve('ready');
+                    }
+                    if (_hakimiDownloadPromise) {
+                        return Promise.resolve('downloading');
+                    }
+                    console.log('[Hakimi] 用户触发下载更新包');
+                    _hakimiDownloadPromise = _hakimiUpdater.downloadUpdate()
+                        .then(function () {
+                            console.log('[Hakimi] 更新包下载完成，等待用户点「重启以更新」');
+                            return 'downloaded';
+                        })
+                        .catch(function (_hakimiDlErr) {
+                            const _hakimiMsg = (_hakimiDlErr && _hakimiDlErr.message) || String(_hakimiDlErr);
+                            console.warn('[Hakimi] 更新包下载失败:', _hakimiMsg);
+                            try {
+                                const _hakimiDialog = require('electron').dialog;
+                                if (_hakimiDialog && _hakimiDialog.showMessageBox) {
+                                    Promise.resolve(
+                                        _hakimiDialog.showMessageBox({
+                                            type: 'error',
+                                            title: '更新下载失败',
+                                            message: 'Antigravity 更新包下载失败，请稍后重试。',
+                                            detail: _hakimiMsg,
+                                        })
+                                    ).catch(function () {});
+                                }
+                            } catch (_hakimiDialogErr) {}
+                            return 'error';
+                        })
+                        .then(function (_hakimiDlState) {
+                            _hakimiDownloadPromise = null;
+                            return _hakimiDlState;
+                        });
+                    return Promise.resolve('downloading');
+                } catch (_hakimiEnsureErr) {
+                    console.warn('[Hakimi] ensureDownload 异常:', _hakimiEnsureErr && _hakimiEnsureErr.message);
+                    return Promise.resolve('error');
+                }
+            };
+            globalThis.__hakimiUpdaterBridge = { ensureDownload: _hakimiEnsureDownload };
+
             _hakimiUpdater.quitAndInstall = function (isSilent, isForceRunAfter) {
                 try {
+                    if (!_hakimiUpdater.installerPath && !_hakimiUpdater.downloadedUpdateHelper) {
+                        // 还没有下载好的安装包：只触发下载，绝不退出应用。
+                        console.log('[Hakimi] 尚无已下载的更新包，转为触发下载');
+                        void _hakimiEnsureDownload();
+                        return;
+                    }
                     if (!_hakimiFs.existsSync(_hakimiPs1)) {
                         console.warn('[Hakimi] 未找到重打器，按原生逻辑更新（补丁会丢失）');
                         return _hakimiOrigQuit(isSilent, isForceRunAfter);

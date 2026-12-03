@@ -354,6 +354,33 @@ test('更新接管不碰请求层（遵守仓库红线）', () => {
   }
 });
 
+const updaterApply = require(path.join(ROOT, 'windows', 'updater-apply.js'));
+
+test('按需下载：把 updater:apply 改成触发 ensureDownload，幂等', () => {
+  const sample = `'use strict';\nconst boot = 1;\n    ${updaterApply.ORIGINAL}\nconst tail = 2;\n`;
+  const first = updaterApply.injectUpdaterApply(sample);
+  assert.equal(first.changed, true);
+  assert.equal(updaterApply.isUpdaterApplyPatched(first.text), true);
+  assert.match(first.text, /__hakimiUpdaterBridge/);
+  assert.match(first.text, /ensureDownload\(\)/);
+  assert.match(first.text, /const tail = 2;/);
+  assert.doesNotThrow(() => new Function(first.text));
+  assert.equal(updaterApply.injectUpdaterApply(first.text).changed, false);
+});
+
+test('按需下载：原锚点不存在时明确报错，而不是静默放过', () => {
+  assert.throws(
+    () => updaterApply.injectUpdaterApply("localOnly('updater:apply', async () => {});"),
+    /updater:apply 锚点必须唯一命中/
+  );
+});
+
+test('按需下载没有绕过下载动作（不伪造 installerPath）', () => {
+  const text = fs.readFileSync(path.join(ROOT, 'windows', 'updater-apply.js'), 'utf8');
+  assert.doesNotMatch(text, /installerPath\s*=/);
+  assert.doesNotMatch(text, /downloadedUpdateHelper\s*=/);
+});
+
 test('自恢复部署：文件齐全、config 正确、isDeployed 可用', () => {
   const installDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-install-'));
   fs.writeFileSync(path.join(installDir, 'Antigravity.exe'), '', 'utf8');

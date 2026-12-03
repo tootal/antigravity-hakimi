@@ -27,6 +27,7 @@ const core = require('./proxy-core.js');
 const packer = require('./pack-hakimi-win.js');
 const updaterGuard = require('./updater-guard.js');
 const updaterTakeover = require('./updater-takeover.js');
+const updaterApply = require('./updater-apply.js');
 const deployer = require('./deploy-repatch.js');
 
 const BACKUP_SUFFIX = '.bak';
@@ -115,6 +116,7 @@ function detectInjection(asarPath) {
   const preload = readAsarText(asarPath, 'dist/preload.js');
   const lsDefaults = readAsarText(asarPath, core.LS_DEFAULTS_REL);
   const updaterJs = readAsarText(asarPath, 'dist/updater.js');
+  const ipcJs = readAsarText(asarPath, 'dist/ipcHandlers.js');
   const files = (() => {
     try {
       return asarEngine.builtinAsar.listPackage(asarPath);
@@ -129,6 +131,7 @@ function detectInjection(asarPath) {
     chinese: preload.includes(TAGS.CHINESE_START),
     updaterGuard: updaterGuard.isUpdaterGuarded(updaterJs),
     updaterTakeover: updaterTakeover.isUpdaterTakeoverInstalled(updaterJs),
+    updaterApply: updaterApply.isUpdaterApplyPatched(ipcJs),
     region: lsDefaults.includes('127.0.0.1:'),
     regionProxyFile: files.includes(`/${core.INJECTED_PROXY}`),
     legacyProxyFile: files.includes(`/${core.LEGACY_PROXY}`),
@@ -143,6 +146,7 @@ function isClean(asarPath) {
     !inj.chinese &&
     !inj.updaterGuard &&
     !inj.updaterTakeover &&
+    !inj.updaterApply &&
     !inj.region &&
     !inj.regionProxyFile &&
     !inj.legacyProxyFile
@@ -311,6 +315,7 @@ async function applyPatch(options = {}) {
       region: inj.region && inj.regionProxyFile,
       updaterGuard: inj.updaterGuard,
       updaterTakeover: inj.updaterTakeover,
+      updaterApply: inj.updaterApply,
     },
     repatch,
     checks: packed ? packed.checks : undefined,
@@ -360,6 +365,7 @@ function statusPatch(options = {}) {
       region: inj.region && inj.regionProxyFile,
       updaterGuard: inj.updaterGuard,
       updaterTakeover: inj.updaterTakeover,
+      updaterApply: inj.updaterApply,
     },
     repatchDeployed: (() => {
       try {
@@ -413,6 +419,7 @@ function formatResult(mode, result) {
       `界面汉化  : ${on(mods.chinese)}`,
       `更新守卫  : ${on(mods.updaterGuard)}`,
       `更新接管  : ${on(mods.updaterTakeover)}`,
+      `按需下载  : ${on(mods.updaterApply)}`,
       `自恢复    : ${on(result.repatchDeployed)}`,
       result.legacyInjection ? '遗留注入  : 检测到旧版 dist/patchProxy.js，建议重跑一次补丁清理' : null,
       `备份      : ${result.backupPath || '无'}`,
@@ -433,6 +440,7 @@ function formatResult(mode, result) {
   if (result.modules?.chinese) lines.push('[✓] 界面汉化：简体中文词表已注入 preload');
   if (result.modules?.updaterGuard) lines.push('[✓] 更新守卫：保留版本检查，关闭后台自动下载/退出自动安装');
   if (result.modules?.updaterTakeover) lines.push('[✓] 更新接管：点「重启以更新」时自动「安装 → 重打补丁 → 拉起新版」，不会再掉补丁');
+  if (result.modules?.updaterApply) lines.push('[✓] 按需下载：点「发现可用更新」才开始下载，下载完自动变成「重启以更新」');
   if (result.repatch && result.repatch.ok) {
     lines.push(`[✓] 自恢复已部署: ${result.repatch.baseDir}`);
   } else if (result.repatch && result.repatch.error) {

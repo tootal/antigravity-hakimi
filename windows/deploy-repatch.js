@@ -31,6 +31,7 @@ const WINDOWS_FILES = [
   'pack-hakimi-win.js',
   'updater-guard.js',
   'updater-takeover.js',
+  'updater-apply.js',
   'proxy-core.js',
   'patchProxy.js',
   'deploy-repatch.js',
