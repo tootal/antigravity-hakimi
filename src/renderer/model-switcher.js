@@ -40,6 +40,47 @@
     return String(raw || '').trim().toLowerCase().replace(/[_-]+/g, ' ').replace(/\s+/g, ' ');
   }
 
+  function normalizeModelVisibilityKey(raw) {
+    return String(raw || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function isOrchestratorModelId(rawId) {
+    const id = String(rawId || '').trim().toLowerCase();
+    return id === 'gemini-pro-coordinator' || id === 'gemini-pro-orchestrator' || id.startsWith('gemini-pro-orchestrator-');
+  }
+
+  function getModelGroupVisibilityKeys(modelGroup) {
+    const keys = new Set();
+    if (!modelGroup || typeof modelGroup !== 'object') return keys;
+    const idNorm = normalizeModelVisibilityKey(modelGroup.id);
+    const baseNorm = normalizeModelVisibilityKey(modelGroup.baseLabel);
+    const optLabelNorm = normalizeModelVisibilityKey(modelGroup.defaultOption?.label);
+    const optIdNorm = normalizeModelVisibilityKey(modelGroup.defaultOption?.modelId);
+    if (
+      isOrchestratorModelId(modelGroup.id) ||
+      isOrchestratorModelId(modelGroup.defaultOption?.modelId) ||
+      baseNorm === 'orchestrator' ||
+      optLabelNorm === 'orchestrator'
+    ) {
+      keys.add('orchestrator');
+    }
+    if (baseNorm) keys.add(baseNorm);
+    if (idNorm) keys.add(idNorm);
+    if (!Array.isArray(modelGroup.efforts) || modelGroup.efforts.length === 0) {
+      if (optLabelNorm) keys.add(optLabelNorm);
+      if (optIdNorm) keys.add(optIdNorm);
+    }
+    return keys;
+  }
+
+  function isModelGroupHidden(modelGroup, hiddenSet) {
+    if (!modelGroup || !hiddenSet || hiddenSet.size === 0) return false;
+    for (const k of getModelGroupVisibilityKeys(modelGroup)) {
+      if (hiddenSet.has(k)) return true;
+    }
+    return false;
+  }
+
   function formatEffortShortName(effortKey, explicitDisplay = '') {
     const cleanExplicit = String(explicitDisplay || '').trim();
     if (cleanExplicit) return cleanExplicit;
@@ -464,11 +505,29 @@
     if (!models.length || models.length < 2) {
       return { ok: false, reason: 'no_models' };
     }
+    const hiddenSet = typeof getHiddenModelsSet === 'function' ? getHiddenModelsSet() : null;
+    const isHidden = (m) => Boolean(hiddenSet && hiddenSet.size > 0 && isModelGroupHidden(m, hiddenSet));
     const step = delta >= 0 ? 1 : -1;
-    const nextIdx = modelIndex >= 0
-      ? (modelIndex + step + models.length) % models.length
-      : (step > 0 ? 0 : models.length - 1);
-    const targetGroup = models[nextIdx];
+    let targetGroup = null;
+    if (modelIndex >= 0) {
+      for (let offset = 1; offset < models.length; offset++) {
+        const idx = (modelIndex + step * offset + models.length) % models.length;
+        const candidate = models[idx];
+        if (candidate && !isHidden(candidate)) {
+          targetGroup = candidate;
+          break;
+        }
+      }
+      if (!targetGroup) {
+        return { ok: false, reason: 'no_models' };
+      }
+    } else {
+      const visible = models.filter(m => m && !isHidden(m));
+      if (!visible.length) {
+        return { ok: false, reason: 'no_models' };
+      }
+      targetGroup = step > 0 ? visible[0] : visible[visible.length - 1];
+    }
     const remembered = lastEffortByModelGroup.get(targetGroup.id) || '';
     const picked = pickPreferredOptionForModelGroup(targetGroup, remembered || effortKey || '');
     if (!picked.option) return { ok: false, reason: 'no_target' };

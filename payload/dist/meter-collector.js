@@ -11,6 +11,15 @@ const {
   isValidSpeedSample,
   MAX_SPEED_SAMPLES_PER_MODEL
 } = require('./meter-core');
+const {
+  normalizeEmailKey,
+  loadQuotaCycleStore,
+  saveQuotaCycleStore,
+  reconcileAccountQuotaCycles,
+  buildQuotaCycleSummary,
+  updateAccountQuotaShareConfig,
+  manualResetAccountQuotaCycle,
+} = require('./meter-quota-cycle');
 
 const MAX_REMOTE_HOST_STATUS_CACHE = 32;
 const TOKEN_HISTORY_CACHE_TTL_MS = 60000;
@@ -492,12 +501,18 @@ function pruneExcessSpeedSamples(draftCalls, limit = MAX_SPEED_SAMPLES_PER_MODEL
 
 function recordModelCalls(newCalls = [], options = {}) {
   if (!Array.isArray(newCalls) || !newCalls.length) return createRecordResult(true, false);
-  const targetDir = typeof options === 'string' ? options : (options.ledgerPath || options.agDir);
+  const optsObj = typeof options === 'string' ? { agDir: options } : (options || {});
+  const targetDir = optsObj.ledgerPath || optsObj.agDir;
   const ledger = loadPricingLedger(targetDir);
 
   if (ledger.__corrupted) {
     return createRecordResult(false, false, `账本已损坏，阻止空覆盖 (${ledger.__corruptedPath})`, 'corrupted_guard');
   }
+
+  const fallbackEmail = normalizeEmailKey(
+    optsObj.accountEmail ||
+    (!targetDir ? (cachedHostUserStatus?.email || cachedTokenHistory?.planStatus?.email || '') : '')
+  );
 
   // 使用独立副本避免在写入磁盘失败前原地修改共享缓存
   const draftCalls = { ...(ledger.calls || {}) };
@@ -507,14 +522,22 @@ function recordModelCalls(newCalls = [], options = {}) {
   for (const call of newCalls) {
     if (!call || !call.callId) continue;
     // 默认阻止测试样例和合成调用污染生产账本
-    if (!options.allowSynthetic && isSyntheticCall(call.callId, call)) continue;
+    if (!optsObj.allowSynthetic && isSyntheticCall(call.callId, call)) continue;
+
+    const callRemoteHostId = call.remoteHostId || optsObj.remoteHostId || undefined;
+    const incomingEmail = callRemoteHostId
+      ? ''
+      : normalizeEmailKey(call.accountEmail || call.email || fallbackEmail);
 
     const existing = draftCalls[call.callId];
     if (!existing) {
-      draftCalls[call.callId] = {
+      const nextRec = {
         ...call,
         updatedAt: Date.now()
       };
+      if (callRemoteHostId) nextRec.remoteHostId = callRemoteHostId;
+      if (incomingEmail) nextRec.accountEmail = incomingEmail;
+      draftCalls[call.callId] = nextRec;
       changed = true;
       if (call.status !== 'streaming') hasFinalUpdate = true;
       continue;
@@ -525,17 +548,23 @@ function recordModelCalls(newCalls = [], options = {}) {
     const usageProgressed = (call.outputTokens || 0) > (existing.outputTokens || 0) || (call.totalTokens || 0) > (existing.totalTokens || 0);
     const speedProgressed = !hasSpeedMetrics(existing) && hasSpeedMetrics(call) && isValidSpeedSample(call);
     const modelExactProgressed = !existing.modelExactId && Boolean(call.modelExactId);
+    const accountEmailProgressed = !existing.accountEmail && !existing.remoteHostId && Boolean(incomingEmail);
     const isStaleRollback = (existing.status === 'final' && call.status !== 'final') ||
       (existing.status === 'final' && (call.outputTokens || 0) < (existing.outputTokens || 0));
 
-    if (!isStaleRollback && (stateProgressed || usageProgressed || speedProgressed || modelExactProgressed)) {
-      draftCalls[call.callId] = {
+    if (!isStaleRollback && (stateProgressed || usageProgressed || speedProgressed || modelExactProgressed || accountEmailProgressed)) {
+      const preservedEmail = existing.accountEmail || (existing.remoteHostId ? undefined : (incomingEmail || undefined));
+      const preservedRemote = existing.remoteHostId || callRemoteHostId;
+      const mergedRec = {
         ...existing,
         ...call,
         created_at: existing.created_at || call.created_at,
         date: existing.date || call.date,
         updatedAt: Date.now()
       };
+      if (preservedEmail) mergedRec.accountEmail = preservedEmail;
+      if (preservedRemote) mergedRec.remoteHostId = preservedRemote;
+      draftCalls[call.callId] = mergedRec;
       changed = true;
       if (stateProgressed || call.status !== 'streaming') hasFinalUpdate = true;
     }
@@ -960,6 +989,13 @@ function invalidateLocalAccountCaches() {
   pendingQuotaForceRefreshHosts.add('local');
 }
 
+function invalidateRemoteAccountCaches(hostId) {
+  const key = normalizeQuotaHostKey(hostId || 'ssh');
+  remoteHostUserStatusCache.delete(key);
+  lastQuotaForceRefreshAtByHost.delete(key);
+  pendingQuotaForceRefreshHosts.add(key);
+}
+
 function pickTrimmedString(...values) {
   for (const v of values) {
     if (typeof v === 'string' && v.trim()) return v.trim();
@@ -1070,7 +1106,11 @@ async function fetchUserStatusFromHost(options = {}) {
       if (shouldForceQuota) {
         setBoundedMap(lastQuotaForceRefreshAtByHost, cacheKey, now, MAX_REMOTE_HOST_STATUS_CACHE);
       }
-      setBoundedMap(remoteHostUserStatusCache, cacheKey, { data: parsed, at: now }, MAX_REMOTE_HOST_STATUS_CACHE);
+      if (parsed && (parsed.email || parsed.status === 'identified')) {
+        setBoundedMap(remoteHostUserStatusCache, cacheKey, { data: parsed, at: now }, MAX_REMOTE_HOST_STATUS_CACHE);
+      } else {
+        remoteHostUserStatusCache.delete(cacheKey);
+      }
       return parsed;
     } catch {
       return cached?.data || null;
@@ -1088,8 +1128,13 @@ async function fetchUserStatusFromHost(options = {}) {
       setBoundedMap(lastQuotaForceRefreshAtByHost, 'local', now, MAX_REMOTE_HOST_STATUS_CACHE);
     }
     if (parsed && !options.agDir) {
-      cachedHostUserStatus = parsed;
-      cachedHostUserStatusAt = now;
+      if (parsed.email || parsed.status === 'identified') {
+        cachedHostUserStatus = parsed;
+        cachedHostUserStatusAt = now;
+      } else {
+        cachedHostUserStatus = null;
+        cachedHostUserStatusAt = 0;
+      }
     }
     return parsed;
   } catch {
@@ -1118,23 +1163,33 @@ async function collectTokenHistoryAsync(options = {}) {
         const currentAccountKey = remoteLive?.email || null;
         const currentCustom = resolveAccountCustomPlan(customSettingsAll, currentAccountKey);
         const effectivePlanStatus = resolveEffectivePlanStatus(remoteLive, currentCustom, {
-          cachedLivePlan: base?.rawPlanStatus || null,
+          cachedLivePlan: null,
           currentEmail: currentAccountKey
         });
         const compactModelConfigs = Array.isArray(remoteLive?.cascadeModelConfigs)
           ? remoteLive.cascadeModelConfigs.map(sanitizeCascadeModelConfig).filter(Boolean)
-          : (base.cascadeModelConfigs || []);
+          : [];
         return {
           ...base,
           cascadeModelConfigs: compactModelConfigs,
-          modelCapabilitiesById: remoteLive?.availableModelDetails || base.modelCapabilitiesById || null,
+          modelCapabilitiesById: remoteLive?.availableModelDetails || null,
           planStatus: effectivePlanStatus,
           rawPlanStatus: remoteLive,
-          customPlanSettings: currentCustom
+          customPlanSettings: currentCustom,
+          quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
         };
       }
     } catch {}
-    return base;
+    const emptyRemotePlan = parseUserPlanStatus(null);
+    return {
+      ...base,
+      cascadeModelConfigs: [],
+      modelCapabilitiesById: null,
+      planStatus: emptyRemotePlan,
+      rawPlanStatus: emptyRemotePlan,
+      customPlanSettings: null,
+      quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
+    };
   }
   const hasPendingLocalQuotaRefresh = !options.agDir && pendingQuotaForceRefreshHosts.has('local');
   if (!options.force && !hasPendingLocalQuotaRefresh && !options.agDir && cachedTokenHistory && Date.now() - cachedTokenHistoryAt < TOKEN_HISTORY_CACHE_TTL_MS) {
@@ -1492,25 +1547,67 @@ async function collectTokenHistoryAsync(options = {}) {
   );
 
   // 8. 自动识别套餐与用户自定义设置合并（实际读取优先于自定义优先于未知）
-  let livePlanStatus = await fetchUserStatusFromHost(options);
+  const fetchedLivePlanStatus = await fetchUserStatusFromHost(options);
+  const liveFetchSucceeded = Boolean(fetchedLivePlanStatus);
+  const usedArchiveFallback = !liveFetchSucceeded && Boolean(archiveV2.planStatus);
+  let livePlanStatus = fetchedLivePlanStatus;
   if (!livePlanStatus) {
     livePlanStatus = archiveV2.planStatus || parseUserPlanStatus(null);
   }
 
   const customSettingsAll = loadCustomPlanSettings(agDir);
-  const currentAccountKey = livePlanStatus?.email || archiveV2.planStatus?.email || null;
+  const currentAccountKey = liveFetchSucceeded
+    ? (livePlanStatus?.email || null)
+    : (livePlanStatus?.email || archiveV2.planStatus?.email || null);
   const currentCustom = resolveAccountCustomPlan(customSettingsAll, currentAccountKey);
 
   const effectivePlanStatus = resolveEffectivePlanStatus(livePlanStatus, currentCustom, {
-    cachedLivePlan: archiveV2.planStatus,
+    cachedLivePlan: liveFetchSucceeded ? null : archiveV2.planStatus,
     currentEmail: currentAccountKey
   });
+  if (usedArchiveFallback && effectivePlanStatus && typeof effectivePlanStatus === 'object') {
+    effectivePlanStatus.isArchiveFallback = true;
+  }
 
   // 结合持久化逐请求账本与本次新解析的调用（仅统计 Token 与测速样本）
   if (newlyParsedCalls.length) {
-    recordModelCalls(newlyParsedCalls, { agDir });
+    recordModelCalls(newlyParsedCalls, {
+      agDir: options.agDir ? agDir : undefined,
+      accountEmail: liveFetchSucceeded ? (livePlanStatus?.email || null) : null
+    });
   }
-  const mergedCalls = Object.values(loadPricingLedger(agDir).calls || {});
+  const mergedCalls = Object.values(loadPricingLedger(options.agDir ? agDir : undefined).calls || {});
+
+  // 9. 本机重置周期（周/主额度窗口）自动追踪与拼车对账汇总
+  let quotaCycleSummary = null;
+  try {
+    const cycleNow = Number.isFinite(Number(options.now)) ? Number(options.now) : now.getTime();
+    const cycleStore = loadQuotaCycleStore(agDir);
+    const knownSettingsAccounts = Object.keys(customSettingsAll.accounts || {}).filter(k => k && k !== 'default');
+    const knownCycleAccounts = Object.keys(cycleStore.accounts || {}).filter(Boolean);
+    const multiAccountDetected = new Set([...knownSettingsAccounts, ...knownCycleAccounts]).size > 1;
+    const liveGroups = Array.isArray(livePlanStatus?.modelQuotaGroups) ? livePlanStatus.modelQuotaGroups : [];
+    if (liveFetchSucceeded && currentAccountKey && liveGroups.length > 0) {
+      const recRes = reconcileAccountQuotaCycles(cycleStore, currentAccountKey, liveGroups, {
+        now: cycleNow,
+        multiAccountDetected,
+        calls: mergedCalls
+      });
+      if (recRes.changed) {
+        saveQuotaCycleStore(cycleStore, agDir);
+      }
+    }
+    quotaCycleSummary = buildQuotaCycleSummary({
+      accountEmail: currentAccountKey,
+      tierName: effectivePlanStatus?.tierName || null,
+      quotaGroups: liveGroups,
+      calls: mergedCalls,
+      store: cycleStore,
+      now: cycleNow
+    });
+  } catch {
+    quotaCycleSummary = null;
+  }
 
   const speedRecords = mergedCalls
     .filter(c => isValidSpeedSample(c))
@@ -1567,6 +1664,7 @@ async function collectTokenHistoryAsync(options = {}) {
     rawPlanStatus: livePlanStatus,
     customPlanSettings: currentCustom,
     uiPreferences: customSettingsAll.uiPreferences || {},
+    quotaCycleSummary,
     summary: {
       grandTotalTokens,
       totalInputTokens,
@@ -1599,16 +1697,22 @@ async function collectTokenHistoryAsync(options = {}) {
 
   // 持久化保存到 v2 与 v1 归档（仅在数据变化或文件不存在时原子写入，减少高频磁盘 I/O）
   try {
-    const archiveSig = `${agDir}|${earliestDate}|${totalConversations}|${grandTotalTokens}|${totalSteps}|${effectivePlanStatus?.tierKey || ''}`;
+    const archiveSig = `${agDir}|${earliestDate}|${totalConversations}|${grandTotalTokens}|${totalSteps}|${effectivePlanStatus?.tierKey || ''}|${effectivePlanStatus?.tierName || ''}|${effectivePlanStatus?.email || ''}`;
     const shouldWriteArchive = options.agDir || archiveSig !== collectTokenHistoryAsync._lastArchiveSig || !fs.existsSync(archivePathV2) || !fs.existsSync(archivePathV1);
     if (shouldWriteArchive) {
       collectTokenHistoryAsync._lastArchiveSig = archiveSig;
+      const persistedPlanStatus = effectivePlanStatus && effectivePlanStatus.isArchiveFallback
+        ? { ...effectivePlanStatus }
+        : effectivePlanStatus;
+      if (persistedPlanStatus && persistedPlanStatus.isArchiveFallback) {
+        delete persistedPlanStatus.isArchiveFallback;
+      }
       const v2Payload = {
         version: '2.0.0',
         firstUseDate: earliestDate,
         updatedAt: out.updatedAt,
         maxConversations: totalConversations,
-        planStatus: effectivePlanStatus,
+        planStatus: persistedPlanStatus,
         dailyMapBySource: out.dailyMapBySource
       };
       safeWriteJsonSync(archivePathV2, v2Payload);
@@ -1662,6 +1766,174 @@ function collectTokenHistory(options = {}) {
   };
 }
 
+function resolveQuotaCycleContext(payload = {}, options = {}) {
+  const targetDir = typeof options === 'string'
+    ? options
+    : (options?.agDir || payload?.agDir || null);
+  const home = process.env.USERPROFILE || os.homedir();
+  const agDir = targetDir || process.env.AG_DIR || path.join(home, '.gemini', 'antigravity');
+  const accountEmail = normalizeEmailKey(
+    payload?.accountEmail ||
+    options?.accountEmail ||
+    (!targetDir ? (cachedHostUserStatus?.email || cachedTokenHistory?.planStatus?.email || '') : '')
+  );
+  const tierName =
+    payload?.tierName ||
+    options?.tierName ||
+    (!targetDir ? (cachedHostUserStatus?.tierName || cachedTokenHistory?.planStatus?.tierName || null) : null);
+  const quotaGroups = Array.isArray(options?.quotaGroups)
+    ? options.quotaGroups
+    : (Array.isArray(payload?.quotaGroups)
+        ? payload.quotaGroups
+        : (!targetDir
+            ? (cachedHostUserStatus?.modelQuotaGroups || cachedTokenHistory?.rawPlanStatus?.modelQuotaGroups || [])
+            : []));
+  const now = Number.isFinite(Number(options?.now)) ? Number(options.now) : Date.now();
+  const ledgerCalls = Object.values(loadPricingLedger(targetDir || undefined).calls || {});
+  return { targetDir, agDir, accountEmail, tierName, quotaGroups, now, ledgerCalls };
+}
+
+function saveQuotaCycleConfig(payload = {}, options = {}) {
+  const ctx = resolveQuotaCycleContext(payload, options);
+  if (!ctx.accountEmail) {
+    return { ok: false, error: '当前未识别到已登录账号' };
+  }
+  const store = loadQuotaCycleStore(ctx.agDir);
+  const upd = updateAccountQuotaShareConfig(store, ctx.accountEmail, payload || {});
+  if (!upd.ok) return upd;
+  const saved = saveQuotaCycleStore(store, ctx.agDir);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || '保存周期配置失败' };
+  }
+  const summary = buildQuotaCycleSummary({
+    accountEmail: ctx.accountEmail,
+    tierName: ctx.tierName,
+    quotaGroups: ctx.quotaGroups,
+    calls: ctx.ledgerCalls,
+    store,
+    now: ctx.now
+  });
+  if (!ctx.targetDir) {
+    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = summary;
+    cachedTokenHistoryAt = 0;
+  }
+  return { ok: true, config: upd.config, summary };
+}
+
+function resetQuotaCycleManual(payload = {}, options = {}) {
+  const ctx = resolveQuotaCycleContext(payload, options);
+  if (!ctx.accountEmail) {
+    return { ok: false, error: '当前未识别到已登录账号' };
+  }
+  const store = loadQuotaCycleStore(ctx.agDir);
+  const resetRes = manualResetAccountQuotaCycle(store, ctx.accountEmail, {
+    groupKey: payload?.groupKey || null,
+    quotaGroups: ctx.quotaGroups,
+    now: ctx.now
+  });
+  if (!resetRes.ok) return resetRes;
+  const saved = saveQuotaCycleStore(store, ctx.agDir);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || '保存周期重置状态失败' };
+  }
+  const summary = buildQuotaCycleSummary({
+    accountEmail: ctx.accountEmail,
+    tierName: ctx.tierName,
+    quotaGroups: ctx.quotaGroups,
+    calls: ctx.ledgerCalls,
+    store,
+    now: ctx.now
+  });
+  if (!ctx.targetDir) {
+    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = summary;
+    cachedTokenHistoryAt = 0;
+  }
+  return { ok: true, resetKeys: resetRes.resetKeys, summary };
+}
+
+function calibrateQuotaCycleGroup(payload = {}, options = {}) {
+  const ctx = resolveQuotaCycleContext(payload, options);
+  if (!ctx.accountEmail) {
+    return { ok: false, error: '当前未识别到已登录账号' };
+  }
+  const store = loadQuotaCycleStore(ctx.agDir);
+  if (ctx.quotaGroups.length > 0) {
+    const recRes = reconcileAccountQuotaCycles(store, ctx.accountEmail, ctx.quotaGroups, {
+      now: ctx.now,
+      calls: ctx.ledgerCalls
+    });
+    if (recRes.changed) {
+      saveQuotaCycleStore(store, ctx.agDir);
+    }
+  }
+  const curSummary = buildQuotaCycleSummary({
+    accountEmail: ctx.accountEmail,
+    tierName: ctx.tierName,
+    quotaGroups: ctx.quotaGroups,
+    calls: ctx.ledgerCalls,
+    store,
+    now: ctx.now
+  });
+  const targetKey = payload?.groupKey ? String(payload.groupKey).trim().toLowerCase() : null;
+  const group = targetKey
+    ? curSummary.groups.find(g => g.groupKey === targetKey)
+    : curSummary.groups[0];
+  if (!group) {
+    return { ok: false, error: '未找到对应的配额池' };
+  }
+
+  let nextRefTokens = null;
+  if (payload?.clearReference === true) {
+    nextRefTokens = null;
+  } else if (payload?.actualPct !== undefined && payload?.actualPct !== null && payload?.actualPct !== '') {
+    const pctNum = Number(payload.actualPct);
+    if (!Number.isFinite(pctNum) || pctNum <= 0 || pctNum > 100) {
+      return { ok: false, error: '请输入 0~100 之间的有效百分比' };
+    }
+    if (!group.weightedTokens || group.weightedTokens <= 0) {
+      return { ok: false, error: '本轮本机暂无消耗记录，请先使用后再按百分比校准' };
+    }
+    nextRefTokens = Math.round(group.weightedTokens / (pctNum / 100));
+  } else {
+    if (!group.canCalibrate || !group.suggestedReferenceWeightedTokens) {
+      return { ok: false, error: '本轮需先独立消耗至少 2% 额度且有本机消耗记录后才可一键校准' };
+    }
+    nextRefTokens = group.suggestedReferenceWeightedTokens;
+  }
+
+  const upd = updateAccountQuotaShareConfig(store, ctx.accountEmail, {
+    groups: {
+      [group.groupKey]: {
+        referenceWeightedTokens: nextRefTokens
+      }
+    }
+  });
+  if (!upd.ok) return upd;
+  const saved = saveQuotaCycleStore(store, ctx.agDir);
+  if (!saved.ok) {
+    return { ok: false, error: saved.error || '保存校准基准失败' };
+  }
+  const nextSummary = buildQuotaCycleSummary({
+    accountEmail: ctx.accountEmail,
+    tierName: ctx.tierName,
+    quotaGroups: ctx.quotaGroups,
+    calls: ctx.ledgerCalls,
+    store,
+    now: ctx.now
+  });
+  if (!ctx.targetDir) {
+    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = nextSummary;
+    cachedTokenHistoryAt = 0;
+  }
+  return {
+    ok: true,
+    groupKey: group.groupKey,
+    referenceWeightedTokens: nextRefTokens,
+    observedAccountDrop: group.observedAccountDrop,
+    summary: nextSummary
+  };
+}
+
 module.exports = {
   sanitizeCascadeModelConfig,
   parseAvailableModelsResponse,
@@ -1675,6 +1947,7 @@ module.exports = {
   recordModelCalls,
   markConversationTurnCompleted,
   invalidateLocalAccountCaches,
+  invalidateRemoteAccountCaches,
   QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS,
   flushPricingLedger,
   loadPricingLedger,
@@ -1692,5 +1965,8 @@ module.exports = {
   clearCustomPlanForAccount,
   resolveAccountCustomPlan,
   getPluginSettings,
-  savePluginSettings
+  savePluginSettings,
+  saveQuotaCycleConfig,
+  resetQuotaCycleManual,
+  calibrateQuotaCycleGroup
 };

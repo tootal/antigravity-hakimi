@@ -21,11 +21,14 @@ const {
   WINDOW_LOAD_ANCHOR_RE,
   validateSyntax,
   generateMeterUtilsCode,
+  generateSleepBlockerUtilsCode,
   generateMeterPreloadCode,
   generateMarkdownPreloadCode,
   generateChinesePreloadCode,
   generateUpdaterWrapperSource,
   isUpdaterWrappedSource,
+  cleanMainNetworkSource,
+  injectMainNetworkSource,
   cleanUtilsSource,
   cleanPreloadSource,
   cleanSshBootstrapSource,
@@ -49,7 +52,10 @@ const PAYLOAD_FILES = [
   'binary-utils.js',
   'hakimi-asar-packer.js',
   'hakimi-builder.js',
+  'hakimi-codesign.js',
   'hakimi-icon-manager.js',
+  'hakimi-network.js',
+  'hakimi-power-save.js',
   'hakimi-upgrade-helper.js',
   'hakimi-updater.js',
   'local-api.js',
@@ -60,8 +66,10 @@ const PAYLOAD_FILES = [
   'meter-core.js',
   'meter-enhance.js',
   'meter-main.js',
+  'meter-quota-cycle.js',
   'meter-region-unlock.js',
   'meter-renderer.js',
+  'meter-shell-runner.js',
   'meter-ssh.js',
   'meter-storage.js',
   'modular-installer.js',
@@ -176,6 +184,30 @@ function packHakimiAsar(rawOpts = {}) {
   try {
     builtinAsar.extractAll(srcAsar, workDir);
 
+    // Run before the official entry loads any code that can spawn language_server.
+    const pkg = JSON.parse(fs.readFileSync(path.join(workDir, 'package.json'), 'utf8'));
+    if (!pkg || typeof pkg.main !== 'string' || !pkg.main.trim()) {
+      throw new Error('Extracted ASAR package.json missing main entrypoint');
+    }
+    const mainPath = path.join(workDir, pkg.main);
+    if (!fs.existsSync(mainPath)) {
+      throw new Error(`Extracted ASAR missing main entrypoint: ${pkg.main}`);
+    }
+    const relNetworkModule = path
+      .relative(path.dirname(mainPath), path.join(workDir, 'dist', 'hakimi-network'))
+      .split(path.sep)
+      .join('/');
+    const networkModule = relNetworkModule.startsWith('.') ? relNetworkModule : `./${relNetworkModule}`;
+    const rawMain = fs.readFileSync(mainPath, 'utf8');
+    const injectedMain = injectMainNetworkSource(rawMain, networkModule);
+    if (!validateSyntax(injectedMain, pkg.main)) {
+      throw new Error(`Syntax validation failed for injected ${pkg.main}`);
+    }
+    if (!validateSyntax(cleanMainNetworkSource(injectedMain), `${pkg.main} (cleaned)`)) {
+      throw new Error(`Syntax validation failed for round-trip cleaned ${pkg.main}`);
+    }
+    fs.writeFileSync(mainPath, injectedMain, 'utf8');
+
     // 1. Clean & inject dist/utils.js
     const utilsPath = path.join(workDir, 'dist', 'utils.js');
     if (!fs.existsSync(utilsPath)) {
@@ -212,6 +244,14 @@ function packHakimiAsar(rawOpts = {}) {
       `        const _mWin = createWindow(\`\${constants_1.WINDOW_ORIGIN}:\${port}/\`);${hooks.createHook}`,
       'showOrCreateWindow'
     );
+    if (/\bclass\s+SleepBlocker\b/.test(utils) || utils.includes('exports.SleepBlocker = SleepBlocker;')) {
+      utils = replaceUniqueExact(
+        utils,
+        'exports.SleepBlocker = SleepBlocker;',
+        `exports.SleepBlocker = SleepBlocker;${generateSleepBlockerUtilsCode()}`,
+        'SleepBlocker'
+      );
+    }
 
     if (!validateSyntax(utils, 'dist/utils.js')) {
       throw new Error('Syntax validation failed for injected dist/utils.js');
@@ -335,7 +375,8 @@ function packHakimiAsar(rawOpts = {}) {
       !inspect.markdownFixReady ||
       !inspect.chineseReady ||
       inspect.chineseStatus !== 'ready' ||
-      (inspect.updaterSupported && !inspect.updaterReady)
+      (inspect.updaterSupported && !inspect.updaterReady) ||
+      (inspect.sleepBlockerSupported && !inspect.sleepBlockerReady)
     ) {
       throw new Error(`Packed ASAR failed inspectDiskModules check: ${JSON.stringify(inspect)}`);
     }

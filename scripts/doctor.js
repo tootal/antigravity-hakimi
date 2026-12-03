@@ -10,6 +10,7 @@ const modulesConfig = require('../payload/dist/modules-config');
 const regionUnlock = require('../payload/dist/meter-region-unlock');
 const enhance = require('../payload/dist/meter-enhance');
 const cliUnlock = require('../payload/dist/meter-cli-unlock');
+const hakimiCodesign = require('../payload/dist/hakimi-codesign');
 
 function readInfoPlistJson(plistPath) {
   if (!plistPath || !fs.existsSync(plistPath)) return null;
@@ -254,7 +255,14 @@ function runDoctor(options = {}) {
     if (!options.skipCodesign && process.platform === 'darwin') {
       try {
         execFileSync('codesign', ['--verify', '--strict', hakimiApp], { stdio: 'pipe' });
-        push('hakimi_codesign', 'OK', 'macOS 代码签名', 'codesign --verify --strict 通过');
+        const sigInfo = hakimiCodesign.inspectAppSignature(hakimiApp);
+        let signDetail = 'codesign --verify --strict 通过';
+        if (sigInfo.isPersistentCert) {
+          signDetail = `codesign --verify --strict 通过（固定证书: ${sigInfo.leafAuthority}，重 patch / 升级保留系统权限）`;
+        } else if (sigInfo.isAdhoc) {
+          signDetail = 'codesign --verify --strict 通过（ad-hoc 临时签名，重 patch 后系统隐私权限需重新授权）';
+        }
+        push('hakimi_codesign', 'OK', 'macOS 代码签名', signDetail);
       } catch (e) {
         const msg = (e.stderr ? e.stderr.toString('utf8').trim() : '') || e.message;
         push('hakimi_codesign', 'FAIL', 'macOS 代码签名', `签名校验失败: ${msg}`);

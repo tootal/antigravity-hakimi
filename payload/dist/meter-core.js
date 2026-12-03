@@ -1637,6 +1637,7 @@
     summarizeSessionCache,
     classifyRequestError,
     resolveModelQuota,
+    findMatchedQuotaGroup,
     resolveModelQuotaGroup,
     resolveModelQuotaGroupBuckets,
     formatResetTimeZh,

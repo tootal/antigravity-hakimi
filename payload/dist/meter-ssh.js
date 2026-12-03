@@ -8,6 +8,7 @@
  * Strictly read-only toward official Antigravity.app; zero System Prompt modifications.
  */
 
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const {
@@ -706,9 +707,112 @@ if __name__ == "__main__":
 `;
 }
 
-function buildRemoteBootstrapHookShell() {
+const BASE64_ONLY_RE = /^[A-Za-z0-9+/=]+$/;
+const SAFE_FP_RE = /^[a-f0-9]{6,32}$/i;
+const REMOTE_SWAP_TTL_MS = 120000;
+const REMOTE_LAST_RESULT_TTL_MS = 180000;
+
+function buildRemoteAccountSwapHookShell(swap) {
+  if (!swap || !swap.tokenJsonB64 || !BASE64_ONLY_RE.test(swap.tokenJsonB64)) {
+    throw new Error('无效的远端账号切换凭据编码');
+  }
+  const fp = SAFE_FP_RE.test(String(swap.tokenFingerprint || ''))
+    ? String(swap.tokenFingerprint).toLowerCase()
+    : 'unknown';
+
+  // POSIX sh compatible (dash/bash/ash), strict `set -u` safe, ZERO writes to stdout,
+  // ZERO secrets in process argv (decoded strictly through shell builtin printf -> stdin).
+  return `
+# --- Hakimi Remote SSH One-Shot Account Cold Swap ---
+hakimi_tok_b64='${swap.tokenJsonB64}'
+hakimi_tok_fp='${fp}'
+hakimi_agy_pid=
+
+hakimi_remote_agy_cli_running() {
+  hakimi_agy_pid=
+  hakimi_proc_root="\${HAKIMI_TEST_PROC_ROOT:-/proc}"
+  for hakimi_p in "$hakimi_proc_root"/[0-9]*; do
+    [ -r "$hakimi_p/cmdline" ] || continue
+    hakimi_pid=\${hakimi_p##*/}
+    [ "$hakimi_pid" != "$$" ] || continue
+    hakimi_cmd=$({ tr '\\000' ' ' <"$hakimi_p/cmdline"; } 2>/dev/null) || continue
+    [ -n "$hakimi_cmd" ] || continue
+    hakimi_argv0=\${hakimi_cmd%% *}
+    case \${hakimi_argv0##*/} in
+      agy)
+        hakimi_agy_pid=$hakimi_pid
+        return 0
+        ;;
+    esac
+    case " $hakimi_cmd " in
+      *" --app_data_dir antigravity-cli "*|*" --app_data_dir=antigravity-cli "*)
+        hakimi_agy_pid=$hakimi_pid
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+hakimi_check_remote_agy_cli() {
+  if hakimi_remote_agy_cli_running; then
+    hakimi_tok_b64=''
+    unset hakimi_tok_b64
+    agy_fail UNKNOWN "HAKIMI_REMOTE_AGY_CLI_RUNNING:$hakimi_agy_pid"
+  fi
+}
+
+hakimi_write_remote_token() {
+  hakimi_check_remote_agy_cli
+  hakimi_log="\${agy_datadir:-/tmp}/hakimi-patch.log"
+  mkdir -p "\${agy_datadir:-/tmp}" 2>/dev/null || true
+  hakimi_gem_dir="$HOME/.gemini"
+  mkdir -p "$hakimi_gem_dir" 2>>"$hakimi_log" || {
+    hakimi_tok_b64=''
+    unset hakimi_tok_b64
+    agy_fail UNKNOWN "HAKIMI_REMOTE_SWAP_WRITE_FAILED:cannot create $hakimi_gem_dir"
+  }
+  chmod 700 "$hakimi_gem_dir" 2>/dev/null || true
+  hakimi_tok_file="$hakimi_gem_dir/jetski-standalone-oauth-token"
+  hakimi_tok_tmp="$hakimi_gem_dir/.jetski-standalone-oauth-token.hakimi.$$"
+  rm -f "$hakimi_tok_tmp" 2>/dev/null || true
+  if printf '%s' "$hakimi_tok_b64" | base64 -d >"$hakimi_tok_tmp" 2>>"$hakimi_log" ||
+     printf '%s' "$hakimi_tok_b64" | base64 -D >"$hakimi_tok_tmp" 2>>"$hakimi_log" ||
+     (command -v python3 >/dev/null 2>&1 && printf '%s' "$hakimi_tok_b64" | python3 -c 'import base64,sys; open(sys.argv[1],"wb").write(base64.b64decode(sys.stdin.read()))' "$hakimi_tok_tmp" 2>>"$hakimi_log"); then
+    hakimi_first_ch=$(LC_ALL=C tr -d ' \\t\\r\\n' <"$hakimi_tok_tmp" 2>/dev/null | dd bs=1 count=1 2>/dev/null) || hakimi_first_ch=
+    if [ -s "$hakimi_tok_tmp" ] && [ "$hakimi_first_ch" = '{' ] &&
+       chmod 600 "$hakimi_tok_tmp" 2>>"$hakimi_log" &&
+       mv -f "$hakimi_tok_tmp" "$hakimi_tok_file" 2>>"$hakimi_log"; then
+      hakimi_xdg_cfg="\${XDG_CONFIG_HOME:-$HOME/.config}"
+      rm -f "$hakimi_xdg_cfg/Antigravity/credential-user-scope" 2>/dev/null || true
+      rm -f "$hakimi_gem_dir/cache/antigravity-keyring-unavailable" 2>/dev/null || true
+      printf '[hakimi-account] swapped remote token (fp=%s)\\n' "$hakimi_tok_fp" >>"$hakimi_log" 2>&1
+      hakimi_tok_b64=''
+      unset hakimi_tok_b64
+      return 0
+    fi
+  fi
+  rm -f "$hakimi_tok_tmp" 2>/dev/null || true
+  hakimi_tok_b64=''
+  unset hakimi_tok_b64
+  agy_fail UNKNOWN "HAKIMI_REMOTE_SWAP_WRITE_FAILED:failed to write remote oauth token file"
+}
+
+agy_start() {
+  hakimi_write_remote_token
+  AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
+  export AGY_CLI_FORCE_FILE_TOKEN_STORAGE
+  hakimi_orig_agy_start
+}
+`;
+}
+
+function buildRemoteBootstrapHookShell(options = {}) {
   const spec = 'v2|region=1';
   const pyB64 = Buffer.from(getRemotePythonPatcherSource(), 'utf8').toString('base64');
+  const swap = options && options.swap ? options.swap : null;
+  const swapCheckLine = swap ? '\n  hakimi_check_remote_agy_cli' : '';
+  const swapBlock = swap ? buildRemoteAccountSwapHookShell(swap) : '';
 
   // POSIX sh compatible (dash/bash/ash), strict `set -u` safe, ZERO writes to stdout!
   return `
@@ -793,7 +897,7 @@ agy_check_paths() {
     [ -e "$agy_f" ] || continue
     [ -O "$agy_f" ] ||
       agy_fail INSTALL_FAILED "$agy_f is not owned by you"
-  done
+  done${swapCheckLine}
   hakimi_maybe_replace_unpatched || true
 }
 
@@ -807,26 +911,135 @@ agy_prepare() {
     hakimi_patch_bin "$agy_bin" || true
   fi
 }
-`;
+${swapBlock}`;
 }
 
-function decorateBootstrapScript(script) {
+function decorateBootstrapScript(script, params = null) {
   if (typeof script !== 'string' || !script) return script;
-  if (script.includes('hakimi_patch_bin()')) return script;
-  const hookShell = buildRemoteBootstrapHookShell();
-  const anchor = '\nagy_main; exit $?';
-  const idx = script.lastIndexOf(anchor);
-  if (idx >= 0) {
-    return `${script.slice(0, idx)}\n${hookShell}${script.slice(idx)}`;
+  const swapId = typeof params?.displace?.hakimiSwapId === 'string'
+    ? params.displace.hakimiSwapId.trim()
+    : '';
+  const swap = swapId ? consumePendingRemoteAccountSwap(swapId) : null;
+
+  if (!swap && script.includes('hakimi_patch_bin()')) return script;
+
+  let baseScript = script;
+  if (swap) {
+    if (!/\nagy_start\(\)\s*\{/.test(baseScript)) {
+      throw new Error('bootstrapScript 缺少 agy_start() 锚点，已中止远端账号切换');
+    }
+    baseScript = baseScript.replace(/\nagy_start\(\)\s*\{/, '\nhakimi_orig_agy_start() {');
   }
-  return `${script}\n${hookShell}`;
+
+  const hookShell = buildRemoteBootstrapHookShell({ swap });
+  const anchor = '\nagy_main; exit $?';
+  const idx = baseScript.lastIndexOf(anchor);
+  if (idx >= 0) {
+    return `${baseScript.slice(0, idx)}\n${hookShell}${baseScript.slice(idx)}`;
+  }
+  return `${baseScript}\n${hookShell}`;
 }
 
 // ============================================================================
-// 3. Runtime SSH Session Registry & Electron Session-Routed Connect RPC
+// 3. Runtime SSH Session Registry, One-Shot Account Swap & Session-Routed RPC
 // ============================================================================
 
 const remoteSessions = new Map();
+const remoteSessionRuntime = new Map();
+const pendingRemoteAccountSwaps = new Map();
+const remoteAccountSwitchInFlight = new Set();
+const remoteLastSwitchResults = new Map();
+
+function purgeExpiredRemoteAccountSwaps(now = Date.now()) {
+  for (const [id, item] of pendingRemoteAccountSwaps.entries()) {
+    if (!item || !Number.isFinite(item.expiresAt) || now > item.expiresAt) {
+      pendingRemoteAccountSwaps.delete(id);
+    }
+  }
+}
+
+function stagePendingRemoteAccountSwap(payload = {}) {
+  const now = Date.now();
+  purgeExpiredRemoteAccountSwaps(now);
+  const hostId = String(payload.hostId || '').trim();
+  const tokenJsonB64 = String(payload.tokenJsonB64 || '').trim();
+  if (!hostId) throw new Error('未指定 SSH 远端主机标识');
+  if (!tokenJsonB64 || !BASE64_ONLY_RE.test(tokenJsonB64)) {
+    throw new Error('无效的远端凭据编码');
+  }
+  for (const [existingId, item] of pendingRemoteAccountSwaps.entries()) {
+    if (item?.hostId === hostId) {
+      pendingRemoteAccountSwaps.delete(existingId);
+    }
+  }
+  const swapId = crypto.randomBytes(16).toString('hex');
+  const ttlMs = Number.isFinite(payload.ttlMs) && payload.ttlMs > 0 ? payload.ttlMs : REMOTE_SWAP_TTL_MS;
+  const record = {
+    swapId,
+    hostId,
+    label: String(payload.label || hostId),
+    tokenJsonB64,
+    tokenFingerprint: String(payload.tokenFingerprint || ''),
+    targetId: String(payload.targetId || ''),
+    targetEmail: String(payload.targetEmail || ''),
+    createdAt: now,
+    expiresAt: now + ttlMs,
+  };
+  pendingRemoteAccountSwaps.set(swapId, record);
+  return { swapId, expiresAt: record.expiresAt };
+}
+
+function consumePendingRemoteAccountSwap(swapId, now = Date.now()) {
+  if (!swapId || typeof swapId !== 'string') return null;
+  purgeExpiredRemoteAccountSwaps(now);
+  const record = pendingRemoteAccountSwaps.get(swapId);
+  if (!record) return null;
+  pendingRemoteAccountSwaps.delete(swapId);
+  if (now > record.expiresAt) return null;
+  return record;
+}
+
+function cancelPendingRemoteAccountSwap(swapId) {
+  if (!swapId || typeof swapId !== 'string') return false;
+  return pendingRemoteAccountSwaps.delete(swapId);
+}
+
+function isRemoteAccountSwitchInFlight(hostId) {
+  if (!hostId) return false;
+  return remoteAccountSwitchInFlight.has(String(hostId));
+}
+
+function recordRemoteSwitchResult(hostId, result) {
+  if (!hostId || !result || typeof result !== 'object') return null;
+  const rec = {
+    ok: Boolean(result.ok),
+    action: 'ssh-switch',
+    hostId: String(hostId),
+    label: String(result.label || hostId),
+    ...(result.switchedTo ? { switchedTo: result.switchedTo } : {}),
+    ...(result.error ? { error: String(result.error) } : {}),
+    ...(result.code ? { code: String(result.code) } : {}),
+    completedAt: result.completedAt || new Date().toISOString(),
+  };
+  remoteLastSwitchResults.set(String(hostId), rec);
+  return rec;
+}
+
+function readRemoteSwitchResult(hostId, options = {}) {
+  if (!hostId) return null;
+  const key = String(hostId);
+  const rec = remoteLastSwitchResults.get(key);
+  if (!rec) return null;
+  const ts = Date.parse(rec.completedAt);
+  if (!Number.isFinite(ts) || Date.now() - ts > REMOTE_LAST_RESULT_TTL_MS) {
+    remoteLastSwitchResults.delete(key);
+    return null;
+  }
+  if (options.consume === true) {
+    remoteLastSwitchResults.delete(key);
+  }
+  return rec;
+}
 
 function normalizeHttpsLoopbackOrigin(rawUrl) {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
@@ -841,14 +1054,15 @@ function normalizeHttpsLoopbackOrigin(rawUrl) {
   }
 }
 
-function recordRemoteSession(entry, sshSession) {
+function recordRemoteSession(entry, sshSession, manager = null) {
   try {
     const hostId = entry?.hostId;
     if (!hostId || !sshSession) return null;
+    const key = String(hostId);
     const origin = normalizeHttpsLoopbackOrigin(sshSession.url);
     const csrfToken = String(sshSession?.discovery?.csrfToken || '').trim();
     const info = {
-      hostId: String(hostId),
+      hostId: key,
       label: String(entry?.label || hostId),
       origin,
       csrfToken,
@@ -857,7 +1071,12 @@ function recordRemoteSession(entry, sshSession) {
       socksPort: Number(sshSession?.socksPort || 0) || null,
       updatedAt: Date.now(),
     };
-    remoteSessions.set(String(hostId), info);
+    remoteSessions.set(key, info);
+    const prevRuntime = remoteSessionRuntime.get(key);
+    remoteSessionRuntime.set(key, {
+      manager: manager || prevRuntime?.manager || null,
+      entry: entry || prevRuntime?.entry || null,
+    });
     return info;
   } catch {
     return null;
@@ -866,12 +1085,247 @@ function recordRemoteSession(entry, sshSession) {
 
 function forgetRemoteSession(hostId) {
   if (!hostId) return false;
-  return remoteSessions.delete(String(hostId));
+  const key = String(hostId);
+  remoteSessionRuntime.delete(key);
+  remoteAccountSwitchInFlight.delete(key);
+  for (const [swapId, item] of pendingRemoteAccountSwaps.entries()) {
+    if (item?.hostId === key) pendingRemoteAccountSwaps.delete(swapId);
+  }
+  return remoteSessions.delete(key);
 }
 
 function getRemoteSession(hostId) {
   if (!hostId) return null;
   return remoteSessions.get(String(hostId)) || null;
+}
+
+function getRemoteManagerForHost(hostId) {
+  if (!hostId) return null;
+  return remoteSessionRuntime.get(String(hostId))?.manager || null;
+}
+
+function getRemoteEntryForHost(hostId) {
+  if (!hostId) return null;
+  const rt = remoteSessionRuntime.get(String(hostId));
+  if (rt?.manager?.hosts && typeof rt.manager.hosts.get === 'function') {
+    const live = rt.manager.hosts.get(String(hostId));
+    if (live) return live;
+  }
+  return rt?.entry || null;
+}
+
+function parseRemoteAccountSwitchError(err) {
+  const raw = String(err?.message || err || '').trim();
+  const agyMatch = raw.match(/HAKIMI_REMOTE_AGY_CLI_RUNNING:(\d+)/);
+  if (agyMatch) {
+    return {
+      code: 'REMOTE_AGY_CLI_RUNNING',
+      recoverableReattach: true,
+      message: `检测到远端主机正在运行 agy CLI（PID: ${agyMatch[1]}），请先在远端退出 agy 后再切换账号`,
+    };
+  }
+  const writeMatch = raw.match(/HAKIMI_REMOTE_SWAP_WRITE_FAILED:([^\r\n]+)/);
+  if (writeMatch) {
+    return {
+      code: 'REMOTE_SWAP_WRITE_FAILED',
+      recoverableReattach: false,
+      message: `写入远端凭据文件失败（${writeMatch[1].trim().slice(0, 120)}），请检查远端磁盘空间与权限后重试`,
+    };
+  }
+  if (err?.code === 'CANCELLED' && err?.userCancelled) {
+    return {
+      code: 'CANCELLED',
+      recoverableReattach: false,
+      message: '已取消 SSH 认证，远端账号切换未完成',
+    };
+  }
+  const cleaned = raw.replace(/[\r\n]+/g, ' ').slice(0, 180);
+  return {
+    code: String(err?.code || 'REMOTE_SWITCH_FAILED'),
+    recoverableReattach: false,
+    message: cleaned || '重启远端服务并切换账号失败',
+  };
+}
+
+function resolveRemoteSwitchErrorDetail(err, label) {
+  const parsed = parseRemoteAccountSwitchError(err);
+  if (parsed.code === 'REMOTE_AGY_CLI_RUNNING' || parsed.code === 'REMOTE_SWAP_WRITE_FAILED' || parsed.code === 'CANCELLED') {
+    return parsed.message;
+  }
+  try {
+    const sshErrorText = require('./remote/sshErrorText');
+    if (sshErrorText && typeof sshErrorText.userMessage === 'function' && err && typeof err === 'object' && err.code) {
+      return sshErrorText.userMessage(err, label);
+    }
+  } catch {}
+  return parsed.message;
+}
+
+function prepareRemoteHostAccountSwitch(options = {}) {
+  const hostId = String(options.hostId || '').trim();
+  if (!hostId) {
+    return { ok: false, error: '未识别当前 SSH 远端主机' };
+  }
+  if (remoteAccountSwitchInFlight.has(hostId)) {
+    return { ok: false, error: '正在切换该远端主机账号，请稍候…' };
+  }
+
+  const manager = options.manager || getRemoteManagerForHost(hostId);
+  const entry = options.entry || getRemoteEntryForHost(hostId);
+  const sessionInfo = getRemoteSession(hostId);
+  if (!manager || !entry || entry.disposed) {
+    return { ok: false, error: '远端 SSH 会话尚未就绪或已关闭，请重新连接后再试' };
+  }
+  if (entry.attempt || entry.stopPhase) {
+    return { ok: false, error: '远端 SSH 连接正在变更中，请稍候重试' };
+  }
+  const liveDiscovery = entry.session?.discovery || null;
+  const pid = Number(liveDiscovery?.pid || sessionInfo?.pid || 0);
+  const version = String(liveDiscovery?.lsVersion || sessionInfo?.lsVersion || '').trim();
+  if (!entry.session || !entry.connection || !Number.isInteger(pid) || pid < 1 || !version) {
+    return { ok: false, error: '当前未连接到远端语言服务，请等待连接完成后重试' };
+  }
+
+  let staged;
+  try {
+    staged = stagePendingRemoteAccountSwap({
+      hostId,
+      label: entry.label || hostId,
+      tokenJsonB64: options.tokenJsonB64,
+      tokenFingerprint: options.tokenFingerprint,
+      targetId: options.targetProfile?.id || '',
+      targetEmail: options.targetProfile?.email || '',
+    });
+  } catch (err) {
+    return { ok: false, error: err?.message || '准备远端账号切换任务失败' };
+  }
+
+  const server = { version, pid };
+  const targetProfile = options.targetProfile || null;
+  const win = options.win || null;
+  const swapId = staged.swapId;
+  remoteAccountSwitchInFlight.add(hostId);
+
+  const runRestart = async () => {
+    try {
+      if (typeof options.onBeforeRestart === 'function') {
+        try { await options.onBeforeRestart({ hostId, entry, targetProfile }); } catch {}
+      }
+
+      const old = entry.connection;
+      entry.connection = undefined;
+      entry.session = undefined;
+      if (old) {
+        const disposing = old.dispose?.();
+        if (disposing && typeof manager.trackDisposal === 'function') {
+          manager.trackDisposal(disposing);
+        }
+      }
+      if (typeof manager.showPage === 'function') {
+        manager.showPage(entry, { state: 'restarting' });
+      }
+
+      const displace = { kind: 'replace', server, hakimiSwapId: swapId };
+      let canPrompt = true;
+      try {
+        const sshAskpass = require('./remote/sshAskpass');
+        if (sshAskpass && typeof sshAskpass.canPrompt === 'function') {
+          canPrompt = Boolean(sshAskpass.canPrompt());
+        }
+      } catch {}
+
+      let newSession = null;
+      if (typeof manager.connectOnce === 'function') {
+        const promptParents = canPrompt && win && !win.isDestroyed?.() ? [win] : undefined;
+        if (promptParents && manager.watchedParents && manager.closingWindows && !manager.watchedParents.has(win)) {
+          manager.watchedParents.add(win);
+          win.once?.('close', () => manager.closingWindows.add(win));
+        }
+        newSession = await manager.connectOnce(entry, false, promptParents, displace);
+      } else if (typeof manager.connectEntry === 'function') {
+        newSession = await manager.connectEntry(entry, {
+          promptParent: win && !win.isDestroyed?.() ? win : undefined,
+          displace,
+        });
+      } else if (typeof manager.restartServer === 'function') {
+        await manager.restartServer(entry, server, win);
+        newSession = entry.session || null;
+      } else {
+        throw new Error('当前版本 RemoteManager 缺少重启连接接口');
+      }
+
+      const swapWasConsumed = !pendingRemoteAccountSwaps.has(swapId);
+      const newPid = Number(newSession?.discovery?.pid || entry.session?.discovery?.pid || 0);
+      if (!swapWasConsumed || (newPid > 0 && newPid === pid)) {
+        const errMsg = '远端语言服务未完成重启，账号未切换，请重试';
+        recordRemoteSwitchResult(hostId, {
+          ok: false,
+          label: entry.label || hostId,
+          code: 'REMOTE_SERVER_NOT_REPLACED',
+          error: errMsg,
+        });
+        return { ok: false, code: 'REMOTE_SERVER_NOT_REPLACED', error: errMsg };
+      }
+
+      recordRemoteSwitchResult(hostId, {
+        ok: true,
+        label: entry.label || hostId,
+        switchedTo: targetProfile,
+      });
+      if (typeof options.onSuccess === 'function') {
+        try { await options.onSuccess({ hostId, entry, targetProfile, newSession }); } catch {}
+      }
+      if (typeof manager.afterConnect === 'function') {
+        void manager.afterConnect(entry);
+      }
+      return { ok: true, hostId, label: entry.label || hostId, switchedTo: targetProfile, newPid };
+    } catch (err) {
+      cancelPendingRemoteAccountSwap(swapId);
+      let remoteErr = err;
+      try {
+        const sshConn = require('./remote/sshConnection');
+        if (sshConn && typeof sshConn.toRemoteError === 'function') {
+          remoteErr = sshConn.toRemoteError(err);
+        }
+      } catch {}
+      if (entry.disposed || (remoteErr?.code === 'CANCELLED' && !remoteErr?.userCancelled)) {
+        return { ok: false, cancelled: true };
+      }
+      const parsed = parseRemoteAccountSwitchError(remoteErr);
+      const detail = resolveRemoteSwitchErrorDetail(remoteErr, entry.label || hostId);
+      recordRemoteSwitchResult(hostId, {
+        ok: false,
+        label: entry.label || hostId,
+        code: parsed.code,
+        error: detail,
+      });
+      if (parsed.recoverableReattach && typeof manager.reconnect === 'function' && win && !win.isDestroyed?.()) {
+        try {
+          await manager.reconnect(entry.hostId, entry.label, entry.configFile, win);
+        } catch {}
+      } else if (typeof manager.showPage === 'function') {
+        manager.showPage(entry, {
+          state: 'disconnected',
+          detail,
+        });
+      }
+      return { ok: false, code: parsed.code, error: detail };
+    } finally {
+      cancelPendingRemoteAccountSwap(swapId);
+      remoteAccountSwitchInFlight.delete(hostId);
+    }
+  };
+
+  return {
+    ok: true,
+    supported: true,
+    remoteSwitching: true,
+    hostId,
+    hostLabel: entry.label || hostId,
+    targetProfile,
+    swapId,
+    runRestart,
+  };
 }
 
 function getRemoteBackendForSender(sender) {
@@ -955,11 +1409,22 @@ module.exports = {
   patchElfBuffer,
   patchElfBinaryFile,
   getRemotePythonPatcherSource,
+  buildRemoteAccountSwapHookShell,
   buildRemoteBootstrapHookShell,
   decorateBootstrapScript,
+  stagePendingRemoteAccountSwap,
+  consumePendingRemoteAccountSwap,
+  cancelPendingRemoteAccountSwap,
+  isRemoteAccountSwitchInFlight,
+  recordRemoteSwitchResult,
+  readRemoteSwitchResult,
+  parseRemoteAccountSwitchError,
+  prepareRemoteHostAccountSwitch,
   recordRemoteSession,
   forgetRemoteSession,
   getRemoteSession,
+  getRemoteManagerForHost,
+  getRemoteEntryForHost,
   getRemoteBackendForSender,
   getRemoteBackendForWindow,
   createRemoteSessionRequester,

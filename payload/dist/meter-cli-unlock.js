@@ -3,7 +3,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 const {
   getStateDir,
   assertNotOfficialAntigravityApp,
@@ -45,6 +45,31 @@ function isSupportedCliExecutable(filePath) {
     if (fd !== null) {
       try { fs.closeSync(fd); } catch {}
     }
+  }
+}
+
+// Homebrew casks expose an agy shell wrapper instead of linking the binary directly.
+// Parse only the known, bounded wrapper format; never run or source shell code.
+function resolveHomebrewAgyWrapper(wrapperPath) {
+  const wrapperDir = path.dirname(wrapperPath);
+  const versionDir = path.dirname(wrapperDir);
+  const caskDir = path.dirname(versionDir);
+  if (path.basename(wrapperPath) !== 'agy' ||
+      path.basename(wrapperDir) !== '.homebrew-command-wrappers' ||
+      path.basename(caskDir) !== 'antigravity-cli' ||
+      path.basename(path.dirname(caskDir)) !== 'Caskroom') return null;
+  try {
+    const stat = fs.statSync(wrapperPath);
+    if (!stat.isFile() || stat.size > 4096) return null;
+    const source = fs.readFileSync(wrapperPath, 'utf8').replace(/\r\n/g, '\n').trim();
+    const match = /^#!\/bin\/(?:bash|sh)\n(?:AGY_CLI_DISABLE_AUTO_UPDATE=(?:"true"|'true'|true)[ \t]+)?exec[ \t]+(?:"([^"$`\\\r\n]+)"|'([^'\r\n]+)')[ \t]+"\$@"[ \t]*$/.exec(source);
+    if (!match) return null;
+    const target = match[1] || match[2];
+    if (!path.isAbsolute(target) || path.basename(target) !== 'antigravity' ||
+        fs.realpathSync(path.dirname(target)) !== versionDir) return null;
+    return fs.realpathSync(target);
+  } catch {
+    return null;
   }
 }
 
@@ -110,6 +135,7 @@ function detectAgyCliBinary(options = {}) {
     } catch {
       continue;
     }
+    resolvedReal = resolveHomebrewAgyWrapper(resolvedReal) || resolvedReal;
 
     if (isOfficialAntigravityPath(resolvedReal)) {
       if (!options.binaryPath) continue;
@@ -316,8 +342,31 @@ function getCliBackupDir(options = {}) {
   return dir;
 }
 
+function normalizeCodeSignIdentifier(rawIdentifier, fallbackIdentifier = null) {
+  const trimmed = String(rawIdentifier || '').trim();
+  if (!trimmed) return fallbackIdentifier || null;
+  const stripped = trimmed.replace(/-[0-9a-fA-F]{40}$/, '');
+  return stripped || fallbackIdentifier || null;
+}
+
+function extractCodeSignIdentifier(targetPath, fallbackIdentifier = null, spawnImpl = spawnSync) {
+  try {
+    const r = spawnImpl('codesign', ['-dv', targetPath], { encoding: 'utf8' });
+    const out = `${r?.stdout || ''}\n${r?.stderr || ''}`;
+    const m = out.match(/^Identifier=(.+)$/m);
+    if (m && m[1]) {
+      return normalizeCodeSignIdentifier(m[1], fallbackIdentifier);
+    }
+  } catch {}
+  return fallbackIdentifier || null;
+}
+
 function atomicWriteCliBinary(targetPath, dataBuf, options = {}) {
   assertNotOfficialAntigravityApp(targetPath, 'write agy CLI binary');
+  const shouldSign = options.codesign === true && options.skipCodesign !== true && process.platform === 'darwin';
+  const signId = shouldSign
+    ? extractCodeSignIdentifier(targetPath, path.basename(targetPath), options.spawnSync || spawnSync)
+    : null;
   const stat = fs.statSync(targetPath);
   const tmpPath = `${targetPath}.hakimi_cli_tmp_${process.pid}`;
   try {
@@ -326,8 +375,11 @@ function atomicWriteCliBinary(targetPath, dataBuf, options = {}) {
     fs.renameSync(tmpPath, targetPath);
 
     let signed = false;
-    if (options.codesign === true && options.skipCodesign !== true && process.platform === 'darwin') {
-      execFileSync('codesign', ['--force', '--sign', '-', '--options', 'runtime', targetPath], { stdio: 'pipe' });
+    if (shouldSign) {
+      const signArgs = ['--force', '--sign', '-'];
+      if (signId) signArgs.push('--identifier', signId);
+      signArgs.push('--options', 'runtime', targetPath);
+      execFileSync('codesign', signArgs, { stdio: 'pipe' });
       execFileSync('codesign', ['--verify', '--strict', targetPath], { stdio: 'pipe' });
       signed = true;
     }
@@ -485,6 +537,8 @@ function applyAgyCliUnlock(options = {}) {
 
 module.exports = {
   FUNC_REGION,
+  normalizeCodeSignIdentifier,
+  extractCodeSignIdentifier,
   detectAgyCliBinary,
   analyzeAgyCli,
   applyAgyCliUnlock,

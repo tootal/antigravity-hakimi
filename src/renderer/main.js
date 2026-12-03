@@ -166,6 +166,7 @@
         void refreshCliUnlockDisplay();
         if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
         if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
+        if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } else {
@@ -259,7 +260,12 @@
   /* @INSERT_DROPDOWN_MODULE */
   /* @INSERT_MODEL_SWITCHER_MODULE */
   /* @INSERT_MODEL_QUOTA_MODULE */
+  /* @INSERT_QUOTA_CYCLE_MODULE */
   /* @INSERT_ACCOUNT_SWITCHER_MODULE */
+  /* @INSERT_MESSAGE_FORK_MODULE */
+  /* @INSERT_CODE_BLOCK_RUNNER_MODULE */
+  /* @INSERT_MODEL_VISIBILITY_MODULE */
+  /* @INSERT_CONVERSATION_ACTIONS_MODULE */
 
   function renderPlanDetail(ps) {
     if (!ps) return;
@@ -751,6 +757,7 @@
       void refreshCliUnlockDisplay();
       if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
       if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
+      if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
       if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
     }
     positionFloatingPanels();
@@ -1076,6 +1083,13 @@
         state.quotaSynced = true;
         quotaUpdated = true;
       }
+      if (payload.quotaCycleSummary !== undefined) {
+        ANTIGRAVITY_TOKEN_DATA.quotaCycleSummary = payload.quotaCycleSummary;
+        if (typeof renderQuotaCycleCard === 'function') {
+          renderQuotaCycleCard(payload.quotaCycleSummary);
+        }
+        quotaUpdated = true;
+      }
       if (quotaUpdated) renderModelQuota(true);
     }
 
@@ -1164,9 +1178,34 @@
     }
 
     if (payload.planStatus) {
+      const prevPlanEmail = ANTIGRAVITY_TOKEN_DATA.planStatus?.email || '';
+      const prevPlanTier = ANTIGRAVITY_TOKEN_DATA.planStatus?.tierName || '';
+      const prevPlanFallback = Boolean(ANTIGRAVITY_TOKEN_DATA.planStatus?.isArchiveFallback);
       ANTIGRAVITY_TOKEN_DATA.planStatus = payload.planStatus;
       ANTIGRAVITY_TOKEN_DATA.rawPlanStatus = payload.rawPlanStatus || payload.planStatus;
       renderPlanDetail(payload.planStatus);
+      const nextPlanEmail = payload.planStatus?.email || '';
+      const nextPlanTier = payload.planStatus?.tierName || '';
+      const nextPlanFallback = Boolean(payload.planStatus?.isArchiveFallback);
+      if (
+        !nextPlanFallback &&
+        (nextPlanEmail !== prevPlanEmail || nextPlanTier !== prevPlanTier || prevPlanFallback) &&
+        typeof refreshAccountsStatus === 'function' &&
+        typeof accountsState !== 'undefined' &&
+        accountsState &&
+        accountsState.supported !== false
+      ) {
+        const activeEmailNorm = String(accountsState.activeEmail || '').trim().toLowerCase();
+        const nextEmailNorm = String(nextPlanEmail || '').trim().toLowerCase();
+        if (
+          (nextEmailNorm && nextEmailNorm !== activeEmailNorm) ||
+          (accountsState.scope === 'ssh' && (nextEmailNorm !== activeEmailNorm || accountsState.remoteStatusKnown === false)) ||
+          accountsState.keychainLiveMismatch === true ||
+          (typeof accountsPopoverOpen !== 'undefined' && accountsPopoverOpen)
+        ) {
+          void refreshAccountsStatus({ silent: true });
+        }
+      }
     }
 
     // 重新汇总卡片统计与顶栏
@@ -1295,8 +1334,23 @@
         if (savedLang && ['zh-CN', 'zh-TW', 'en'].includes(savedLang) && savedLang !== currentPanelLanguage) {
           await applyPanelLanguage(savedLang, { persist: false });
         }
+        const savedUpgradeNotice = settingsRes.uiPreferences?.officialOnlyUpgradeNotice;
+        if (typeof savedUpgradeNotice === 'boolean' && savedUpgradeNotice !== officialOnlyUpgradeNotice &&
+            !btnHakimiUpgradeOfficialOnly?.disabled) {
+          officialOnlyUpgradeNotice = savedUpgradeNotice;
+          renderHakimiUpgradeState();
+        }
         if (hydrateModelQuotaPrefs(settingsRes.uiPreferences)) {
           renderModelQuota(true);
+        }
+        if (typeof hydrateHiddenModelsPrefs === 'function') {
+          hydrateHiddenModelsPrefs(settingsRes.uiPreferences);
+        }
+        if (typeof hydrateConvActionPrefs === 'function') {
+          hydrateConvActionPrefs(settingsRes.uiPreferences);
+        }
+        if (typeof hydrateQuotaLocalSharePref === 'function') {
+          hydrateQuotaLocalSharePref(settingsRes.uiPreferences);
         }
       } else {
         try {
@@ -1314,7 +1368,10 @@
             ...(settingsRes.uiPreferences || {}),
             quotaShow5h: show5hQuota,
             quotaMinimized: userMinimized,
-            quotaDisplayMode
+            quotaDisplayMode,
+            hiddenModels: typeof getHiddenModelsList === 'function' ? getHiddenModelsList() : [],
+            ...(typeof getConvActionPrefs === 'function' ? getConvActionPrefs() : {}),
+            quotaLocalShareEnabled: typeof isQuotaLocalShareEnabled === 'function' ? isQuotaLocalShareEnabled() : false
           }
         };
       }
@@ -2039,6 +2096,7 @@
         reportedFinalCallOutputs: state.reportedFinalCallOutputs || new Map()
       });
       toggle(false); hideContextTooltip(); hideTopbarActionTooltip(true); render();
+      if (typeof onMessageForkRouteChange === 'function') onMessageForkRouteChange(id);
       if (!state.quotaSynced || Date.now() - lastHistorySync >= HISTORY_RESUME_STALE_MS) {
         void syncTokenHistoryFromHost(false);
       }
@@ -2145,12 +2203,39 @@
       renderHakimiIconState(st);
     },
     triggerSessionCompactForTest: (src) => triggerSessionCompact(src),
+    syncMessageForkButtonsForTest: () => syncMessageForkButtons(),
+    triggerMessageForkForTest: (id, opts) => triggerMessageFork(id, opts),
+    openMessageForkMenuForTest: (btn) => openMessageForkMenu(btn),
+    closeMessageForkMenuForTest: () => closeMessageForkMenu(),
+    syncCodeBlockRunButtonsForTest: () => syncCodeBlockRunButtons(),
+    detectCodeBlockLanguageForTest: (preEl, wrapperEl) => detectCodeBlockLanguage(preEl, wrapperEl),
+    extractCodeBlockTextForTest: (preEl) => extractCodeBlockText(preEl),
+    getHiddenModelsForTest: () => getHiddenModelsList(),
+    setHiddenModelsForTest: (list) => setHiddenModelsList(list),
+    toggleHiddenModelForTest: (key) => toggleHiddenModel(key),
+    showAllHiddenModelsForTest: () => showAllHiddenModels(),
+    syncModelVisibilityForTest: () => syncModelVisibilityPanels(),
+    getModelVisibilityStateForTest: () => getModelVisibilityStateSnapshot(),
+    setModelVisibilityEditModeForTest: (enabled) => setModelVisibilityEditMode(enabled),
+    getConvActionPrefsForTest: () => getConvActionPrefs(),
+    setConvActionPrefsForTest: (patch) => setConvActionPrefs(patch),
+    syncConvActionButtonsForTest: () => syncConversationActionButtons(),
+    refreshSleepBlockerForTest: () => refreshSleepBlockerSettings(),
+    toggleSettingsCardForTest: (cardId, forceExpanded) => toggleSettingsCard(cardId, forceExpanded),
+    getSettingsCardsCollapsedStateForTest: () => getSettingsCardsCollapsedState(),
     getPanelLanguage: () => getPanelLanguage(),
     setPanelLanguage: (lang, opts) => applyPanelLanguage(lang, opts),
     renderModelQuotaForTest: (force = true) => renderModelQuota(force),
     toggleModelQuota5hForTest: () => toggleModelQuota5hState(),
     setModelQuotaMinimizedForTest: (val) => setModelQuotaMinimizedState(val),
     getModelQuotaStateForTest: () => getModelQuotaStateSnapshot(),
+    getQuotaCycleSnapshotForTest: () => getQuotaCycleSnapshotForTest(),
+    setQuotaLocalShareEnabledForTest: (enabled) => setQuotaLocalShareEnabled(enabled, true),
+    buildQuotaCycleReportForTest: () => buildQuotaCycleCopyText(),
+    copyQuotaCycleReportForTest: () => copyQuotaCycleReport(),
+    saveQuotaCycleConfigForTest: () => saveQuotaCycleConfigFromUI(),
+    resetQuotaCycleForTest: (groupKey = null) => triggerQuotaCycleReset(groupKey),
+    calibrateQuotaCycleForTest: (groupKey, extra) => triggerQuotaCycleCalibrate(groupKey, extra),
     inspectModelSwitcherForTest: () => inspectHostModelSwitcherState(),
     executeModelSwitchActionForTest: (actionId, opts) => executeModelSwitchAction(actionId, opts),
     getModelShortcutsForTest: () => sanitizeModelShortcutsConfig(modelShortcutsConfig),
@@ -2193,7 +2278,12 @@
       try { document.getElementById('ag-wco-spacer')?.remove?.(); } catch {}
       try { document.getElementById('ag-topbar-host-fix')?.remove?.(); } catch {}
       disposeModelQuota();
+      if (typeof disposeQuotaCycle === 'function') disposeQuotaCycle();
       if (typeof disposeAccountSwitcher === 'function') disposeAccountSwitcher();
+      if (typeof disposeMessageFork === 'function') disposeMessageFork();
+      if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
+      if (typeof disposeModelVisibility === 'function') disposeModelVisibility();
+      if (typeof disposeConversationActions === 'function') disposeConversationActions();
       try { if (typeof unsubscribeHakimiUpgradeChanged === 'function') unsubscribeHakimiUpgradeChanged(); } catch {}
       host.remove();
     }
@@ -2208,6 +2298,11 @@
   void restoreSettingsFromHost();
   if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true, consumeLastResult: true });
   render();
+  if (typeof initMessageFork === 'function') initMessageFork();
+  if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
+  if (typeof initModelVisibility === 'function') initModelVisibility();
+  if (typeof initConversationActions === 'function') initConversationActions();
+  if (typeof renderQuotaCycleSettingsUI === 'function') renderQuotaCycleSettingsUI();
   tick();
 })();
 

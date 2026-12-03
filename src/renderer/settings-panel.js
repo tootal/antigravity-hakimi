@@ -1,4 +1,236 @@
+  const networkCard = el('network-settings-card');
+  const networkEnabled = el('network-enabled');
+  const networkAddress = el('network-address');
+  const networkBadge = el('network-settings-badge');
+  const networkSave = el('network-save');
+  const networkRestart = el('network-restart');
+  const networkResult = el('network-result');
+  let savedNetworkSettings = null;
+  let networkSaving = false;
+  let networkRestarting = false;
+
+  function renderNetworkSettings() {
+    if (!networkCard) return;
+    networkCard.hidden = Boolean(getRemoteSshMeta());
+    if (!savedNetworkSettings) return;
+    const enabled = networkEnabled.getAttribute('aria-checked') === 'true';
+    const dirty = enabled !== savedNetworkSettings.enabled || networkAddress.value.trim() !== savedNetworkSettings.url;
+    const pending = savedNetworkSettings.restartRequired;
+    networkEnabled.disabled = networkSaving || networkRestarting;
+    networkAddress.disabled = networkSaving || networkRestarting || !enabled;
+    networkSave.disabled = networkSaving || networkRestarting || !dirty;
+    networkRestart.hidden = dirty || !pending;
+    networkRestart.disabled = networkSaving || networkRestarting || dirty || !pending;
+    let status = savedNetworkSettings.enabled ? 'on' : 'off';
+    if (pending) status = 'pending';
+    if (dirty) status = 'unsaved';
+    networkBadge.textContent = t(`network.${status}`);
+    networkBadge.className = `key-pill ${dirty || pending ? 'pill-warn' : savedNetworkSettings.enabled ? 'pill-ok' : 'pill-muted'}`;
+  }
+
+  function showNetworkResult(text) {
+    networkResult.textContent = text;
+    networkResult.hidden = false;
+  }
+
+  async function refreshNetworkSettings() {
+    if (!networkCard || getRemoteSshMeta()) return;
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.networkSettings : null;
+    if (typeof apiFn !== 'function') {
+      if (networkBadge) networkBadge.textContent = t('mod.readFail');
+      showNetworkResult(t('msg.noHostBridge'));
+      return;
+    }
+    try {
+      const res = await apiFn();
+      if (!res?.ok) throw new Error(res?.error || t('mod.readFail'));
+      savedNetworkSettings = res.data;
+      networkEnabled.setAttribute('aria-checked', String(res.data.enabled));
+      networkEnabled.dataset.checked = String(res.data.enabled);
+      networkAddress.value = res.data.url;
+      renderNetworkSettings();
+    } catch (error) {
+      networkBadge.textContent = t('mod.readFail');
+      showNetworkResult(error?.message || t('mod.readFail'));
+    }
+  }
+
+  networkEnabled?.addEventListener('click', () => {
+    const enabled = networkEnabled.getAttribute('aria-checked') !== 'true';
+    networkEnabled.setAttribute('aria-checked', String(enabled));
+    networkEnabled.dataset.checked = String(enabled);
+    renderNetworkSettings();
+  });
+  networkAddress?.addEventListener('input', renderNetworkSettings);
+  networkSave?.addEventListener('click', async () => {
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.networkSettings : null;
+    if (typeof apiFn !== 'function') {
+      showNetworkResult(t('msg.noHostBridge'));
+      return;
+    }
+    networkSaving = true;
+    renderNetworkSettings();
+    try {
+      const res = await apiFn({
+        enabled: networkEnabled.getAttribute('aria-checked') === 'true',
+        url: networkAddress.value
+      });
+      if (!res?.ok) throw new Error(res?.error || t('msg.saveFail'));
+      savedNetworkSettings = res.data;
+      networkAddress.value = res.data.url;
+      showNetworkResult(t(res.data.restartRequired ? 'network.savedPending' : 'network.saved'));
+    } catch (error) {
+      showNetworkResult(error?.message || t('msg.saveFail'));
+    } finally {
+      networkSaving = false;
+      renderNetworkSettings();
+    }
+  });
+  networkRestart?.addEventListener('click', async () => {
+    if (networkRestarting) return;
+    networkRestarting = true;
+    renderNetworkSettings();
+    try {
+      const res = await invokeRestartHostApi();
+      if (!res?.ok || res.supported === false) {
+        networkRestarting = false;
+        renderNetworkSettings();
+        showNetworkResult(res?.error || t('msg.noHostBridge'));
+      }
+    } catch (error) {
+      networkRestarting = false;
+      renderNetworkSettings();
+      showNetworkResult(error?.message || t('msg.noHostBridge'));
+    }
+  });
+  renderNetworkSettings();
+  void refreshNetworkSettings();
+
   // -------------------------------------------------------------
+  // 模块 1.2: 防休眠与熄屏策略（即时生效，无需重启）
+  // -------------------------------------------------------------
+  const sleepBlockerCard = el('sleep-blocker-card');
+  const sleepBlockerToggle = el('btn-toggle-keep-display-awake');
+  const sleepBlockerBadge = el('sleep-blocker-badge');
+  const sleepBlockerStatusNote = el('sleep-blocker-status-note');
+  let sleepBlockerState = {
+    keepDisplayAwake: false,
+    mode: 'prevent-app-suspension',
+    nativeKeepAwakeActive: false,
+    activeBlockerType: null,
+    patched: true,
+  };
+  let sleepBlockerLoaded = false;
+  let sleepBlockerSaving = false;
+  let sleepBlockerErrorText = '';
+
+  function renderSleepBlockerSettings() {
+    if (!sleepBlockerCard) return;
+    const isRemote = Boolean(getRemoteSshMeta());
+    sleepBlockerCard.hidden = isRemote;
+    if (isRemote) return;
+
+    const keepDisplayAwake = Boolean(sleepBlockerState.keepDisplayAwake);
+    if (sleepBlockerToggle) {
+      sleepBlockerToggle.setAttribute('aria-checked', String(keepDisplayAwake));
+      sleepBlockerToggle.setAttribute('data-checked', String(keepDisplayAwake));
+      if (sleepBlockerToggle.dataset) sleepBlockerToggle.dataset.checked = String(keepDisplayAwake);
+      sleepBlockerToggle.disabled = sleepBlockerSaving || !sleepBlockerLoaded;
+    }
+    if (sleepBlockerBadge) {
+      if (sleepBlockerErrorText && !sleepBlockerLoaded) {
+        sleepBlockerBadge.textContent = t('mod.readFail');
+        sleepBlockerBadge.className = 'key-pill pill-muted';
+      } else if (keepDisplayAwake) {
+        sleepBlockerBadge.textContent = t('sleepBlocker.badgeKeepAwake');
+        sleepBlockerBadge.className = 'key-pill pill-warn';
+      } else {
+        sleepBlockerBadge.textContent = t('sleepBlocker.badgeAllowSleep');
+        sleepBlockerBadge.className = 'key-pill pill-ok';
+      }
+    }
+    if (sleepBlockerStatusNote) {
+      if (sleepBlockerErrorText) {
+        sleepBlockerStatusNote.textContent = sleepBlockerErrorText;
+      } else if (!sleepBlockerLoaded) {
+        sleepBlockerStatusNote.textContent = t('settings.common.reading');
+      } else if (sleepBlockerState.patched === false) {
+        sleepBlockerStatusNote.textContent = t('sleepBlocker.statusUnpatched');
+      } else if (sleepBlockerState.nativeKeepAwakeActive) {
+        sleepBlockerStatusNote.textContent = keepDisplayAwake
+          ? t('sleepBlocker.statusActiveKeep')
+          : t('sleepBlocker.statusActiveAllow');
+      } else {
+        sleepBlockerStatusNote.textContent = t('sleepBlocker.statusNativeOff');
+      }
+    }
+  }
+
+  async function refreshSleepBlockerSettings() {
+    if (!sleepBlockerCard) return;
+    if (getRemoteSshMeta()) {
+      renderSleepBlockerSettings();
+      return;
+    }
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.sleepBlockerSettings : null;
+    if (typeof apiFn !== 'function') {
+      sleepBlockerLoaded = false;
+      sleepBlockerErrorText = t('msg.noHostBridge');
+      renderSleepBlockerSettings();
+      return;
+    }
+    try {
+      const res = await apiFn();
+      if (!res?.ok || !res.data) throw new Error(res?.error || t('mod.readFail'));
+      sleepBlockerState = {
+        keepDisplayAwake: res.data.keepDisplayAwake === true,
+        mode: res.data.mode || (res.data.keepDisplayAwake ? 'prevent-display-sleep' : 'prevent-app-suspension'),
+        nativeKeepAwakeActive: res.data.nativeKeepAwakeActive === true,
+        activeBlockerType: res.data.activeBlockerType || null,
+        patched: res.data.patched !== false,
+      };
+      sleepBlockerLoaded = true;
+      sleepBlockerErrorText = '';
+      renderSleepBlockerSettings();
+    } catch (error) {
+      sleepBlockerErrorText = error?.message || t('mod.readFail');
+      renderSleepBlockerSettings();
+    }
+  }
+
+  sleepBlockerToggle?.addEventListener('click', async () => {
+    if (sleepBlockerSaving || !sleepBlockerLoaded) return;
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.sleepBlockerSettings : null;
+    if (typeof apiFn !== 'function') {
+      sleepBlockerErrorText = t('msg.noHostBridge');
+      renderSleepBlockerSettings();
+      return;
+    }
+    const nextKeepDisplayAwake = !sleepBlockerState.keepDisplayAwake;
+    sleepBlockerSaving = true;
+    sleepBlockerErrorText = '';
+    renderSleepBlockerSettings();
+    try {
+      const res = await apiFn({ keepDisplayAwake: nextKeepDisplayAwake });
+      if (!res?.ok || !res.data) throw new Error(res?.error || t('msg.saveFail'));
+      sleepBlockerState = {
+        keepDisplayAwake: res.data.keepDisplayAwake === true,
+        mode: res.data.mode || (res.data.keepDisplayAwake ? 'prevent-display-sleep' : 'prevent-app-suspension'),
+        nativeKeepAwakeActive: res.data.nativeKeepAwakeActive === true,
+        activeBlockerType: res.data.activeBlockerType || null,
+        patched: res.data.patched !== false,
+      };
+      sleepBlockerLoaded = true;
+    } catch (error) {
+      sleepBlockerErrorText = error?.message || t('msg.saveFail');
+    } finally {
+      sleepBlockerSaving = false;
+      renderSleepBlockerSettings();
+    }
+  });
+  renderSleepBlockerSettings();
+  void refreshSleepBlockerSettings();
+
   // -------------------------------------------------------------
   // 模块 1.5: 插件面板语言 (Context Meter) 与客户端语言 (Antigravity)
   // -------------------------------------------------------------
@@ -54,6 +286,8 @@
     setPanelLanguageInternal(nextLang);
     syncPanelLanguageButtons(nextLang);
     applyStaticPanelTranslations(shadow);
+    renderNetworkSettings();
+    try { renderSleepBlockerSettings(); } catch {}
 
     try {
       if (colorDrawerArrow && colorDrawerBody) {
@@ -77,6 +311,12 @@
     try { renderCliUnlockState(currentCliUnlockStatus); } catch {}
     try { renderHakimiUpgradeState(currentHakimiUpgradeState); } catch {}
     try { renderHakimiIconState(currentHakimiIconState); } catch {}
+    try { if (typeof syncMessageForkButtons === 'function') syncMessageForkButtons(); } catch {}
+    try { if (typeof syncCodeBlockRunButtons === 'function') syncCodeBlockRunButtons(); } catch {}
+    try { if (typeof syncModelVisibilityPanels === 'function') syncModelVisibilityPanels(); } catch {}
+    try { if (typeof renderConvActionSettingsUI === 'function') renderConvActionSettingsUI(); } catch {}
+    try { if (typeof renderQuotaCycleSettingsUI === 'function') renderQuotaCycleSettingsUI(); } catch {}
+    try { if (typeof renderQuotaCycleCard === 'function') renderQuotaCycleCard(); } catch {}
     try {
       if (typeof renderPlanDetail === 'function' && ANTIGRAVITY_TOKEN_DATA?.planStatus) {
         renderPlanDetail(ANTIGRAVITY_TOKEN_DATA.planStatus);
@@ -90,6 +330,7 @@
         void refreshCliUnlockDisplay();
         void refreshHakimiUpgradeStatus();
         void refreshHakimiIconStatus();
+        void refreshSleepBlockerSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } catch {}
@@ -484,6 +725,7 @@
   const hakimiUpgradeDiag = el('hakimi-upgrade-diag');
   const hakimiUpgradeDiagTitle = el('hakimi-upgrade-diag-title');
   const hakimiUpgradeDiagBody = el('hakimi-upgrade-diag-body');
+  const btnHakimiUpgradeOfficialOnly = el('btn-hakimi-upgrade-official-only');
   const btnHakimiUpgradeInstall = el('btn-hakimi-upgrade-install');
   const btnHakimiUpgradeSync = el('btn-hakimi-upgrade-sync');
   const btnHakimiUpgradeForceMain = el('btn-hakimi-upgrade-force-main');
@@ -496,6 +738,7 @@
   const btnModalUpgradeCancel = el('btn-modal-upgrade-cancel');
   const btnModalUpgradeConfirm = el('btn-modal-upgrade-confirm');
 
+  let officialOnlyUpgradeNotice = window.__AGContextMeterSettings?.uiPreferences?.officialOnlyUpgradeNotice === true;
   let currentHakimiUpgradeState = null;
   let isHakimiUpgradeSyncBusy = false;
   let isHakimiUpgradeInstallBusy = false;
@@ -546,9 +789,15 @@
     const status = st?.status || 'idle';
     const isReady = Boolean(st && st.ok && st.supported !== false && status === 'ready' && st.staged);
 
-    // 严格「仅成功才提示」：顶栏按钮只在沙盒试构建与验签全绿（ready）时出现
+    if (btnHakimiUpgradeOfficialOnly) {
+      const checked = String(officialOnlyUpgradeNotice);
+      btnHakimiUpgradeOfficialOnly.setAttribute('aria-checked', checked);
+      btnHakimiUpgradeOfficialOnly.setAttribute('data-checked', checked);
+    }
+
     if (btnTopbarUpgrade) {
-      btnTopbarUpgrade.hidden = !isReady;
+      const showNotice = isReady && (!officialOnlyUpgradeNotice || st.staged.antigravityChanged === true);
+      btnTopbarUpgrade.hidden = !showNotice;
       if (prevTopbarHidden !== btnTopbarUpgrade.hidden) {
         updateResponsiveLayout();
       }
@@ -776,6 +1025,22 @@
   });
   btnTopbarUpgrade?.addEventListener('blur', () => {
     hideTopbarActionTooltip(false);
+  });
+  btnHakimiUpgradeOfficialOnly?.addEventListener('click', async () => {
+    const previous = officialOnlyUpgradeNotice;
+    officialOnlyUpgradeNotice = !previous;
+    userActionSeq++;
+    btnHakimiUpgradeOfficialOnly.disabled = true;
+    renderHakimiUpgradeState();
+
+    const res = await saveSettingsPayloadBridge({ uiPreferences: { officialOnlyUpgradeNotice } })
+      .catch((err) => ({ ok: false, error: err?.message }));
+    if (!res?.ok) {
+      officialOnlyUpgradeNotice = previous;
+      renderHakimiUpgradeState();
+      showHakimiUpgradeResult(false, res?.error || t('msg.saveFail'));
+    }
+    btnHakimiUpgradeOfficialOnly.disabled = false;
   });
   btnHakimiUpgradeInstall?.addEventListener('click', openHakimiUpgradeModal);
   btnHakimiUpgradeSync?.addEventListener('click', () => {
@@ -1260,12 +1525,72 @@
     });
   }
 
+  // 紧凑配置卡片折叠展开管理（默认全部折叠为单行标题+徽章，点击展开）
+  const SETTINGS_COLLAPSIBLE_CARDS = [
+    { cardId: 'hakimi-upgrade-card', toggleId: 'btn-collapse-hakimi-upgrade', bodyId: 'hakimi-upgrade-body' },
+    { cardId: 'sleep-blocker-card', toggleId: 'btn-collapse-sleep-blocker', bodyId: 'sleep-blocker-body' },
+    { cardId: 'network-settings-card', toggleId: 'btn-collapse-network-settings', bodyId: 'network-settings-body' },
+    { cardId: 'client-lang-card', toggleId: 'btn-collapse-client-lang', bodyId: 'client-lang-body' },
+    { cardId: 'cli-unlock-card', toggleId: 'btn-collapse-cli-unlock', bodyId: 'cli-unlock-body' },
+    { cardId: 'accounts-settings-card', toggleId: 'btn-collapse-accounts-settings', bodyId: 'accounts-settings-body' },
+    { cardId: 'hakimi-icon-card', toggleId: 'btn-collapse-hakimi-icon', bodyId: 'hakimi-icon-body' },
+    { cardId: 'conv-actions-card', toggleId: 'btn-collapse-conv-actions', bodyId: 'conv-actions-body' },
+    { cardId: 'quota-share-settings-card', toggleId: 'btn-collapse-quota-share', bodyId: 'quota-share-settings-body' },
+  ];
+
+  function setSettingsCardCollapsed(cardId, collapsed) {
+    const entry = SETTINGS_COLLAPSIBLE_CARDS.find((c) => c.cardId === cardId);
+    if (!entry) return false;
+    const cardEl = el(entry.cardId);
+    const toggleEl = el(entry.toggleId);
+    const bodyEl = el(entry.bodyId);
+    const nextCollapsed = Boolean(collapsed);
+    if (cardEl) {
+      cardEl.setAttribute('data-collapsed', String(nextCollapsed));
+      if (cardEl.dataset) cardEl.dataset.collapsed = String(nextCollapsed);
+    }
+    if (toggleEl) {
+      toggleEl.setAttribute('aria-expanded', String(!nextCollapsed));
+    }
+    if (bodyEl) {
+      bodyEl.hidden = nextCollapsed;
+    }
+    return !nextCollapsed;
+  }
+
+  function toggleSettingsCard(cardId, forceExpanded) {
+    const entry = SETTINGS_COLLAPSIBLE_CARDS.find((c) => c.cardId === cardId);
+    if (!entry) return false;
+    const bodyEl = el(entry.bodyId);
+    const curCollapsed = bodyEl ? Boolean(bodyEl.hidden) : true;
+    const nextCollapsed = typeof forceExpanded === 'boolean' ? !forceExpanded : !curCollapsed;
+    return setSettingsCardCollapsed(cardId, nextCollapsed);
+  }
+
+  function getSettingsCardsCollapsedState() {
+    const out = {};
+    for (const entry of SETTINGS_COLLAPSIBLE_CARDS) {
+      const bodyEl = el(entry.bodyId);
+      out[entry.cardId] = bodyEl ? Boolean(bodyEl.hidden) : true;
+    }
+    return out;
+  }
+
+  for (const entry of SETTINGS_COLLAPSIBLE_CARDS) {
+    setSettingsCardCollapsed(entry.cardId, true);
+    const toggleEl = el(entry.toggleId);
+    toggleEl?.addEventListener('click', () => {
+      toggleSettingsCard(entry.cardId);
+    });
+  }
+
   // 静默初始化检测各模块状态
   setTimeout(() => {
     void refreshModulesDisplay();
     void refreshCliUnlockDisplay();
     void refreshHakimiUpgradeStatus();
     void refreshHakimiIconStatus({ consumeLastResult: true });
+    void refreshSleepBlockerSettings();
   }, 500);
   setTimeout(() => {
     if (currentChineseEnabled) {

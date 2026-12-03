@@ -22,9 +22,10 @@ const fs = require('fs');
 const https = require('https');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawnSync } = require('child_process');
 
 const asarEngine = require('./asar-engine');
+const hakimiCodesign = require('./hakimi-codesign');
 const upgradeHelper = require('./hakimi-upgrade-helper');
 
 const DEFAULT_OFFICIAL_FEED_URL =
@@ -1130,6 +1131,14 @@ function extractEntitlements(targetPath, fallbackXml, execImpl = execFileSync) {
   return fallbackXml;
 }
 
+function normalizeCodeSignIdentifier(rawIdentifier, fallbackIdentifier = null) {
+  return hakimiCodesign.normalizeCodeSignIdentifier(rawIdentifier, fallbackIdentifier);
+}
+
+function extractCodeSignIdentifier(targetPath, fallbackIdentifier = null, spawnImpl = spawnSync) {
+  return hakimiCodesign.extractCodeSignIdentifier(targetPath, fallbackIdentifier, spawnImpl);
+}
+
 function cloneAppBundle(srcAppPath, destAppPath, execImpl = execFileSync) {
   asarEngine.assertNotOfficialAntigravityApp(destAppPath, '复制沙盒应用');
   fs.mkdirSync(path.dirname(destAppPath), { recursive: true });
@@ -1185,13 +1194,15 @@ function stageBuildHakimiApp(spec = {}, options = {}) {
     const stageAsar = path.join(stageAppPath, 'Contents', 'Resources', 'app.asar');
     const stagePlist = path.join(stageAppPath, 'Contents', 'Info.plist');
 
-    // Stage 2: Extract official entitlements before mutating binaries
+    // Stage 2: Extract official entitlements & signing identifier before mutating binaries
     currentStage = 'entitlements';
     const entAppPath = path.join(stageDir, 'app.entitlements');
     const entLsPath = path.join(stageDir, 'ls.entitlements');
+    let lsSignId = 'language_server';
     if (options.skipCodesign !== true && process.platform === 'darwin') {
       fs.writeFileSync(entAppPath, extractEntitlements(sourceAppPath, FALLBACK_APP_ENTITLEMENTS, execImpl), 'utf8');
       fs.writeFileSync(entLsPath, extractEntitlements(srcLs, FALLBACK_LS_ENTITLEMENTS, execImpl), 'utf8');
+      lsSignId = extractCodeSignIdentifier(srcLs, 'language_server', options.spawnSync || spawnSync);
     }
 
     // Stage 3: Region / Free-tier unlock patch on language_server
@@ -1281,21 +1292,40 @@ function stageBuildHakimiApp(spec = {}, options = {}) {
       fs.chmodSync(tmpInode, fs.statSync(mainExec).mode);
       fs.renameSync(tmpInode, mainExec);
     }
+    let signingResult = null;
     if (options.skipCodesign !== true && process.platform === 'darwin') {
-      execImpl(
-        '/usr/bin/codesign',
-        ['--force', '--sign', '-', '--options', 'runtime', '--entitlements', entLsPath, stageLs],
-        { stdio: 'pipe' }
+      const codesignMod =
+        options.codesignModule ||
+        (patcherRoot && fs.existsSync(path.join(patcherRoot, 'payload', 'dist', 'hakimi-codesign.js'))
+          ? require(path.join(patcherRoot, 'payload', 'dist', 'hakimi-codesign.js'))
+          : hakimiCodesign);
+      signingResult = codesignMod.signAndVerifyTargets(
+        {
+          stageAppPath,
+          entAppPath,
+          stageLsPath: stageLs,
+          entLsPath,
+          lsIdentifier: lsSignId,
+          signLs: true,
+          verifyLs: true,
+        },
+        {
+          execFileSync: execImpl,
+          spawnSync: options.spawnSync,
+          env: options.env,
+          requestedIdentity: spec.signingIdentity !== undefined ? spec.signingIdentity : options.signingIdentity,
+          forceAdhoc: Boolean(spec.forceAdhoc || options.forceAdhoc),
+          existingAppPath: targetInstalledAppPath,
+          allowCreate: false,
+          requirePersistentIfExisting: true,
+          allowOfficialForTest: options.allowOfficialForTest,
+          validIdentities: options.validIdentities,
+          existingSignature: options.existingSignature,
+          onStage: (stageName) => {
+            currentStage = stageName;
+          },
+        }
       );
-      // Outer app MUST NOT use --options runtime so Library Validation allows Google-signed Electron Framework
-      execImpl(
-        '/usr/bin/codesign',
-        ['--force', '--sign', '-', '--entitlements', entAppPath, stageAppPath],
-        { stdio: 'pipe' }
-      );
-      currentStage = 'verify';
-      execImpl('/usr/bin/codesign', ['--verify', '--strict', stageLs], { stdio: 'pipe' });
-      execImpl('/usr/bin/codesign', ['--verify', '--strict', stageAppPath], { stdio: 'pipe' });
     }
 
     // Clean ephemeral build helpers in stageDir (keep only 哈基米.app + optional staged clean zip)
@@ -1314,6 +1344,7 @@ function stageBuildHakimiApp(spec = {}, options = {}) {
       usingCustomIcon,
       inspect: packRes.inspect,
       buildMeta,
+      signing: signingResult,
     };
   } catch (err) {
     // Immediately clean failed staging directory to keep 0 wasted disk space
@@ -1617,6 +1648,8 @@ module.exports = {
   writeBuildMeta,
   updateInfoPlistIntegrity,
   extractEntitlements,
+  normalizeCodeSignIdentifier,
+  extractCodeSignIdentifier,
   cloneAppBundle,
   stageBuildHakimiApp,
   cleanupOrphanUpdaterArtifacts,

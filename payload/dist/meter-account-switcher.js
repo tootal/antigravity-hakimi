@@ -32,6 +32,9 @@ const {
   PROFILES_FILE_NAME,
   COLD_HELPER_FILE_NAME,
   COLD_LOG_FILE_NAME,
+  MENDEL_APP_STORAGE_KEYS,
+  ONBOARDING_APP_STORAGE_KEYS,
+  LEGACY_ONBOARDING_APP_STORAGE_KEYS,
   isSupportedPlatform,
   getDefaultUserDataDir,
   isOfficialAntigravityBundle,
@@ -42,7 +45,9 @@ const {
   sanitizeProfileId,
   sanitizeDisplayLabel,
   sanitizeTierName,
+  extractRawEmailHintFromSecret,
   extractEmailHintFromSecret,
+  extractIsGcpTosHintFromSecret,
   extractTierHintFromSecret,
   readOnboardingStateFromAppStorage,
   readJsonFileSafe,
@@ -58,6 +63,9 @@ const {
   cleanupAccountLocalResidue,
   executeColdAccountJob,
 } = coldHelper;
+
+const GO_KEYRING_B64_PREFIX = 'go-keyring-base64:';
+const SSH_HOST_ID_RE = /^[a-f0-9]{12}$/;
 
 function resolveStateDir(options = {}) {
   return options.stateDir ? path.resolve(options.stateDir) : getStateDir();
@@ -186,9 +194,11 @@ function getAccountsStatus(options = {}) {
     };
   }
 
-  let hintEmail = normalizeEmail(options.currentEmail);
+  const liveHintEmail = normalizeEmail(options.currentEmail);
+  let hintEmail = liveHintEmail;
   let hintTier = sanitizeTierName(options.currentTierName || '');
   let activeFingerprint = null;
+  let keychainLiveMismatch = false;
   let activeProfile = hasActiveToken && hintEmail
     ? findMatchingProfile(registry.profiles, { currentEmail: hintEmail })
     : null;
@@ -201,8 +211,14 @@ function getAccountsStatus(options = {}) {
         hasActiveToken = false;
       } else {
         activeFingerprint = computeTokenFingerprint(activeSecret);
-        if (!hintEmail) hintEmail = extractEmailHintFromSecret(activeSecret);
-        if (!hintTier) hintTier = extractTierHintFromSecret(activeSecret);
+        const secretEmail = extractEmailHintFromSecret(activeSecret);
+        const secretTier = extractTierHintFromSecret(activeSecret);
+        const emailMatchesHint = !secretEmail || !liveHintEmail || secretEmail === liveHintEmail;
+        if (!emailMatchesHint) {
+          keychainLiveMismatch = true;
+        }
+        hintEmail = secretEmail || liveHintEmail;
+        hintTier = emailMatchesHint ? (hintTier || secretTier) : secretTier;
         activeProfile = findMatchingProfile(registry.profiles, {
           activeFingerprint,
           currentEmail: hintEmail,
@@ -220,7 +236,12 @@ function getAccountsStatus(options = {}) {
 
   // Sync upgraded/more-specific live tier display name (e.g. Ultra 5x/20x) onto active saved profile
   const isMeaningfulTier = (v) => Boolean(v && v !== '未知' && v !== '未知套餐');
-  if (activeProfile && isMeaningfulTier(hintTier) && activeProfile.tierName !== hintTier) {
+  const tierSyncEmailMatched = Boolean(
+    activeProfile &&
+    !keychainLiveMismatch &&
+    (!activeProfile.email || !hintEmail || activeProfile.email === hintEmail)
+  );
+  if (tierSyncEmailMatched && isMeaningfulTier(hintTier) && activeProfile.tierName !== hintTier) {
     const idx = registry.profiles.findIndex((p) => p.id === activeProfile.id);
     if (idx >= 0) {
       registry.profiles[idx] = { ...registry.profiles[idx], tierName: hintTier };
@@ -267,6 +288,8 @@ function getAccountsStatus(options = {}) {
     activeTierName: sanitizeTierName(hintTier || activeProfile?.tierName || ''),
     activeProfileId: activeProfile ? activeProfile.id : null,
     currentUnsaved: Boolean(hasActiveToken && !activeProfile),
+    keychainLiveMismatch,
+    liveSessionEmail: keychainLiveMismatch ? liveHintEmail : null,
     agyCliRunning: agyCliPids.length > 0,
     agyCliPids,
     lastColdResult,
@@ -294,7 +317,10 @@ function saveCurrentAccount(payload = {}, options = {}) {
 
   try {
     const rawEmail = payload.email || payload.currentEmail || options.currentEmail || '';
-    const normEmail = normalizeEmail(rawEmail) || extractEmailHintFromSecret(activeSecret);
+    const secretEmail = extractEmailHintFromSecret(activeSecret);
+    const normMetaEmail = normalizeEmail(rawEmail);
+    const normEmail = secretEmail || normMetaEmail;
+    const metaMatchesSecret = !secretEmail || !normMetaEmail || secretEmail === normMetaEmail;
     const userDataDir = options.userDataDir
       ? path.resolve(options.userDataDir)
       : getDefaultUserDataDir(process.platform, process.env, options.homeDir || os.homedir());
@@ -303,9 +329,9 @@ function saveCurrentAccount(payload = {}, options = {}) {
       Boolean(currentOnboarding.username) &&
       (!normEmail || normalizeEmail(currentOnboarding.username) === normEmail);
     const entry = upsertProfileWithSecret(registry, kc, activeSecret, {
-      email: rawEmail,
+      email: metaMatchesSecret ? rawEmail : secretEmail,
       label: payload.label,
-      tierName: payload.tierName || payload.currentTierName || options.currentTierName || '',
+      tierName: metaMatchesSecret ? (payload.tierName || payload.currentTierName || options.currentTierName || '') : '',
       ...(onboardingMatches
         ? {
             onboardingUsername: currentOnboarding.username,
@@ -431,7 +457,7 @@ function startColdSwitchAccount(payload = {}, options = {}) {
   // Prevent no-op cold restart if already on target email
   const rawCurrentEmail = String(payload.currentEmail || options.currentEmail || '').trim();
   const currentEmail = normalizeEmail(rawCurrentEmail);
-  if (currentEmail && (targetProfile.email === currentEmail || targetProfile.id === currentEmail)) {
+  if (currentEmail && (targetProfile.email === currentEmail || (!targetProfile.email && targetProfile.id === currentEmail))) {
     return { ok: false, supported: true, error: '当前已经登录该账号' };
   }
 
@@ -560,7 +586,12 @@ function renameAccount(payload = {}, options = {}) {
     ok: true,
     supported: true,
     profile: registry.profiles[idx],
-    status: getAccountsStatus({ ...options, stateDir }),
+    status: getAccountsStatus({
+      ...options,
+      stateDir,
+      currentEmail: options.currentEmail ?? payload.currentEmail,
+      currentTierName: options.currentTierName ?? payload.currentTierName,
+    }),
   };
 }
 
@@ -596,8 +627,309 @@ function removeAccount(payload = {}, options = {}) {
     ok: true,
     supported: true,
     removedId: targetId,
-    status: getAccountsStatus({ ...options, stateDir }),
+    status: getAccountsStatus({
+      ...options,
+      stateDir,
+      currentEmail: options.currentEmail ?? payload.currentEmail,
+      currentTierName: options.currentTierName ?? payload.currentTierName,
+    }),
   };
+}
+
+/**
+ * Unwrap a macOS Keychain `go-keyring-base64:` or raw JSON StoredToken into
+ * portable UTF-8 JSON for Linux `fileTokenStorage` (`~/.gemini/jetski-standalone-oauth-token`).
+ */
+function unwrapStoredTokenJson(rawSecret) {
+  if (!rawSecret || typeof rawSecret !== 'string') {
+    return { ok: false, error: '目标账号凭据为空' };
+  }
+  let jsonText = rawSecret.trim();
+  if (jsonText.startsWith(GO_KEYRING_B64_PREFIX)) {
+    const b64 = jsonText.slice(GO_KEYRING_B64_PREFIX.length).trim();
+    if (!b64) {
+      return { ok: false, error: '目标账号钥匙串凭据内容损坏' };
+    }
+    try {
+      jsonText = Buffer.from(b64, 'base64').toString('utf8').trim();
+    } catch {
+      return { ok: false, error: '解码目标账号钥匙串凭据失败' };
+    }
+  }
+  if (!jsonText.startsWith('{')) {
+    return { ok: false, error: '目标账号凭据不是有效的 JSON 格式' };
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(jsonText);
+  } catch {
+    return { ok: false, error: '解析目标账号凭据 JSON 失败' };
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return { ok: false, error: '目标账号凭据格式无效' };
+  }
+  const hasPortableOAuth = Boolean(
+    (typeof parsed.token?.refresh_token === 'string' && parsed.token.refresh_token.trim()) ||
+    (typeof parsed.token?.access_token === 'string' && parsed.token.access_token.trim()) ||
+    (typeof parsed.refresh_token === 'string' && parsed.refresh_token.trim()) ||
+    (typeof parsed.access_token === 'string' && parsed.access_token.trim())
+  );
+  if (!hasPortableOAuth) {
+    return {
+      ok: false,
+      code: 'NON_PORTABLE_CREDENTIAL',
+      error: '该账号快照缺少可跨机迁移的 OAuth 凭据（例如仅限本机的企业 ADC 凭据），无法同步到 SSH 远端',
+    };
+  }
+  return {
+    ok: true,
+    jsonText,
+    tokenJsonB64: Buffer.from(jsonText, 'utf8').toString('base64'),
+    parsed,
+  };
+}
+
+/**
+ * Sync target account onboarding identity & clear cached Mendel flags inside
+ * `~/Library/Application Support/Antigravity/app_storage.ssh-<hostId>.json`
+ * so switching accounts on an SSH host never re-prompts the onboarding modal.
+ */
+function syncRemoteHostOnboardingStorage(hostId, onboardingTarget = null, options = {}) {
+  const cleanHostId = String(hostId || '').trim();
+  if (!SSH_HOST_ID_RE.test(cleanHostId)) {
+    return { ok: false, skipped: true, reason: 'invalid_host_id' };
+  }
+  const homeDir = options.homeDir ? path.resolve(options.homeDir) : os.homedir();
+  const userDataDir = options.userDataDir
+    ? path.resolve(options.userDataDir)
+    : getDefaultUserDataDir(process.platform, process.env, homeDir);
+  const hostStoragePath = path.join(userDataDir, `app_storage.ssh-${cleanHostId}.json`);
+
+  const readRes = readJsonFileSafe(hostStoragePath, {});
+  const data =
+    readRes.ok && readRes.data && typeof readRes.data === 'object' && !Array.isArray(readRes.data)
+      ? { ...readRes.data }
+      : {};
+
+  let dirty = !fs.existsSync(hostStoragePath);
+  const clearedKeys = [];
+  for (const key of [...MENDEL_APP_STORAGE_KEYS, ...LEGACY_ONBOARDING_APP_STORAGE_KEYS]) {
+    if (Object.prototype.hasOwnProperty.call(data, key)) {
+      delete data[key];
+      clearedKeys.push(key);
+      dirty = true;
+    }
+  }
+
+  const targetUsername = typeof onboardingTarget?.username === 'string' ? onboardingTarget.username.trim() : '';
+  const rawGcp = onboardingTarget?.isGcpTos;
+  const targetIsGcpTos = (rawGcp === true || rawGcp === 'true') ? 'true' : 'false';
+  let appliedOnboardingTarget = null;
+
+  if (targetUsername) {
+    if (data['agy.onboarding.lastLoginUsername'] !== targetUsername) {
+      data['agy.onboarding.lastLoginUsername'] = targetUsername;
+      dirty = true;
+    }
+    if (data['agy.onboarding.lastLoginIsGcpTos'] !== targetIsGcpTos) {
+      data['agy.onboarding.lastLoginIsGcpTos'] = targetIsGcpTos;
+      dirty = true;
+    }
+    appliedOnboardingTarget = { username: targetUsername, isGcpTos: targetIsGcpTos };
+  } else {
+    for (const key of ONBOARDING_APP_STORAGE_KEYS) {
+      if (Object.prototype.hasOwnProperty.call(data, key)) {
+        delete data[key];
+        clearedKeys.push(key);
+        dirty = true;
+      }
+    }
+  }
+
+  if (dirty) {
+    const writeRes = writeJsonFileAtomic(hostStoragePath, data, 0o600);
+    if (!writeRes.ok) {
+      return { ok: false, error: writeRes.error || '更新 SSH 主机存储失败', hostStoragePath };
+    }
+  }
+  return { ok: true, hostStoragePath, clearedKeys, appliedOnboardingTarget };
+}
+
+/**
+ * Build Remote SSH account switcher status using ONLY metadata-only local Vault
+ * existence probes (`security find-generic-password` WITHOUT `-w`) paired with
+ * the live remote host's active account identity.
+ */
+function getRemoteAccountsStatus(options = {}) {
+  const unsupported = ensureSupported(options);
+  if (unsupported) return unsupported;
+
+  const stateDir = resolveStateDir(options);
+  const kc = resolveKeychain(options);
+  const registry = loadProfilesRegistry({ stateDir });
+
+  const remoteHostId = String(options.remoteHostId || '').trim();
+  const remoteLabel = String(options.remoteLabel || remoteHostId || 'SSH').trim();
+  const remoteEmail = normalizeEmail(options.currentEmail || '');
+  const remoteTier = sanitizeTierName(options.currentTierName || '');
+  const remoteStatusKnown = options.remoteStatusKnown !== false;
+  const hasActiveToken = Boolean(options.remoteSignedIn === true || remoteEmail);
+
+  let activeProfile = hasActiveToken && remoteEmail
+    ? findMatchingProfile(registry.profiles, { currentEmail: remoteEmail })
+    : null;
+
+  const isMeaningfulTier = (v) => Boolean(v && v !== '未知' && v !== '未知套餐');
+  if (
+    activeProfile &&
+    remoteEmail &&
+    (!activeProfile.email || activeProfile.email === remoteEmail) &&
+    isMeaningfulTier(remoteTier) &&
+    activeProfile.tierName !== remoteTier
+  ) {
+    const idx = registry.profiles.findIndex((p) => p.id === activeProfile.id);
+    if (idx >= 0) {
+      registry.profiles[idx] = { ...registry.profiles[idx], tierName: remoteTier };
+      activeProfile = registry.profiles[idx];
+      try {
+        saveProfilesRegistry(registry, { stateDir });
+      } catch {}
+    }
+  }
+
+  // Metadata-only Vault existence check (ZERO `-w` plaintext reads!)
+  const profiles = registry.profiles.map((p) => {
+    let vaultPresent = false;
+    try {
+      vaultPresent = keychainHas(kc, VAULT_KEYCHAIN_SERVICE, p.id);
+    } catch {
+      vaultPresent = false;
+    }
+    const isActive = Boolean(activeProfile && activeProfile.id === p.id);
+    return {
+      ...p,
+      isActive,
+      vaultPresent,
+    };
+  });
+
+  return {
+    ok: true,
+    supported: true,
+    scope: 'ssh',
+    remoteHostId,
+    remoteLabel,
+    hasActiveToken,
+    remoteStatusKnown,
+    remoteSwitchInFlight: Boolean(options.remoteSwitchInFlight),
+    activeFingerprint: activeProfile?.tokenFingerprint || null,
+    activeEmail: remoteEmail || null,
+    activeTierName: sanitizeTierName(remoteTier || activeProfile?.tierName || ''),
+    activeProfileId: activeProfile ? activeProfile.id : null,
+    currentUnsaved: Boolean(hasActiveToken && !activeProfile),
+    keychainLiveMismatch: false,
+    liveSessionEmail: null,
+    agyCliRunning: false,
+    agyCliPids: [],
+    lastColdResult: options.lastColdResult || null,
+    profiles,
+  };
+}
+
+/**
+ * Validate & extract a locally saved macOS Keychain Vault snapshot for one-shot
+ * SSH push to a remote Linux host. Never touches local active slot ("gemini", "antigravity").
+ */
+function prepareRemoteSwitchAccountPayload(payload = {}, options = {}) {
+  const unsupported = ensureSupported(options);
+  if (unsupported) return unsupported;
+
+  const targetId = sanitizeProfileId(payload.targetId || payload.id);
+  if (!targetId) {
+    return { ok: false, supported: true, error: '未指定目标账号' };
+  }
+
+  const stateDir = resolveStateDir(options);
+  const kc = resolveKeychain(options);
+  const registry = loadProfilesRegistry({ stateDir });
+  const targetProfile = registry.profiles.find((p) => p.id === targetId);
+  if (!targetProfile) {
+    return { ok: false, supported: true, error: '未在本机已保存账号列表中找到目标快照' };
+  }
+
+  let targetSecret = null;
+  try {
+    targetSecret = kc.get(VAULT_KEYCHAIN_SERVICE, targetId);
+  } catch (err) {
+    return { ok: false, supported: true, error: err.message || '读取本机钥匙串目标凭据失败' };
+  }
+  if (!targetSecret) {
+    return { ok: false, supported: true, error: '本机钥匙串中未找到目标账号的备份凭据，请先在本地桌面窗口重新保存' };
+  }
+
+  const unwrapped = unwrapStoredTokenJson(targetSecret);
+  if (!unwrapped.ok) {
+    return {
+      ok: false,
+      supported: true,
+      ...(unwrapped.code ? { code: unwrapped.code } : {}),
+      error: unwrapped.error,
+    };
+  }
+
+  const targetSecretEmail = extractEmailHintFromSecret(targetSecret);
+  const expectedTargetEmail =
+    normalizeEmail(targetProfile.email) || (targetId.includes('@') ? normalizeEmail(targetId) : '');
+  if (targetSecretEmail && expectedTargetEmail && targetSecretEmail !== expectedTargetEmail) {
+    return {
+      ok: false,
+      supported: true,
+      code: 'VAULT_IDENTITY_MISMATCH',
+      targetId,
+      expectedEmail: expectedTargetEmail,
+      actualEmail: targetSecretEmail,
+      error: `目标账号快照 (${expectedTargetEmail}) 对应的钥匙串凭据实际属于 ${targetSecretEmail}，已中止切换以防串号。请在本地窗口删除该异常快照后重新保存`,
+    };
+  }
+
+  const effectiveTargetEmail = targetSecretEmail || expectedTargetEmail;
+  const currentRemoteEmail = normalizeEmail(payload.currentEmail || options.currentEmail || '');
+  if (currentRemoteEmail && effectiveTargetEmail && currentRemoteEmail === effectiveTargetEmail) {
+    return { ok: false, supported: true, error: '当前远端主机已经登录该账号' };
+  }
+
+  const targetOnboardingUsername =
+    targetProfile.onboardingUsername ||
+    extractRawEmailHintFromSecret(targetSecret) ||
+    targetProfile.email ||
+    '';
+  const targetOnboardingIsGcpTos =
+    targetProfile.onboardingIsGcpTos || extractIsGcpTosHintFromSecret(targetSecret);
+
+  return {
+    ok: true,
+    supported: true,
+    targetProfile,
+    tokenJsonB64: unwrapped.tokenJsonB64,
+    tokenFingerprint: computeTokenFingerprint(targetSecret),
+    onboardingTarget: targetOnboardingUsername
+      ? { username: targetOnboardingUsername, isGcpTos: targetOnboardingIsGcpTos }
+      : null,
+  };
+}
+
+function touchProfileLastUsed(targetId, options = {}) {
+  const cleanId = sanitizeProfileId(targetId);
+  if (!cleanId) return false;
+  const stateDir = resolveStateDir(options);
+  const registry = loadProfilesRegistry({ stateDir });
+  const idx = registry.profiles.findIndex((p) => p.id === cleanId);
+  if (idx < 0) return false;
+  registry.profiles[idx] = {
+    ...registry.profiles[idx],
+    lastUsedAt: new Date().toISOString(),
+  };
+  return Boolean(saveProfilesRegistry(registry, { stateDir }).ok);
 }
 
 module.exports = {
@@ -611,6 +943,8 @@ module.exports = {
   computeTokenFingerprint,
   extractEmailHintFromSecret,
   extractTierHintFromSecret,
+  unwrapStoredTokenJson,
+  syncRemoteHostOnboardingStorage,
   getProfilesPath,
   loadProfilesRegistry,
   saveProfilesRegistry,
@@ -619,6 +953,9 @@ module.exports = {
   resolveTargetAppBundlePath,
   resolveNodeRuntime,
   getAccountsStatus,
+  getRemoteAccountsStatus,
+  prepareRemoteSwitchAccountPayload,
+  touchProfileLastUsed,
   saveCurrentAccount,
   startColdSwitchAccount,
   startColdPrepareAddAccount,
