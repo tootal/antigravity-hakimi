@@ -22,6 +22,7 @@ const { PAYLOAD_FILES } = require('../payload/dist/hakimi-asar-packer');
 const core = require('./proxy-core.js');
 const updaterGuard = require('./updater-guard.js');
 const updaterTakeover = require('./updater-takeover.js');
+const updaterApply = require('./updater-apply.js');
 
 const PAYLOAD_DIR = path.resolve(__dirname, '..', 'payload', 'dist');
 
@@ -32,6 +33,7 @@ const MUTATED_FILES = new Set([
   'dist/main.js',
   'dist/lsDefaults.js',
   'dist/updater.js',
+  'dist/ipcHandlers.js',
   `${core.INJECTED_PROXY}`,
   `${core.INJECTED_CORE}`,
 ]);
@@ -188,7 +190,30 @@ function injectUpdater(workDir) {
     }
     fs.writeFileSync(file, text, 'utf8');
   }
-  return { changed, skipped: false, guard: guard.changed, takeover: takeover.changed };
+
+  // 顶栏「发现可用更新」按钮走的是 updater:apply，官方实现只广播假的 Ready，
+  // 在 autoDownload=false 下点了不会有任何反应。这里改成按需触发下载。
+  let applyChanged = false;
+  const ipcFile = path.join(workDir, 'dist', 'ipcHandlers.js');
+  if (fs.existsSync(ipcFile)) {
+    const ipcText = fs.readFileSync(ipcFile, 'utf8');
+    const apply = updaterApply.injectUpdaterApply(ipcText);
+    if (apply.changed) {
+      if (!installer.validateSyntax(apply.text, 'dist/ipcHandlers.js')) {
+        throw new Error('注入按需下载后的 dist/ipcHandlers.js 语法校验失败');
+      }
+      fs.writeFileSync(ipcFile, apply.text, 'utf8');
+      applyChanged = true;
+    }
+  }
+
+  return {
+    changed: changed || applyChanged,
+    skipped: false,
+    guard: guard.changed,
+    takeover: takeover.changed,
+    apply: applyChanged,
+  };
 }
 
 /** 校验打好的 asar：tag 是否齐全、注入了哪些文件 */
@@ -218,6 +243,7 @@ function verifyPacked(asarPath, opts = {}) {
     chinese: preload.includes(TAGS.CHINESE_START) && preload.includes('context-meter:get-chinese-config-sync'),
     updaterGuard: expectUpdaterGuard ? updaterGuard.isUpdaterGuarded(updaterJs) : true,
     updaterTakeover: expectUpdaterGuard ? updaterTakeover.isUpdaterTakeoverInstalled(updaterJs) : true,
+    updaterApply: expectUpdaterGuard ? updaterApply.isUpdaterApplyPatched(text('dist/ipcHandlers.js')) : true,
     regionProxy:
       files.includes(`/${core.INJECTED_PROXY}`) &&
       files.includes(`/${core.INJECTED_CORE}`) &&

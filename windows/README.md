@@ -39,7 +39,8 @@ node windows/build-standalone-win.js             # 构建独立副本（官方�
 | `dist/preload.js` 注入 | ✅ | Context Meter API + Markdown 修复 + `zh-CN` 词表与 `i18n-runtime.js` |
 | payload 模块拷贝 | ✅ | `meter-main` 等 23 个文件；macOS 专属模块一并拷入，但它们都是惰性 `require`，不会被调用 |
 | Remote SSH 注入 | ❌ | Windows 端不用这条通道 |
-| `dist/updater.js` 更新接管 | ✅（方式不同） | Windows 是 `electron-updater` + NSIS：关自动更新 + 接管 `quitAndInstall`，点「重启以更新」也不会掉补丁；不包装 Squirrel |
+| `dist/updater.js` 更新接管 | ✅（方式不同） | Windows 是 `electron-updater` + NSIS：关自动更新 + 按需下载 + 接管 `quitAndInstall`，点「重启以更新」也不会掉补丁；不包装 Squirrel |
+| `dist/ipcHandlers.js` 按需下载 | ✅ | 把 `updater:apply` 改写成真正触发 `downloadUpdate()`，否则守卫下「发现可用更新」点不动 |
 | 图标替换 | ❌ | `.icns` / `sips` / `codesign` 属 macOS |
 
 已知限制：渲染层的「账号切换 / 换图标 / 自动更新」卡片是编译产物里的固定 UI（仓库红线不允许手改 `payload/dist/meter-renderer.js`），Windows 上仍会显示，但点击会失败，忽略即可。
@@ -76,7 +77,20 @@ autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
 
 效果：版本检查照常（启动日志仍是 `Checking for update` → `Up to date (2.36.0)`），但不会自动下载，也不会在退出时静默安装。
 
-### 第二层：接管（用户主动点更新也不丢）
+### 第二层：按需下载（点「发现可用更新」才开始下）
+
+关掉 `autoDownload` 会带来一个副作用：官方状态机本来靠它自动串联「发现新版本 → 下载 → 可重启」。守卫一关，顶栏虽然照样出现「发现可用更新 →」，但点下去**什么都不会发生**，日志里一行都不加，状态永远停在 `available for download`。
+
+两个原因叠在一起：
+
+- `dist/updater.js` 的 `update-available` 只广播 `AvailableForDownload`，真正开始下载是 `autoDownload` 触发的；`applyHostUpdate()` 对 `AvailableForDownload` / `Downloading` 直接 `return true`（注释写「已在下载」），这个假设在守卫下完全落空；
+- `dist/ipcHandlers.js` 的 `localOnly('updater:apply', ...)` 只 `broadcastState({ type: UpdateState.Ready })` —— 一个**没有 `version` 字段**的假 Ready，前端 schema 校验不通过直接丢弃，所以点击静默失败。
+
+改法（`windows/updater-apply.js`）：把 `updater:apply` 的 handler 改写成先向 `globalThis.__hakimiUpdaterBridge.ensureDownload()` 要下载，只有返回 `'ready'`（早就下好了）才照旧广播 Ready；下载中的进度靠官方 `download-progress` 刷，下载完靠官方 `update-downloaded` 广播带 `version` 的 `Ready`。桥接由 `updater-takeover.js` 挂上，同时给 `quitAndInstall` 加一道前置：手上没有安装包时只触发下载、**绝不退出应用**。
+
+语义上对齐 macOS 的 `hakimi-updater.js`：后台绝不自动下载，全部由用户显式触发；下完顶栏变成「重启以更新 →」，再点才走第三层的接管重打。
+
+### 第三层：接管（用户主动点更新也不丢）
 
 拦下 `quitAndInstall`：不直接让 NSIS 冲掉 asar，而是先拉起一个后台 PowerShell runner，然后退出应用。runner 负责：
 
@@ -106,9 +120,9 @@ autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
 
 日志：`%LOCALAPPDATA%\AntigravityContextMeter\logs\update-runner.log`。
 
-`--no-updater-guard` 可以同时关掉守卫与接管（不推荐，除非你打算手动管版本）。
+`--no-updater-guard` 可以同时关掉守卫、按需下载与接管（不推荐，除非你打算手动管版本）。
 
-守卫与接管都是幂等的（行内标记识别），重复打补丁不会叠加；官方哪天改了这些写法，注入会直接报错而不是静默放过。
+守卫、按需下载与接管都是幂等的（行内标记识别），重复打补丁不会叠加；官方哪天改了这些写法，注入会直接报错而不是静默放过。
 
 ## 独立副本模式（`哈基米.exe` 等价）
 
@@ -148,9 +162,10 @@ node windows/build-standalone-win.js --rollback   # 只删带 marker 的副本�
 界面汉化  : 已启用
 更新守卫  : 已启用
 更新接管  : 已启用
+按需下载  : 已启用
 自恢复    : 已启用
 备份      : ...\resources\app.asar.bak
-app.asar  : 8.07 MB
+app.asar  : 8.47 MB
 ```
 
 - 备份是**官方原版**；`--rollback` 用它覆盖回 `app.asar`。
