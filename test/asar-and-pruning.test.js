@@ -366,7 +366,8 @@ test('asar-engine and packHakimiAsar preserve file-only unpacked/executable meta
     fs.mkdirSync(path.join(srcTree, 'dist', 'bin'), { recursive: true });
     fs.mkdirSync(path.join(srcTree, 'node_modules', 'chrome-devtools-mcp', 'build'), { recursive: true });
 
-    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.32.1' }));
+    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.32.1', main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(srcTree, 'dist', 'main.js'), '"use strict";\nglobalThis.entryProxy = process.env.HTTP_PROXY;\n');
     fs.writeFileSync(
       path.join(srcTree, 'dist', 'utils.js'),
       [
@@ -439,6 +440,20 @@ test('asar-engine and packHakimiAsar preserve file-only unpacked/executable meta
     assert.equal(res.inspect.meterReady, true);
     assert.equal(res.inspect.chineseReady, true);
     assert.equal(res.inspect.chineseStatus, 'ready');
+
+    const mainCode = asarEngine.builtinAsar.extractFile(destAsar, 'dist/main.js').toString();
+    const context = { process: { env: {} } };
+    context.require = id => {
+      assert.equal(id, './hakimi-network');
+      return { initializeNetwork() { context.process.env.HTTP_PROXY = 'http://localhost:7897'; } };
+    };
+    vm.runInNewContext(mainCode, context);
+    assert.equal(context.entryProxy, 'http://localhost:7897', 'proxy must be configured before the original entry runs');
+    const repacked = path.join(tmp, 'RepackedHakimi.app', 'Contents', 'Resources', 'app.asar');
+    fs.cpSync(`${srcAsar}.unpacked`, `${destAsar}.unpacked`, { recursive: true });
+    packHakimiAsar({ srcAsar: destAsar, destAsar: repacked, skipConfig: true, stateDir });
+    const repackedMain = asarEngine.builtinAsar.extractFile(repacked, 'dist/main.js').toString();
+    assert.equal(repackedMain, mainCode, 'repacking must not duplicate the startup hook');
 
     const savedCfg = JSON.parse(fs.readFileSync(res.configPath, 'utf8'));
     assert.equal(savedCfg.modules.chinese.enabled, true);
@@ -566,7 +581,8 @@ test('buildMacosIcon converts JPEG/PNG/ICNS and packHakimiAsar optionally swaps 
     // 4. Synthetic ASAR with default vs custom icon.png
     const srcTree = path.join(tmp, 'src-tree');
     fs.mkdirSync(path.join(srcTree, 'dist'), { recursive: true });
-    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.32.1' }));
+    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.32.1', main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(srcTree, 'dist', 'main.js'), '"use strict";\n');
     const defaultIconBuf = Buffer.from('default-icon-placeholder');
     fs.writeFileSync(path.join(srcTree, 'icon.png'), defaultIconBuf);
     fs.writeFileSync(
@@ -1111,7 +1127,8 @@ test('v2.34.0+ dist/utils.js loadHubWindowUrl anchor and authBootstrap CSRF reso
   try {
     const srcTree = path.join(tmp, 'src-tree');
     fs.mkdirSync(path.join(srcTree, 'dist'), { recursive: true });
-    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.34.0' }));
+    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.34.0', main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(srcTree, 'dist', 'main.js'), '"use strict";\n');
     const rawV234Utils = [
       '"use strict";',
       'async function invokeWindowLoadUrl(win, url) {',
@@ -1729,7 +1746,8 @@ test('meter-storage byte verification, collector bounded caches, SSH renderer ba
     const fakeHakimi = path.join(tmp, 'FakeHakimi.app');
     const srcTree = path.join(tmp, 'src-tree');
     fs.mkdirSync(path.join(srcTree, 'dist', 'remote'), { recursive: true });
-    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.34.0' }));
+    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.34.0', main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(srcTree, 'dist', 'main.js'), '"use strict";\n');
     fs.writeFileSync(
       path.join(srcTree, 'dist', 'utils.js'),
       [

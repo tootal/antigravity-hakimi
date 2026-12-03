@@ -905,7 +905,8 @@ test('packHakimiAsar wraps dist/updater.js at module boundary, preserves updater
   try {
     const srcTree = path.join(tmp, 'src-tree');
     fs.mkdirSync(path.join(srcTree, 'dist'), { recursive: true });
-    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.35.1' }));
+    fs.writeFileSync(path.join(srcTree, 'package.json'), JSON.stringify({ name: 'antigravity', version: '2.35.1', main: 'dist/main.js' }));
+    fs.writeFileSync(path.join(srcTree, 'dist', 'main.js'), '"use strict";\n');
     fs.writeFileSync(
       path.join(srcTree, 'dist', 'utils.js'),
       [
@@ -1057,8 +1058,9 @@ test('renderer shows topbar upgrade button strictly on ready, displays diagnosti
   const coreCode = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
   const rendererCode = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
 
-  const runRendererScenario = ({ isRemote }) => {
+  const runRendererScenario = ({ isRemote, uiPreferences = {} }) => {
     const observedResizeTargets = [];
+    const savedUiPreferences = { ...uiPreferences };
     class FakeElement {
       constructor(tagName) {
         this.tagName = String(tagName || 'div').toUpperCase();
@@ -1155,6 +1157,10 @@ test('renderer shows topbar upgrade button strictly on ready, displays diagnosti
       getBoundingClientRect() { return { ...this.rect }; }
       addEventListener(type, fn) { if (!this._listeners.has(type)) this._listeners.set(type, []); this._listeners.get(type).push(fn); }
       removeEventListener() {}
+      async click() {
+        if (this.disabled) return;
+        for (const listener of this._listeners.get('click') || []) await listener();
+      }
       getElementById(id) {
         for (const c of this.children) {
           if (c.id === id) return c;
@@ -1246,7 +1252,13 @@ test('renderer shows topbar upgrade button strictly on ready, displays diagnosti
       addEventListener() {},
       removeEventListener() {},
       __AGContextMeterRemote: isRemote ? { kind: 'ssh', hostId: 'devbox', label: 'devbox' } : null,
+      __AGContextMeterSettings: { ok: true, uiPreferences },
       contextMeterAPI: {
+        getSettings: async () => ({ ok: true, uiPreferences: { ...savedUiPreferences } }),
+        saveSettings: async ({ uiPreferences: patch }) => {
+          Object.assign(savedUiPreferences, patch);
+          return { ok: true };
+        },
         getModulesStatus: async () => ({
           ok: true,
           data: { modules: { meter: { enabled: true }, chinese: { enabled: true, language: 'zh-CN' } } },
@@ -1265,7 +1277,7 @@ test('renderer shows topbar upgrade button strictly on ready, displays diagnosti
     vm.runInNewContext(`${coreCode}\n${rendererCode}`, sb, { filename: 'meter-renderer-upgrade-test.js' });
     const hostEl = doc.getElementById('ag-context-meter');
     assert.ok(hostEl && hostEl.shadowRoot, 'Context Meter host and shadowRoot should mount');
-    return { sb, shadow: hostEl.shadowRoot, titlebar, rightGroup, nativeBtnWrap, observedResizeTargets };
+    return { sb, shadow: hostEl.shadowRoot, titlebar, rightGroup, nativeBtnWrap, observedResizeTargets, savedUiPreferences };
   };
 
   // Local window scenario
@@ -1347,6 +1359,45 @@ test('renderer shows topbar upgrade button strictly on ready, displays diagnosti
   assert.equal(installBtn.hidden, false);
   assert.equal(cardEl.hidden, false);
 
+  const noticeToggle = local.shadow.getElementById('btn-hakimi-upgrade-official-only');
+  const hakimiOnlyReady = {
+    ok: true,
+    supported: true,
+    status: 'ready',
+    installed: { antigravityVersion: '2.34.0', hakimiCommitShort: 'bb632e6' },
+    staged: {
+      targetAntigravityVersion: '2.34.0',
+      targetHakimiCommitShort: 'deadbee',
+      antigravityChanged: false,
+      hakimiChanged: true,
+    },
+  };
+  local.sb.__AGContextMeter.setHakimiUpgradeStateForTest(hakimiOnlyReady);
+  assert.equal(noticeToggle.getAttribute('aria-checked'), 'false');
+  assert.equal(topbarBtn.hidden, false, 'The default shows Hakimi-only updates');
+  const saveNotice = noticeToggle.click();
+  assert.equal(topbarBtn.hidden, true, 'Enabling the filter hides an existing Hakimi-only reminder immediately');
+  await saveNotice;
+  assert.equal(noticeToggle.getAttribute('aria-checked'), 'true');
+  assert.equal(installBtn.hidden, false, 'Hakimi-only updates can still be installed from Settings');
+  assert.equal(local.savedUiPreferences.officialOnlyUpgradeNotice, true);
+
+  const reopened = runRendererScenario({ isRemote: false, uiPreferences: local.savedUiPreferences });
+  reopened.sb.__AGContextMeter.setHakimiUpgradeStateForTest(hakimiOnlyReady);
+  assert.equal(reopened.shadow.getElementById('btn-hakimi-upgrade-official-only').getAttribute('aria-checked'), 'true');
+  assert.equal(reopened.shadow.getElementById('btn-topbar-upgrade').hidden, true);
+  reopened.sb.__AGContextMeter.dispose();
+
+  local.sb.__AGContextMeter.setHakimiUpgradeStateForTest({
+    ...hakimiOnlyReady,
+    staged: { targetAntigravityVersion: '2.35.1', antigravityChanged: true, hakimiChanged: false },
+  });
+  assert.equal(topbarBtn.hidden, false, 'A verified Antigravity upgrade is shown with the filter enabled');
+  local.sb.__AGContextMeter.setHakimiUpgradeStateForTest(hakimiOnlyReady);
+  await noticeToggle.click();
+  assert.equal(topbarBtn.hidden, false, 'Turning the filter off restores the Hakimi-only reminder');
+  assert.equal(local.savedUiPreferences.officialOnlyUpgradeNotice, false);
+
   // Version sync banner: stays hidden when hakimi > official (hakimiAhead: true), shows when official > hakimi (outdated: true)
   const syncBanner = local.shadow.getElementById('version-sync-banner');
   local.sb.__mockVersionSync = { officialVersion: '2.34.0', hakimiVersion: '2.35.1', outdated: false, hakimiAhead: true };
@@ -1372,4 +1423,48 @@ test('renderer shows topbar upgrade button strictly on ready, displays diagnosti
   assert.equal(remote.shadow.getElementById('btn-topbar-upgrade').hidden, true);
   assert.equal(remote.shadow.getElementById('hakimi-upgrade-card').hidden, true);
   remote.sb.__AGContextMeter.dispose();
+});
+
+test('hakimi-builder preserves original codesign identifier and strips ad-hoc 40-hex suffix', () => {
+  assert.equal(
+    builder.normalizeCodeSignIdentifier('language_server', 'language_server'),
+    'language_server'
+  );
+  assert.equal(
+    builder.normalizeCodeSignIdentifier('language_server-5555494400000000000000000000000000000000', 'language_server'),
+    'language_server'
+  );
+  assert.equal(
+    builder.normalizeCodeSignIdentifier('', 'language_server'),
+    'language_server'
+  );
+
+  // codesign -dv writes Identifier=... to stderr
+  const fromOfficial = builder.extractCodeSignIdentifier('/tmp/fake-ls', 'language_server', () => ({
+    status: 0,
+    stdout: '',
+    stderr: 'Executable=/tmp/fake-ls\nIdentifier=language_server\nTeamIdentifier=EQHXZ8M8AV\n',
+  }));
+  assert.equal(fromOfficial, 'language_server');
+
+  const fromAdhoc = builder.extractCodeSignIdentifier('/tmp/fake-ls', 'language_server', () => ({
+    status: 0,
+    stdout: '',
+    stderr: 'Executable=/tmp/fake-ls\nIdentifier=language_server-5555494400000000000000000000000000000000\nTeamIdentifier=not set\n',
+  }));
+  assert.equal(fromAdhoc, 'language_server');
+
+  const onError = builder.extractCodeSignIdentifier('/tmp/fake-ls', 'language_server', () => {
+    throw new Error('codesign failed');
+  });
+  assert.equal(onError, 'language_server');
+
+  // Default spawnSync fallback works cleanly without throwing ReferenceError on missing files
+  assert.equal(builder.extractCodeSignIdentifier('/tmp/__nonexistent_hakimi_ls__', 'language_server'), 'language_server');
+
+  // Verify build-hakimi.sh passes --identifier "$LS_SIGN_ID" when signing language_server (both persistent cert and ad-hoc)
+  const buildSh = fs.readFileSync(path.join(__dirname, '..', 'build-hakimi.sh'), 'utf8');
+  assert.match(buildSh, /LS_SIGN_ID=/);
+  assert.match(buildSh, /codesign --force --sign "\$id" --identifier "\$LS_SIGN_ID" --timestamp=none --options runtime --entitlements "\$ENT_LS" "\$STAGE_LS"/);
+  assert.match(buildSh, /codesign --force --sign - --identifier "\$LS_SIGN_ID" --options runtime --entitlements "\$ENT_LS" "\$STAGE_LS"/);
 });

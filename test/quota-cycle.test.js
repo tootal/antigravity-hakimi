@@ -1,0 +1,867 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const vm = require('node:vm');
+
+const {
+  DEFAULT_QUOTA_SHARE_WEIGHTS,
+  pickPrimaryCycleBucket,
+  computeWeightedTokens,
+  loadQuotaCycleStore,
+  saveQuotaCycleStore,
+  reconcileAccountQuotaCycles,
+  buildQuotaCycleSummary,
+  formatQuotaCycleReport,
+  updateAccountQuotaShareConfig,
+  manualResetAccountQuotaCycle,
+} = require('../payload/dist/meter-quota-cycle');
+
+const {
+  recordModelCalls,
+  collectTokenHistoryAsync,
+  saveQuotaCycleConfig,
+  resetQuotaCycleManual,
+  calibrateQuotaCycleGroup,
+} = require('../payload/dist/meter-collector');
+
+const {
+  handleQuotaCycleSaveConfig,
+  handleQuotaCycleReset,
+  handleQuotaCycleCalibrate,
+} = require('../payload/dist/meter-main');
+
+const ROOT = path.resolve(__dirname, '..');
+
+test('pickPrimaryCycleBucket selects weekly/non-5h primary bucket and ignores 5h and disabled buckets', () => {
+  const mixed = pickPrimaryCycleBucket({
+    displayName: 'Gemini Models',
+    buckets: [
+      { window: '5h', remainingFraction: 0.2, resetTime: '2026-12-03T12:00:00Z' },
+      { window: 'weekly', remainingFraction: 0.62, resetTime: '2026-12-08T00:00:00Z' },
+      { window: 'daily', remainingFraction: 0.1, disabled: true },
+    ],
+  });
+  assert.equal(mixed.windowKind, 'weekly');
+  assert.equal(mixed.bucket.remainingFraction, 0.62);
+
+  const only5h = pickPrimaryCycleBucket({
+    displayName: 'Short Pool',
+    buckets: [{ window: '5h', remainingFraction: 0.5, resetTime: '2026-12-03T12:00:00Z' }],
+  });
+  assert.equal(only5h, null);
+
+  const dailyOnly = pickPrimaryCycleBucket({
+    displayName: 'Daily Pool',
+    buckets: [{ window: 'daily', remainingFraction: 0.75, resetTime: '2026-12-04T00:00:00Z' }],
+  });
+  assert.equal(dailyOnly.windowKind, 'daily');
+  assert.equal(dailyOnly.bucket.remainingFraction, 0.75);
+});
+
+test('reconcileAccountQuotaCycles handles natural reset, resetTime shift, sudden Google rebound, and jitter suppression', () => {
+  const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+  const email = 'carpool@example.com';
+  const t0 = Date.parse('2026-12-01T10:00:00Z');
+  const r1 = '2026-12-08T00:00:00Z';
+
+  // 1. Initial observation with full quota and no resetTime yet
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: null }] },
+  ], { now: t0 });
+  const initEntry = store.accounts[email].groups['gemini-models'];
+  assert.equal(initEntry.resetReason, 'initial');
+  assert.equal(initEntry.startedAt, t0);
+  const firstCycleId = initEntry.cycleId;
+
+  // 2. First usage anchors resetTime (null -> concrete ISO): must NOT false-trigger reset
+  const t1 = Date.parse('2026-12-01T10:05:00Z');
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.92, resetTime: r1 }] },
+  ], { now: t1 });
+  assert.equal(store.accounts[email].groups['gemini-models'].cycleId, firstCycleId);
+  assert.equal(store.accounts[email].groups['gemini-models'].lastResetTime, r1);
+
+  // 3. Small clock jitter (<= 10m) and minor cache fluctuation (+0.02): must NOT reset
+  const t2 = Date.parse('2026-12-02T12:00:00Z');
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.94, resetTime: '2026-12-08T00:04:00Z' }] },
+  ], { now: t2 });
+  assert.equal(store.accounts[email].groups['gemini-models'].cycleId, firstCycleId);
+
+  // 4. Normal consumption down to 0.35
+  const t3 = Date.parse('2026-12-03T12:00:00Z');
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.35, resetTime: r1 }] },
+  ], { now: t3 });
+  assert.equal(store.accounts[email].groups['gemini-models'].cycleId, firstCycleId);
+
+  // 5. Sudden Google mid-cycle rebound (same resetTime, remaining jumps 0.35 -> 1.0): MUST reset!
+  const t4 = Date.parse('2026-12-04T09:00:00Z');
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: r1 }] },
+  ], { now: t4 });
+  const afterRebound = store.accounts[email].groups['gemini-models'];
+  assert.notEqual(afterRebound.cycleId, firstCycleId);
+  assert.equal(afterRebound.resetReason, 'fraction_rebounded');
+  assert.equal(afterRebound.startedAt, t4);
+  assert.equal(afterRebound.cycleStartRemainingFraction, 1.0);
+  assert.equal(afterRebound.previousCycles.length, 1);
+
+  // 6. Modest usage (1.0 -> 0.94) then sudden full top-up (0.94 -> 1.0) also resets
+  const t5 = Date.parse('2026-12-04T15:00:00Z');
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.94, resetTime: r1 }] },
+  ], { now: t5 });
+  const c2 = store.accounts[email].groups['gemini-models'].cycleId;
+  const t6 = Date.parse('2026-12-04T18:00:00Z');
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: r1 }] },
+  ], { now: t6 });
+  assert.notEqual(store.accounts[email].groups['gemini-models'].cycleId, c2);
+  assert.equal(store.accounts[email].groups['gemini-models'].resetReason, 'fraction_rebounded');
+
+  // 7. resetTime shifts by > 10 minutes before deadline
+  const t7 = Date.parse('2026-12-05T10:00:00Z');
+  const r2 = '2026-12-10T00:00:00Z';
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.98, resetTime: r2 }] },
+  ], { now: t7 });
+  assert.equal(store.accounts[email].groups['gemini-models'].resetReason, 'reset_time_shifted');
+  assert.equal(store.accounts[email].groups['gemini-models'].startedAt, t7);
+
+  // 8. Natural expiry: now passes r2 by 3 hours -> startedAt aligns to r2 so morning CLI calls after reset count
+  const t8 = Date.parse('2026-12-10T03:00:00Z');
+  const r3 = '2026-12-17T00:00:00Z';
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.97, resetTime: r3 }] },
+  ], { now: t8 });
+  const afterNatural = store.accounts[email].groups['gemini-models'];
+  assert.equal(afterNatural.resetReason, 'natural_reset');
+  assert.equal(afterNatural.startedAt, Date.parse(r2));
+  assert.equal(afterNatural.lastResetTime, r3);
+});
+
+test('weighted tokens, multi-account isolation, estimation alerts, calibration, and report formatting', () => {
+  // Default formula: input*1 + output*4 + cacheRead*0.1 (thinking is part of output, never double-counted)
+  assert.equal(computeWeightedTokens(1_000_000, 500_000, 10_000_000, DEFAULT_QUOTA_SHARE_WEIGHTS), 4_000_000);
+
+  const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+  const emailA = 'alice@example.com';
+  const emailB = 'bob@example.com';
+  const startMs = Date.parse('2026-12-01T00:00:00Z');
+  const resetIso = '2026-12-08T00:00:00Z';
+  const quotaGroups = [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.60, resetTime: resetIso }] },
+    { displayName: 'Claude & GPT Models', buckets: [{ window: 'weekly', remainingFraction: 0.90, resetTime: resetIso }] },
+  ];
+
+  // Init at 1.0 then drop to 0.60
+  reconcileAccountQuotaCycles(store, emailA, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+    { displayName: 'Claude & GPT Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: startMs });
+  reconcileAccountQuotaCycles(store, emailA, quotaGroups, { now: startMs + 3600_000 });
+
+  // Configure 100M reference and 45% warn threshold for Gemini Models
+  updateAccountQuotaShareConfig(store, emailA, {
+    groups: {
+      'gemini-models': { referenceWeightedTokens: 100_000_000, warnThresholdPct: 45 },
+    },
+  });
+
+  const calls = [
+    // Before cycle start -> excluded
+    {
+      callId: 'call_before',
+      accountEmail: emailA,
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 10_000_000,
+      outputTokens: 2_000_000,
+      cacheReadTokens: 0,
+      timestamp: startMs - 60_000,
+    },
+    // Different account -> excluded
+    {
+      callId: 'call_other_acc',
+      accountEmail: emailB,
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 20_000_000,
+      outputTokens: 5_000_000,
+      cacheReadTokens: 0,
+      timestamp: startMs + 10_000,
+    },
+    // SSH remote call -> excluded
+    {
+      callId: 'call_ssh',
+      accountEmail: emailA,
+      remoteHostId: 'devbox-1',
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 20_000_000,
+      outputTokens: 5_000_000,
+      cacheReadTokens: 0,
+      timestamp: startMs + 15_000,
+    },
+    // Valid Gemini Neon call: 20M + 5M*4 + 20M*0.1 = 42M weighted
+    {
+      callId: 'call_valid_neon',
+      accountEmail: emailA,
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 20_000_000,
+      outputTokens: 5_000_000,
+      thinkingTokens: 3_000_000,
+      cacheReadTokens: 20_000_000,
+      timestamp: startMs + 60_000,
+    },
+    // Valid Gemini Carbon call: 2M + 1M*4 + 0 = 6M weighted -> total 48M = 48% >= 45% danger!
+    {
+      callId: 'call_valid_carbon',
+      accountEmail: emailA,
+      source: 'cli',
+      model: 'Gemini 4 Carbon (Medium)',
+      inputTokens: 2_000_000,
+      outputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      timestamp: startMs + 120_000,
+    },
+    // Valid Claude call: 1M + 0.5M*4 = 3M weighted
+    {
+      callId: 'call_valid_claude',
+      accountEmail: emailA,
+      model: 'Claude Opus 5.5',
+      inputTokens: 1_000_000,
+      outputTokens: 500_000,
+      cacheReadTokens: 0,
+      timestamp: startMs + 180_000,
+    },
+  ];
+
+  const summary = buildQuotaCycleSummary({
+    accountEmail: emailA,
+    tierName: 'Google AI Ultra 20x',
+    quotaGroups,
+    calls,
+    store,
+    now: startMs + 3600_000,
+  });
+
+  assert.equal(summary.ready, true);
+  assert.equal(summary.groups.length, 2);
+
+  const gemini = summary.groups.find((g) => g.groupKey === 'gemini-models');
+  assert.equal(gemini.weightedTokens, 48_000_000);
+  assert.equal(gemini.inputTokens, 22_000_000);
+  assert.equal(gemini.outputTokens, 6_000_000);
+  assert.equal(gemini.cacheReadTokens, 20_000_000);
+  assert.equal(gemini.callsCount, 2);
+  assert.equal(gemini.bySource.desktop.callsCount, 1);
+  assert.equal(gemini.bySource.cli.callsCount, 1);
+  assert.equal(gemini.estimatedPct, 48);
+  assert.equal(gemini.alertLevel, 'danger');
+  assert.equal(gemini.canCalibrate, true);
+  // 48M / 0.40 = 120M
+  assert.equal(gemini.suggestedReferenceWeightedTokens, 120_000_000);
+  assert.equal(gemini.byModel.length, 2);
+  assert.equal(gemini.byModel[0].weightedTokens, 42_000_000);
+
+  const claude = summary.groups.find((g) => g.groupKey === 'claude-gpt-models');
+  assert.equal(claude.weightedTokens, 3_000_000);
+  assert.equal(claude.estimatedPct, null);
+  assert.equal(claude.localPct, 0);
+  assert.equal(claude.pctSource, 'observed');
+  assert.equal(claude.alertLevel, 'normal');
+
+  const reportZh = formatQuotaCycleReport(summary, { lang: 'zh-CN' });
+  assert.ok(reportZh.startsWith('本轮本机用量：'));
+  assert.ok(reportZh.includes('Gemini Models：本机约 48% / 账号总 40%'));
+  assert.ok(reportZh.includes('Claude & GPT Models：本机约 0% / 账号总 10%'));
+  assert.equal(reportZh.includes('48M'), false, 'report should stay concise percentage-only without token clutter');
+
+  const reportEn = formatQuotaCycleReport(summary, { lang: 'en' });
+  assert.ok(reportEn.startsWith('Local cycle share:'));
+  assert.ok(reportEn.includes('Gemini Models: Local ~48% / Account 40%'));
+});
+
+test('automatic local percentage tracking credits local active drops, ignores teammate-only drops, and resets on rebound', () => {
+  const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+  const email = 'carpool-auto@example.com';
+  const resetIso = '2026-12-08T00:00:00Z';
+  const t0 = Date.parse('2026-12-01T00:00:00Z');
+  const calls = [];
+
+  // 1. Cycle starts at 100%
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: t0, calls });
+
+  // 2. Teammate uses 20% while this machine makes zero calls -> observedLocalPct stays 0%
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.80, resetTime: resetIso }] },
+  ], { now: t0 + 3600_000, calls });
+  let sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.80, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: t0 + 3600_000,
+  });
+  assert.equal(sum.groups[0].localPct, 0);
+  assert.equal(sum.groups[0].pctSource, 'observed');
+
+  // 3. This machine runs calls while quota is still cached at 0.80 (no drop yet)
+  calls.push({
+    callId: 'local_1',
+    accountEmail: email,
+    model: 'Gemini 4 Neon (High)',
+    inputTokens: 5_000_000,
+    outputTokens: 2_000_000,
+    cacheReadTokens: 0,
+    timestamp: t0 + 4000_000,
+  });
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.80, resetTime: resetIso }] },
+  ], { now: t0 + 4100_000, calls });
+
+  // 4. Next refresh drops 0.80 -> 0.65 (-15%): unsettled local calls exist -> attributed to local!
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.65, resetTime: resetIso }] },
+  ], { now: t0 + 4800_000, calls });
+  sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.65, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: t0 + 4800_000,
+  });
+  assert.equal(sum.groups[0].localPct, 15);
+  assert.equal(sum.groups[0].accountUsedPct, 35);
+
+  // 5. Teammate later uses another 25% (0.65 -> 0.40) while this machine is idle -> local stays 15%!
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.40, resetTime: resetIso }] },
+  ], { now: t0 + 9000_000, calls });
+  sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.40, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: t0 + 9000_000,
+  });
+  assert.equal(sum.groups[0].localPct, 15);
+  assert.equal(sum.groups[0].accountUsedPct, 60);
+
+  // 6. Sudden Google rebound (0.40 -> 1.0) resets localPct back to 0%
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: t0 + 12000_000, calls });
+  sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: t0 + 12000_000,
+  });
+  assert.equal(sum.groups[0].localPct, 0);
+  assert.equal(sum.groups[0].resetReason, 'fraction_rebounded');
+});
+
+test('collector end-to-end persistence, calibration, manual reset, and SSH remote isolation', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-quota-cycle-'));
+  try {
+    const email = 'carpool-e2e@example.com';
+    const t0 = Date.parse('2026-12-01T08:00:00Z');
+    const resetIso = '2026-12-08T00:00:00Z';
+
+    const quotaGroupsInitial = [
+      { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+    ];
+    const quotaGroupsLater = [
+      { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.75, resetTime: resetIso }] },
+    ];
+
+    // Step 1: initial sync at 100%
+    const tmpCliDir = path.join(tmpDir, 'cli');
+    const res1 = await collectTokenHistoryAsync({
+      agDir: tmpDir,
+      agCliDir: tmpCliDir,
+      force: true,
+      now: t0,
+      userStatus: { userStatus: { email, userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' } } },
+      quotaSummary: { response: { groups: quotaGroupsInitial } },
+    });
+    assert.equal(res1.quotaCycleSummary.ready, true);
+    assert.equal(res1.quotaCycleSummary.groups[0].weightedTokens, 0);
+
+    // Step 2: record real local calls under this account
+    recordModelCalls([
+      {
+        callId: 'prod_call_1',
+        source: 'desktop',
+        model: 'Gemini 4 Neon (XHigh)',
+        inputTokens: 10_000_000,
+        outputTokens: 5_000_000,
+        cacheReadTokens: 0,
+        totalTokens: 15_000_000,
+        status: 'final',
+        timestamp: t0 + 1800_000,
+      },
+    ], { agDir: tmpDir, accountEmail: email });
+
+    // Step 3: sync after dropping to 75% (drop = 0.25, weighted = 30M -> suggested 100% ref = 120M)
+    const res2 = await collectTokenHistoryAsync({
+      agDir: tmpDir,
+      agCliDir: tmpCliDir,
+      force: true,
+      now: t0 + 3600_000,
+      userStatus: { userStatus: { email, userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' } } },
+      quotaSummary: { response: { groups: quotaGroupsLater } },
+    });
+    const g2 = res2.quotaCycleSummary.groups[0];
+    assert.equal(g2.weightedTokens, 30_000_000);
+    assert.equal(g2.canCalibrate, true);
+    assert.equal(g2.suggestedReferenceWeightedTokens, 120_000_000);
+
+    // Step 4: calibrate via collector API -> ref becomes 120M, est = 25%
+    const calRes = calibrateQuotaCycleGroup(
+      { groupKey: 'gemini-models' },
+      { agDir: tmpDir, accountEmail: email, quotaGroups: quotaGroupsLater, now: t0 + 3600_000 }
+    );
+    assert.equal(calRes.ok, true);
+    assert.equal(calRes.referenceWeightedTokens, 120_000_000);
+    assert.equal(calRes.summary.groups[0].estimatedPct, 25);
+
+    // Step 4.5: direct percent correction (user says actual share is 20%) -> ref becomes 150M, localPct = 20%
+    const pctCalRes = calibrateQuotaCycleGroup(
+      { groupKey: 'gemini-models', actualPct: 20 },
+      { agDir: tmpDir, accountEmail: email, quotaGroups: quotaGroupsLater, now: t0 + 3600_000 }
+    );
+    assert.equal(pctCalRes.ok, true);
+    assert.equal(pctCalRes.referenceWeightedTokens, 150_000_000);
+    assert.equal(pctCalRes.summary.groups[0].localPct, 20);
+    assert.equal(pctCalRes.summary.groups[0].pctSource, 'calibrated');
+
+    // Step 4.6: clear reference switches back to automatic observed mode (25%)
+    const clearCalRes = calibrateQuotaCycleGroup(
+      { groupKey: 'gemini-models', clearReference: true },
+      { agDir: tmpDir, accountEmail: email, quotaGroups: quotaGroupsLater, now: t0 + 3600_000 }
+    );
+    assert.equal(clearCalRes.ok, true);
+    assert.equal(clearCalRes.summary.groups[0].pctSource, 'observed');
+    assert.equal(clearCalRes.summary.groups[0].localPct, 25);
+
+    // Restore solo calibration for Step 5
+    calibrateQuotaCycleGroup(
+      { groupKey: 'gemini-models' },
+      { agDir: tmpDir, accountEmail: email, quotaGroups: quotaGroupsLater, now: t0 + 3600_000 }
+    );
+
+    // Step 5: save custom weights (1 : 5 : 0.2) and warn threshold 20% -> danger!
+    const cfgRes = saveQuotaCycleConfig(
+      {
+        weights: { input: 1, output: 5, cacheRead: 0.2 },
+        groups: { 'gemini-models': { warnThresholdPct: 20 } },
+      },
+      { agDir: tmpDir, accountEmail: email, quotaGroups: quotaGroupsLater, now: t0 + 3600_000 }
+    );
+    assert.equal(cfgRes.ok, true);
+    assert.equal(cfgRes.summary.groups[0].weightedTokens, 35_000_000);
+    assert.equal(cfgRes.summary.groups[0].alertLevel, 'danger');
+
+    // Step 6: manual reset zeroes out current cycle usage and archives previous cycle
+    const resetRes = resetQuotaCycleManual(
+      { groupKey: 'gemini-models' },
+      { agDir: tmpDir, accountEmail: email, quotaGroups: quotaGroupsLater, now: t0 + 7200_000 }
+    );
+    assert.equal(resetRes.ok, true);
+    assert.equal(resetRes.summary.groups[0].weightedTokens, 0);
+    assert.equal(resetRes.summary.groups[0].resetReason, 'manual_reset');
+    assert.equal(resetRes.summary.groups[0].previousCyclesCount, 1);
+
+    // Step 7: persisted store file exists and loads cleanly
+    const persisted = loadQuotaCycleStore(tmpDir);
+    assert.equal(persisted.accounts[email].config.weights.output, 5);
+
+    // Step 8: SSH remote history must NOT expose local quota cycle summary
+    const sshRes = await collectTokenHistoryAsync({
+      agDir: tmpDir,
+      agCliDir: tmpCliDir,
+      force: true,
+      remoteUserStatusOptions: {
+        remoteHostId: 'remote-box-1',
+        requestFn: async (method) => {
+          if (method === 'GetUserStatus') return { userStatus: { email } };
+          if (method === 'GetAvailableModels') return {};
+          if (method === 'RetrieveUserQuotaSummary') return { response: { groups: quotaGroupsLater } };
+          throw new Error(`Unexpected ${method}`);
+        },
+      },
+    });
+    assert.equal(sshRes.quotaCycleSummary.supported, false);
+    assert.equal(sshRes.quotaCycleSummary.scope, 'ssh');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('meter-main IPC handlers enforce local main frame and reject Remote SSH senders', async () => {
+  const localEvt = { sender: { id: 1 } };
+  const allowLocal = () => new URL('https://127.0.0.1:44444/');
+  const denyFrame = () => null;
+  const isSsh = () => ({ hostId: 'ssh-1' });
+  const notSsh = () => null;
+
+  await assert.rejects(
+    () => handleQuotaCycleSaveConfig(localEvt, {}, { isLocalMainFrameSender: denyFrame }),
+    /仅允许本机主聊天窗口/
+  );
+  await assert.rejects(
+    () => handleQuotaCycleReset(localEvt, {}, { isLocalMainFrameSender: denyFrame }),
+    /仅允许本机主聊天窗口/
+  );
+  await assert.rejects(
+    () => handleQuotaCycleCalibrate(localEvt, {}, { isLocalMainFrameSender: denyFrame }),
+    /仅允许本机主聊天窗口/
+  );
+
+  const sshSave = await handleQuotaCycleSaveConfig(localEvt, {}, { isLocalMainFrameSender: allowLocal, getRemoteBackendForSender: isSsh });
+  assert.equal(sshSave.ok, false);
+  assert.equal(sshSave.supported, false);
+
+  const sshReset = await handleQuotaCycleReset(localEvt, {}, { isLocalMainFrameSender: allowLocal, getRemoteBackendForSender: isSsh });
+  assert.equal(sshReset.ok, false);
+  assert.equal(sshReset.supported, false);
+
+  const sshCal = await handleQuotaCycleCalibrate(localEvt, {}, { isLocalMainFrameSender: allowLocal, getRemoteBackendForSender: isSsh });
+  assert.equal(sshCal.ok, false);
+  assert.equal(sshCal.supported, false);
+
+  let calledWith = null;
+  const okSave = await handleQuotaCycleSaveConfig(
+    localEvt,
+    { weights: { input: 1, output: 3, cacheRead: 0.1 } },
+    {
+      isLocalMainFrameSender: allowLocal,
+      getRemoteBackendForSender: notSsh,
+      saveQuotaCycleConfig: (p) => { calledWith = p; return { ok: true }; },
+    }
+  );
+  assert.equal(okSave.ok, true);
+  assert.equal(calledWith.weights.output, 3);
+});
+
+test('renderer displays quota cycle card, bottom-left local share alert, report copy, and hides on SSH', async () => {
+  class FakeEl {
+    constructor(tag) {
+      this.tagName = String(tag || 'div').toUpperCase();
+      this.id = '';
+      this.className = '';
+      this.children = [];
+      this.parentElement = null;
+      this.attributes = new Map();
+      this.hidden = false;
+      this.title = '';
+      this._text = '';
+      this.value = '';
+      this.shadowRoot = null;
+      this.rect = { left: 0, top: 0, width: 220, height: 32, right: 220, bottom: 32 };
+      this._listeners = new Map();
+      this.style = {
+        _p: new Map(),
+        setProperty(k, v) { this._p.set(k, String(v)); },
+        getPropertyValue(k) { return this._p.get(k) || ''; },
+        removeProperty(k) { this._p.delete(k); },
+      };
+      this.classList = {
+        contains: (c) => String(this.className || '').split(/\s+/).includes(c),
+        add: (c) => {
+          const p = String(this.className || '').split(/\s+/).filter(Boolean);
+          if (!p.includes(c)) p.push(c);
+          this.className = p.join(' ');
+        },
+        remove: (c) => {
+          this.className = String(this.className || '').split(/\s+/).filter((x) => x && x !== c).join(' ');
+        },
+        toggle: (c, f) => {
+          const next = f !== undefined ? Boolean(f) : !this.classList.contains(c);
+          if (next) this.classList.add(c);
+          else this.classList.remove(c);
+        },
+      };
+    }
+    get isConnected() {
+      let cur = this;
+      while (cur) {
+        if (cur === doc.body || cur === doc.documentElement) return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    }
+    get textContent() { return this.children.length ? this.children.map((c) => c.textContent).join('') : this._text; }
+    set textContent(v) { this._text = String(v ?? ''); this.children = []; }
+    set innerHTML(html) {
+      this.children = [];
+      const stripped = String(html || '').replace(/<style\b[\s\S]*?<\/style>/gi, '');
+      const tagRe = /<([a-z][a-z0-9-]*)\b([^>]*)>/gi;
+      let m;
+      while ((m = tagRe.exec(stripped)) !== null) {
+        const ch = new FakeEl(m[1]);
+        const attrRe = /([a-zA-Z0-9_:-]+)(?:="([^"]*)")?/g;
+        let am;
+        while ((am = attrRe.exec(m[2] || '')) !== null) {
+          const k = am[1], val = am[2] ?? '';
+          if (k === 'id') ch.id = val;
+          else if (k === 'class') ch.className = val;
+          else if (k === 'hidden') ch.hidden = true;
+          else if (k === 'value') ch.value = val;
+          ch.attributes.set(k, val);
+        }
+        ch.parentElement = this;
+        this.children.push(ch);
+      }
+    }
+    attachShadow() { this.shadowRoot = new FakeEl('shadow-root'); return this.shadowRoot; }
+    appendChild(ch) { if (ch.parentElement) ch.remove(); ch.parentElement = this; this.children.push(ch); return ch; }
+    insertBefore(ch, ref) {
+      if (!ref) return this.appendChild(ch);
+      if (ch.parentElement) ch.remove();
+      const idx = this.children.indexOf(ref);
+      ch.parentElement = this;
+      if (idx === -1) this.children.push(ch);
+      else this.children.splice(idx, 0, ch);
+      return ch;
+    }
+    remove() {
+      if (!this.parentElement) return;
+      const idx = this.parentElement.children.indexOf(this);
+      if (idx >= 0) this.parentElement.children.splice(idx, 1);
+      this.parentElement = null;
+    }
+    replaceChildren(...nodes) {
+      for (const c of this.children) c.parentElement = null;
+      this.children = [];
+      for (const n of nodes) if (n) this.appendChild(n);
+    }
+    contains(n) { let cur = n; while (cur) { if (cur === this) return true; cur = cur.parentElement; } return false; }
+    closest() { return null; }
+    setAttribute(k, v) {
+      this.attributes.set(k, String(v));
+      if (k === 'id') this.id = String(v);
+      if (k === 'class') this.className = String(v);
+      if (k === 'hidden') this.hidden = true;
+    }
+    getAttribute(k) { return this.attributes.has(k) ? this.attributes.get(k) : null; }
+    hasAttribute(k) { return this.attributes.has(k); }
+    removeAttribute(k) { this.attributes.delete(k); if (k === 'hidden') this.hidden = false; }
+    getBoundingClientRect() { return this.rect; }
+    addEventListener(type, fn) {
+      if (!this._listeners.has(type)) this._listeners.set(type, new Set());
+      this._listeners.get(type).add(fn);
+    }
+    removeEventListener(type, fn) { this._listeners.get(type)?.delete(fn); }
+    click() { for (const fn of this._listeners.get('click') || []) fn({ stopPropagation() {} }); }
+    cloneNode() { const c = new FakeEl(this.tagName); c._text = this.textContent; return c; }
+    getElementById(id) {
+      for (const n of walk(this)) if (n.id === id) return n;
+      return null;
+    }
+    querySelectorAll(sel) {
+      const out = [];
+      for (const n of walk(this)) {
+        if (n === this) continue;
+        if (sel === '[data-testid="model-selector-trigger"]' && n.getAttribute('data-testid') === 'model-selector-trigger') out.push(n);
+        else if (sel === 'div[role="navigation"], nav, aside' && n.getAttribute('role') === 'navigation') out.push(n);
+        else if (sel.startsWith('[data-qc-field="') && n.getAttribute('data-qc-field') === sel.slice(16, -2)) out.push(n);
+      }
+      return out;
+    }
+    querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+  }
+  function* walk(r) { yield r; for (const c of r.children) yield* walk(c); }
+
+  const doc = {
+    hidden: false,
+    documentElement: new FakeEl('html'),
+    head: new FakeEl('head'),
+    body: new FakeEl('body'),
+    createElement: (tag) => new FakeEl(tag),
+    createElementNS: (_ns, tag) => new FakeEl(tag),
+    createTextNode: (t) => { const e = new FakeEl('#text'); e._text = String(t ?? ''); return e; },
+    getElementById: (id) => doc.body.getElementById(id),
+    querySelector: (sel) => doc.body.querySelector(sel),
+    querySelectorAll: (sel) => doc.body.querySelectorAll(sel),
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  };
+  const nav = doc.createElement('div');
+  nav.setAttribute('role', 'navigation');
+  nav.rect = { left: 0, top: 0, width: 240, height: 800, right: 240, bottom: 800 };
+  doc.body.appendChild(nav);
+  const trigger = doc.createElement('button');
+  trigger.setAttribute('data-testid', 'model-selector-trigger');
+  trigger.textContent = 'Gemini 4 Neon (High)';
+  doc.body.appendChild(trigger);
+
+  let clipboardWritten = '';
+  let savedConfigPayload = null;
+  let savedUiPrefsPayload = null;
+  let calibratedPayload = null;
+  const sandbox = {
+    console, Date, Math, JSON, Number, String, Boolean, Array, Object, Map, Set, RegExp, Promise, Error, URL, AbortController,
+    document: doc,
+    location: { protocol: 'https:', hostname: '127.0.0.1', pathname: '/c/11111111-2222-3333-4444-555555555555' },
+    navigator: {
+      platform: 'MacIntel',
+      language: 'zh-CN',
+      clipboard: { writeText: async (txt) => { clipboardWritten = txt; } },
+    },
+    localStorage: { _m: new Map(), getItem(k) { return this._m.get(k) ?? null; }, setItem(k, v) { this._m.set(k, String(v)); } },
+    matchMedia: () => ({ matches: true, addEventListener: () => {} }),
+    getComputedStyle: () => ({ backgroundColor: 'rgb(24,24,24)', display: 'block', visibility: 'visible', opacity: '1' }),
+    setInterval: () => 1,
+    clearInterval: () => {},
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    contextMeterAPI: {
+      saveSettings: async (payload) => {
+        savedUiPrefsPayload = payload;
+        return { ok: true };
+      },
+      saveQuotaCycleConfig: async (payload) => {
+        savedConfigPayload = payload;
+        return { ok: true };
+      },
+      calibrateQuotaCycle: async (payload) => {
+        calibratedPayload = payload;
+        return { ok: true };
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
+  vm.runInNewContext(`${coreSrc}\n${rendererSrc}`, sandbox, { filename: 'quota-cycle-renderer-test.js' });
+
+  const api = sandbox.__AGContextMeter;
+  const resetIso = new Date(Date.now() + 3 * 86400_000).toISOString();
+  api.setTokenHistoryForTest({
+    rawPlanStatus: {
+      email: 'carpool@example.com',
+      tierName: 'Google AI Ultra 20x',
+      modelQuotaGroups: [
+        { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.45, resetTime: resetIso }] },
+      ],
+    },
+    planStatus: { status: 'identified', email: 'carpool@example.com', tierName: 'Google AI Ultra 20x' },
+    quotaCycleSummary: {
+      supported: true,
+      ready: true,
+      accountEmail: 'carpool@example.com',
+      tierName: 'Google AI Ultra 20x',
+      generatedAt: Date.now(),
+      weights: { input: 1, output: 4, cacheRead: 0.1 },
+      groups: [
+        {
+          groupKey: 'gemini-models',
+          displayName: 'Gemini Models',
+          window: 'weekly',
+          startedAt: Date.now() - 86400_000,
+          resetReason: 'fraction_rebounded',
+          resetTime: resetIso,
+          remainingFraction: 0.45,
+          accountUsedPct: 55,
+          inputTokens: 20_000_000,
+          outputTokens: 8_000_000,
+          cacheReadTokens: 30_000_000,
+          totalTokens: 58_000_000,
+          weightedTokens: 55_000_000,
+          callsCount: 88,
+          referenceWeightedTokens: 100_000_000,
+          warnThresholdPct: 50,
+          estimatedPct: 55,
+          localPct: 55,
+          pctSource: 'calibrated',
+          alertLevel: 'danger',
+          canCalibrate: true,
+          observedAccountDrop: 0.55,
+          suggestedReferenceWeightedTokens: 100_000_000,
+          byModel: [{ modelKey: 'gemini-4-neon', label: 'Gemini 4 Neon', weightedTokens: 55_000_000 }],
+        },
+      ],
+    },
+    dailyMap: {},
+    summary: { grandTotalTokens: 58_000_000 },
+  });
+
+  // Off by default so solo users are unaffected
+  assert.equal(api.getQuotaCycleSnapshotForTest().enabled, false);
+  assert.equal(api.getQuotaCycleSnapshotForTest().visible, false);
+  assert.equal(api.getModelQuotaStateForTest().localShareVisible, false);
+
+  // Settings card starts collapsed and toggling switch enables both Token panel card and bottom-left row
+  const meterHost = doc.getElementById('ag-context-meter');
+  assert.equal(meterHost.shadowRoot.getElementById('quota-share-settings-card').getAttribute('data-collapsed'), 'true');
+  const toggleBtn = meterHost.shadowRoot.getElementById('btn-toggle-quota-local-share');
+  toggleBtn.click();
+  assert.equal(savedUiPrefsPayload?.uiPreferences?.quotaLocalShareEnabled, true);
+
+  const qcSnap = api.getQuotaCycleSnapshotForTest();
+  assert.equal(qcSnap.enabled, true);
+  assert.equal(qcSnap.visible, true);
+  assert.equal(qcSnap.groupsCount, 1);
+
+  const mqSnap = api.getModelQuotaStateForTest();
+  assert.equal(mqSnap.localShareVisible, true);
+  assert.equal(mqSnap.localShareAlert, 'danger');
+  assert.equal(mqSnap.localShareText, '约 55%');
+
+  // Test concise percentage-only copy report
+  const copied = await api.copyQuotaCycleReportForTest();
+  assert.equal(copied, true);
+  assert.ok(clipboardWritten.includes('本轮本机用量'));
+  assert.ok(clipboardWritten.includes('Gemini Models：本机约 55% / 账号总 55%'));
+  assert.equal(clipboardWritten.includes('55M'), false);
+
+  // Test saving alert threshold and percent correction from UI inputs
+  const btnCfg = meterHost.shadowRoot.getElementById('btn-qc-config');
+  btnCfg.click();
+  assert.equal(api.getQuotaCycleSnapshotForTest().configOpen, true);
+  const actualInput = meterHost.shadowRoot.getElementById('qc-cfg-groups').querySelector('[data-qc-field="actualPct"]');
+  actualInput.value = '30';
+  const saveRes = await api.saveQuotaCycleConfigForTest();
+  assert.equal(saveRes.ok, true);
+  assert.equal(savedConfigPayload.weights.output, 4);
+  assert.equal(savedConfigPayload.groups['gemini-models'].warnThresholdPct, 50);
+  assert.equal(calibratedPayload.actualPct, 30);
+
+  // Toggling off hides both again
+  toggleBtn.click();
+  assert.equal(api.getQuotaCycleSnapshotForTest().visible, false);
+  assert.equal(api.getModelQuotaStateForTest().localShareVisible, false);
+
+  // Re-enable then test SSH remote hides card and bottom-left local share
+  toggleBtn.click();
+  assert.equal(api.getQuotaCycleSnapshotForTest().visible, true);
+  sandbox.__AGContextMeterRemote = { kind: 'ssh', hostId: 'box-1', label: 'box-1' };
+  api.setTokenHistoryForTest({
+    rawPlanStatus: {
+      email: 'carpool@example.com',
+      modelQuotaGroups: [
+        { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.45, resetTime: resetIso }] },
+      ],
+    },
+    quotaCycleSummary: { supported: false, ready: false, scope: 'ssh', groups: [] },
+    dailyMap: {},
+    summary: { grandTotalTokens: 58_000_000 },
+  });
+  assert.equal(api.getQuotaCycleSnapshotForTest().visible, false);
+  assert.equal(api.getModelQuotaStateForTest().localShareVisible, false);
+
+  api.dispose();
+});

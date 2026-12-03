@@ -10,6 +10,8 @@ const PROJECT_VERSION = '0.8.3';
 
 const DEFAULT_CONFIG = {
   schemaVersion: SCHEMA_VERSION,
+  networkProxy: { enabled: false, url: '' },
+  sleepBlocker: { keepDisplayAwake: false },
   modules: {
     meter: {
       enabled: true,
@@ -35,6 +37,25 @@ function getModulesConfigPath() {
   return path.join(getStateDir(), 'modules.json');
 }
 
+function normalizeStoredNetworkProxy(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_CONFIG.networkProxy };
+  }
+  return {
+    enabled: raw.enabled === true,
+    url: typeof raw.url === 'string' ? raw.url.trim() : '',
+  };
+}
+
+function normalizeStoredSleepBlocker(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_CONFIG.sleepBlocker };
+  }
+  return {
+    keepDisplayAwake: raw.keepDisplayAwake === true,
+  };
+}
+
 function loadModulesConfig() {
   const cfgPath = getModulesConfigPath();
   const current = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
@@ -43,6 +64,8 @@ function loadModulesConfig() {
     try {
       const parsed = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
       if (parsed && parsed.modules) {
+        current.networkProxy = normalizeStoredNetworkProxy(parsed.networkProxy);
+        current.sleepBlocker = normalizeStoredSleepBlocker(parsed.sleepBlocker);
         current.modules.meter = Object.assign(
           {},
           DEFAULT_CONFIG.modules.meter,
@@ -70,6 +93,8 @@ function saveModulesConfig(cfg) {
   fs.mkdirSync(path.dirname(cfgPath), { recursive: true });
   const sanitized = {
     schemaVersion: SCHEMA_VERSION,
+    networkProxy: normalizeStoredNetworkProxy(cfg?.networkProxy),
+    sleepBlocker: normalizeStoredSleepBlocker(cfg?.sleepBlocker),
     modules: {
       meter: {
         enabled: cfg?.modules?.meter?.enabled !== false,
@@ -272,6 +297,15 @@ function inspectDiskModules(customPath = null) {
     entries.includes('/dist/hakimi-asar-packer.js');
   const updaterReady = updaterSupported ? (updaterWrapped && updaterFilesOk) : updaterFilesOk;
 
+  const sleepBlockerSupported =
+    /\bclass\s+SleepBlocker\b/.test(utilsStr) || utilsStr.includes('exports.SleepBlocker = SleepBlocker;');
+  const sleepBlockerInjected =
+    utilsStr.includes(TAGS.SLEEP_BLOCKER_START) && utilsStr.includes(TAGS.SLEEP_BLOCKER_END);
+  const sleepBlockerFilesOk = entries.includes('/dist/hakimi-power-save.js');
+  const sleepBlockerReady = sleepBlockerSupported
+    ? (sleepBlockerInjected && sleepBlockerFilesOk)
+    : sleepBlockerFilesOk;
+
   return {
     found: true,
     asarPath,
@@ -287,6 +321,8 @@ function inspectDiskModules(customPath = null) {
     sshReady,
     updaterSupported,
     updaterReady,
+    sleepBlockerSupported,
+    sleepBlockerReady,
   };
 }
 
