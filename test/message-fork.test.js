@@ -364,3 +364,158 @@ test('message fork mounts after Copy, uses Fiber stepIndex, supports Scheme A in
   assert.equal(doc.getElementById('ag-message-fork-tooltip'), null);
   assert.equal(doc.getElementById('ag-message-fork-menu'), null);
 });
+
+test('⌥⌘F forks the latest turn (including macOS Option key/code), ⌥⇧⌘F targets Worktree, editable/historical-only/non-macOS cases behave safely', async () => {
+  const rendererPath = path.join(ROOT, 'payload/dist/meter-renderer.js');
+  if (!fs.existsSync(rendererPath)) buildRenderer();
+
+  const createShortcutFixture = (platform) => {
+    const doc = createDomHarness();
+    const rowActive = makeSidebarRow(doc, ACTIVE_ID);
+    doc.body.appendChild(rowActive.row);
+    const tbHist = makeMessageToolbar(doc, {
+      isLatest: false,
+      fiberSteps: [{ step: { case: 'userInput' }, status: 3, metadata: { sourceTrajectoryStepInfo: { stepIndex: 11 } } }],
+    });
+    const tbLatest = makeMessageToolbar(doc, {
+      isLatest: true,
+      fiberSteps: [{ metadata: { sourceTrajectoryStepInfo: { stepIndex: 25 } } }],
+    });
+    doc.body.appendChild(tbHist.outer);
+    doc.body.appendChild(tbLatest.outer);
+
+    const forkCalls = [];
+    const sandbox = {
+      console, Date, Math, JSON, Number, String, Boolean, Array, Object, Map, Set, RegExp, Promise, Error, URL, AbortController,
+      document: doc,
+      location: { protocol: 'https:', hostname: '127.0.0.1', pathname: `/c/${ACTIVE_ID}`, assign() {} },
+      navigator: { platform, language: 'zh-CN' },
+      localStorage: { _m: new Map(), getItem(k) { return this._m.get(k) ?? null; }, setItem(k, v) { this._m.set(k, String(v)); } },
+      matchMedia: () => ({ matches: true, addEventListener() {} }),
+      getComputedStyle: () => ({ backgroundColor: 'rgb(24, 24, 24)', display: 'block', visibility: 'visible', opacity: '1' }),
+      setInterval: (fn, ms) => { const t = setInterval(fn, ms); t.unref?.(); return t; }, clearInterval,
+      setTimeout: (fn, ms) => { const t = setTimeout(fn, ms); t.unref?.(); return t; }, clearTimeout,
+      addEventListener() {}, removeEventListener() {},
+      contextMeterAPI: {
+        forkSession: (id, opts) => { forkCalls.push({ id, opts }); return Promise.resolve({ ok: true, newCascadeId: NEW_ID, warnings: [] }); },
+        getSettings: async () => ({ ok: false }),
+        getTokenHistory: async () => ({ ok: false }),
+      },
+    };
+    sandbox.window = sandbox.globalThis = sandbox;
+    vm.runInNewContext(
+      `${fs.readFileSync(path.join(ROOT, 'payload/dist/meter-core.js'), 'utf8')}\n${fs.readFileSync(rendererPath, 'utf8')}`,
+      sandbox,
+      { filename: 'meter-renderer-message-fork-shortcut.test.js' }
+    );
+    return { doc, tbHist, tbLatest, forkCalls, api: sandbox.__AGContextMeter };
+  };
+
+  // --- macOS ---
+  const mac = createShortcutFixture('MacIntel');
+  const histBtn = mac.tbHist.group.querySelector('button[data-hakimi-msg-fork="true"]');
+  const latestBtn = mac.tbLatest.group.querySelector('button[data-hakimi-msg-fork="true"]');
+  assert.ok(histBtn && latestBtn);
+  assert.match(latestBtn.getAttribute('aria-label'), /⌥⌘F/);
+
+  // macOS ⌥⌘F（实机 Option 键会产生 key='ƒ' + code='KeyF'）始终作用于最新一轮
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'ƒ', code: 'KeyF', altKey: true, metaKey: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(JSON.parse(JSON.stringify(mac.forkCalls[0])), { id: ACTIVE_ID, opts: { forkAtStepIndex: 25, targetForkWorkspace: 1 } });
+
+  // macOS ⌥⇧⌘F（实机 Option+Shift 会产生 key='Ï' + code='KeyF'）新建 Worktree 派生
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'Ï', code: 'KeyF', altKey: true, metaKey: true, shiftKey: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(JSON.parse(JSON.stringify(mac.forkCalls[1])), { id: ACTIVE_ID, opts: { forkAtStepIndex: 25, targetForkWorkspace: 2 } });
+
+  // 无 code 的合成事件（仅 key='f'）同样兼容
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'f', altKey: true, metaKey: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(mac.forkCalls.length, 3);
+
+  // 缺少修饰键、多余 ⌃、IME 组合态、长按 repeat、defaultPrevented 均不触发
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', metaKey: true });
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', altKey: true });
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', ctrlKey: true, altKey: true, metaKey: true });
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', altKey: true, metaKey: true, isComposing: true });
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', altKey: true, metaKey: true, repeat: true });
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', altKey: true, metaKey: true, defaultPrevented: true });
+
+  // 输入框 / contenteditable="plaintext-only" / Shadow DOM 输入框内按键不触发
+  const input = mac.doc.createElement('input');
+  mac.doc.body.appendChild(input);
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'ƒ', code: 'KeyF', altKey: true, metaKey: true, target: input });
+
+  const ceBox = mac.doc.createElement('div');
+  ceBox.setAttribute('contenteditable', 'plaintext-only');
+  const ceChild = mac.doc.createElement('span');
+  ceBox.appendChild(ceChild);
+  mac.doc.body.appendChild(ceBox);
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'ƒ', code: 'KeyF', altKey: true, metaKey: true, target: ceChild });
+
+  const shadowHost = mac.doc.createElement('div');
+  const shadowInput = mac.doc.createElement('input');
+  mac.doc.body.appendChild(shadowHost);
+  mac.doc.dispatchDocEvent({
+    type: 'keydown',
+    key: 'ƒ',
+    code: 'KeyF',
+    altKey: true,
+    metaKey: true,
+    target: shadowHost,
+    composedPath: () => [shadowInput, shadowHost, mac.doc.body],
+  });
+  assert.equal(mac.forkCalls.length, 3);
+
+  // 仅剩历史轮次（无最新轮次）时不误派生历史轮次，给出 noTarget 提示
+  mac.tbLatest.outer.remove();
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'ƒ', code: 'KeyF', altKey: true, metaKey: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(mac.forkCalls.length, 3);
+  const toastEl = mac.doc.getElementById('ag-model-shortcuts-host')?.shadowRoot?.getElementById('model-switch-toast');
+  assert.ok(toastEl && !toastEl.hidden && /暂无可派生/.test(toastEl.textContent));
+
+  // 运行中且尚未产出工具栏时提示 runningDisabled 而非 noTarget
+  const stopBtn = mac.doc.createElement('button');
+  stopBtn.setAttribute('data-testid', 'stop-button');
+  mac.doc.body.appendChild(stopBtn);
+  let prevented = false;
+  mac.doc.dispatchDocEvent({
+    type: 'keydown',
+    key: 'ƒ',
+    code: 'KeyF',
+    altKey: true,
+    metaKey: true,
+    preventDefault: () => { prevented = true; },
+  });
+  assert.equal(prevented, true);
+  assert.ok(toastEl && /会话运行中/.test(toastEl.textContent));
+  stopBtn.remove();
+
+  // dispose 后快捷键失效且不抛错
+  mac.api.dispose();
+  mac.doc.dispatchDocEvent({ type: 'keydown', key: 'ƒ', code: 'KeyF', altKey: true, metaKey: true });
+  assert.equal(mac.forkCalls.length, 3);
+
+  // --- 非 macOS（Linux / Windows）---
+  const linux = createShortcutFixture('Linux x86_64');
+  const linuxLatestBtn = linux.tbLatest.group.querySelector('button[data-hakimi-msg-fork="true"]');
+  assert.ok(linuxLatestBtn);
+  assert.match(linuxLatestBtn.getAttribute('aria-label'), /Ctrl\+Alt\+F/);
+  assert.doesNotMatch(linuxLatestBtn.getAttribute('aria-label'), /⌥⌘F/);
+
+  // Linux 下忽略 Meta 组合，响应 Ctrl+Alt+F 与 Ctrl+Alt+Shift+F
+  linux.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', altKey: true, metaKey: true });
+  linux.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', ctrlKey: true, altKey: true, metaKey: true });
+  assert.equal(linux.forkCalls.length, 0);
+
+  linux.doc.dispatchDocEvent({ type: 'keydown', key: 'f', code: 'KeyF', ctrlKey: true, altKey: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(JSON.parse(JSON.stringify(linux.forkCalls[0])), { id: ACTIVE_ID, opts: { forkAtStepIndex: 25, targetForkWorkspace: 1 } });
+
+  linux.doc.dispatchDocEvent({ type: 'keydown', key: 'F', code: 'KeyF', ctrlKey: true, altKey: true, shiftKey: true });
+  await new Promise((r) => setTimeout(r, 10));
+  assert.deepEqual(JSON.parse(JSON.stringify(linux.forkCalls[1])), { id: ACTIVE_ID, opts: { forkAtStepIndex: 25, targetForkWorkspace: 2 } });
+
+  linux.api.dispose();
+});

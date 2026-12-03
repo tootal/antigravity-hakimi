@@ -78,9 +78,14 @@
       en: 'Fork from here (Shift+click / Right-click: New Worktree)'
     },
     'msg.fork.tipLatest': {
-      'zh-CN': '派生会话分支（Shift+点击 / 右键：新 Worktree）',
-      'zh-TW': '派生工作階段分支（Shift+點擊 / 右鍵：新 Worktree）',
-      en: 'Fork conversation (Shift+click / Right-click: New Worktree)'
+      'zh-CN': '派生会话分支（{shortcut}；Shift+点击 / 右键：新 Worktree）',
+      'zh-TW': '派生工作階段分支（{shortcut}；Shift+點擊 / 右鍵：新 Worktree）',
+      en: 'Fork conversation ({shortcut}; Shift+click / Right-click: New Worktree)'
+    },
+    'msg.fork.noTarget': {
+      'zh-CN': '当前会话暂无可派生分支的轮次',
+      'zh-TW': '目前工作階段暫無可派生分支的輪次',
+      en: 'No forkable turn in this conversation'
     },
     'msg.fork.busy': { 'zh-CN': '正在从此处派生分支…', 'zh-TW': '正在從此處派生分支…', en: 'Forking from here…' },
     'msg.fork.busyWorktree': { 'zh-CN': '正在新建 Worktree 并派生分支…', 'zh-TW': '正在新建 Worktree 並派生分支…', en: 'Creating Worktree for forked conversation…' },
