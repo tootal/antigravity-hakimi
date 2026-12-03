@@ -28,6 +28,7 @@
    - 独立停靠于左侧栏底部「设置」上方（侧栏收起或手动最小化时自动缩为双/单同心圆环状态点），实时展示当前模型本周额度与可折叠的 5 小时额度，支持一键切换「已用 / 剩余」口径并在每轮对话结束后自动刷新（10 分钟冷却防抖）。
    - 卡片内置当前模型 **Effort 思考档位**速切步进按钮，并配备二级快捷键浮层，支持录制全局组合键以直达指定模型/档位、上下切换模型或调整 Effort。
    - **原生模型列表显示 / 隐藏**：在原生模型下拉框标题栏注入齿轮按钮进入 `Show / Hide` 编辑态，可按模型开关隐藏不常用项（当前激活模型锁定不可隐藏，支持 `Show all` 一键恢复并自动折叠空分组与重复分隔线）；隐藏名单全局跨重启持久化，同步从 `modelNext` / `modelPrev` 快捷键循环中过滤，已绑定的直达模型预设仍保留可用。
+   - **拼车本机周期占比（默认关闭）**：在「配置」页折叠卡片「🚗 拼车本机占比」按需开启（实时生效，无需重启）。开启后按账号与配额池自动追踪主周期（`weekly` 等非 `5h` 窗口），在自然到期、官方 `resetTime` 跳变（>10 分钟）或突发回满（残量回弹 ≥10%）时自动清零重计；自动归因本机活跃期间的额度降幅并排除其他设备消耗，支持直填占比校准或单人一键校准、可配置预警阈值（默认 50%）与极简百分比一键复制，并在左下角额度卡片展示原生扁平占比行、在 Token 面板顶部展示账号总用量与本机占比叠加进度条。仅限本机窗口，Remote SSH 窗口自动隐藏。
 
 5. **实时上下文监控、缓存命中率告警与纯 Token 历史看板**
    - 顶栏悬浮胶囊（Context Meter）实时展示当前会话上下文 Token 占用进度、输入/输出速率（`tok/s`）、上下文缓存命中率，以及 8 类失败原因自动分类诊断。
@@ -200,12 +201,12 @@ bash ./build-hakimi.sh --stage-only --local
   - `hakimi-builder.js` / `hakimi-codesign.js` / `hakimi-updater.js` / `hakimi-upgrade-helper.js` / `hakimi-icon-manager.js`：官方源极简/完整清单拉取与 Google 验签、基于公开 GitHub Web 端点（`commits/main.atom` / `info/refs` / `compare/*.patch`，零 `api.github.com`）的 `main` 提交对比与沙盒试构建、持久化本机代码签名证书自动创建与身份继承、双源静默升级状态机与 `dist/updater.js` 接管桥接、应用内图标实时预览与沙盒替换/还原、零依赖脱离式 APFS 原子冷替换与 Orphan GC
   - `meter-region-unlock.js` / `meter-cli-unlock.js` / `meter-ssh.js` / `meter-enhance.js`：桌面端与 `agy` CLI 地区解锁、Remote SSH 远端 ELF64 自动解锁、一次性远端账号冷切重启编排与会话通道、后台语言服务检测与重启
   - `meter-account-cold-helper.js` / `meter-account-switcher.js`：macOS 钥匙串多账号冷切换独立工作进程与编排引擎（含钥匙串身份防错配、活动账号档位同步与 Remote SSH 只读 Vault 选号同步）
-  - `meter-main.js` / `meter-shell-runner.js` / `local-api.js` / `meter-collector.js` / `meter-core.js` / `meter-storage.js`：主进程 IPC（含会话 Fork 与本机 Shell 代码块流式执行/工作区 `cwd` 解析路由）、本地 API、Token 历史与额度采集、Ultra `5x`/`20x` 套餐识别及纯 Token 统计分析
+  - `meter-main.js` / `meter-shell-runner.js` / `local-api.js` / `meter-collector.js` / `meter-core.js` / `meter-storage.js` / `meter-quota-cycle.js`：主进程 IPC（含会话 Fork、本机 Shell 代码块流式执行/工作区 `cwd` 解析及拼车周期占比路由）、本地 API、Token 历史与额度采集、主周期重置追踪与本机占比归因、Ultra `5x`/`20x` 套餐识别及纯 Token 统计分析
   - `i18n/i18n-runtime.js` & `i18n/zh-CN.json`：桌面端简体中文 DOM 翻译运行时与词库
-- `src/renderer/`：Context Meter 悬浮胶囊、消息级 Time-Travel Fork 按钮与右键双项菜单（`message-fork.js`）、Shell 代码块一键 `▶ 运行` 按钮与内嵌流式输出抽屉（`code-block-runner.js`）、原生模型列表显示/隐藏管理（`model-visibility.js`）、顶栏升级提示与设置面板、左下角模型额度与 Effort 速切卡片、自定义快捷键浮层、多账号冷切换浮层、速率对比与纯 Token 热力图源码
+- `src/renderer/`：Context Meter 悬浮胶囊、消息级 Time-Travel Fork 按钮与右键双项菜单（`message-fork.js`）、Shell 代码块一键 `▶ 运行` 按钮与内嵌流式输出抽屉（`code-block-runner.js`）、原生模型列表显示/隐藏管理（`model-visibility.js`）、拼车本机周期占比与预警卡片（`quota-cycle.js`）、顶栏升级提示与设置面板、左下角模型额度与 Effort 速切卡片、自定义快捷键浮层、多账号冷切换浮层、速率对比与纯 Token 热力图源码
 - `unlock/agy-cli/agy-patch.py`：独立 Python 版 `agy` CLI 自适应地区解锁工具
 - `linux/`：Linux 专用轻量补丁工具（`hakimi-linux.py` / `hakimi-linux.sh` / `README.md`），同时覆盖 `agy` CLI 与 `~/.antigravity-hub-server/bin/*/language_server`，支持 `status` / `patch` / `restore` 与 systemd 用户定时器自动重打，不触碰桌面端安装目录
-- `test/`：自动化单元测试套件（持久化代码签名、Shell 代码块一键运行、双源自动升级与原子冷替换、应用内图标替换与还原、冷切账号与防错配、消息级 Time-Travel Fork、ARM64/ELF64 地区解锁与 Linux 独立工具、ASAR 打包与符号守卫、模型额度/显示隐藏与快捷键、Remote SSH）
+- `test/`：自动化单元测试套件（持久化代码签名、Shell 代码块一键运行、双源自动升级与原子冷替换、应用内图标替换与还原、冷切账号与防错配、消息级 Time-Travel Fork、ARM64/ELF64 地区解锁与 Linux 独立工具、ASAR 打包与符号守卫、模型额度/显示隐藏/拼车周期占比与快捷键、Remote SSH）
 
 ---
 
