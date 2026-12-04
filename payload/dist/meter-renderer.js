@@ -528,10 +528,45 @@
       display:none!important;
     }
 
+    /* Top-layer popover UA 样式归一化，确保定位与外观完全由面板/气泡自身样式控制 */
+    [popover]{
+      inset:auto;
+      margin:0;
+      color:inherit;
+    }
+    [popover]::backdrop{
+      background:transparent;
+      pointer-events:none;
+    }
+    @supports selector(:popover-open){
+      .ag-panel[popover]:not(:popover-open),
+      #overflow-menu[popover]:not(:popover-open),
+      #color-picker-popover[popover]:not(:popover-open),
+      #context-tooltip[popover]:not(:popover-open),
+      #topbar-action-tooltip[popover]:not(:popover-open),
+      .heat-popover[popover]:not(:popover-open){
+        display:none!important;
+      }
+    }
+    @starting-style{
+      .ag-panel[popover]:popover-open{
+        opacity:0;
+        transform:translateY(-6px);
+      }
+      #context-tooltip[popover]:popover-open,
+      #topbar-action-tooltip[popover]:popover-open{
+        opacity:0;
+        transform:translateY(2px);
+      }
+      .heat-popover[popover]:popover-open{
+        opacity:0;
+      }
+    }
+
     /* 上下文悬停信息气泡（严格还原参考图三层结构） */
     #context-tooltip{
       position:fixed;top:0;left:0;z-index:2147483600;
-      min-width:166px;max-width:268px;padding:9px 13px;
+      min-width:166px;max-width:268px;padding:9px 13px;overflow:visible;
       border-radius:10px;border:1px solid var(--ag-float-border);
       background:var(--ag-float-bg);color:var(--ag-text-primary);
       box-shadow:var(--ag-float-shadow);
@@ -566,7 +601,7 @@
     /* 顶部快捷操作悬停说明与点击反馈气泡 */
     #topbar-action-tooltip{
       position:fixed;top:0;left:0;z-index:2147483601;
-      min-width:148px;max-width:264px;padding:7px 11px;
+      min-width:148px;max-width:264px;padding:7px 11px;overflow:visible;
       border-radius:9px;border:1px solid var(--ag-float-border);
       background:var(--ag-float-bg);color:var(--ag-text-primary);
       box-shadow:var(--ag-float-shadow);
@@ -633,7 +668,7 @@
     /* 窄屏溢出菜单浮层 */
     #overflow-menu{
       position:fixed;top:36px;right:12px;z-index:2147483500;
-      width:220px;padding:6px;border-radius:10px;
+      width:220px;max-height:calc(100vh - 52px);overflow-y:auto;padding:6px;border-radius:10px;
       border:1px solid var(--ag-float-border);
       background:var(--ag-float-bg);color:var(--ag-text-primary);
       box-shadow:var(--ag-float-shadow);
@@ -1304,7 +1339,7 @@
       white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
     }
 
-    .heat-popover{position:fixed;pointer-events:none;background:var(--ag-pop-bg);border:1px solid var(--ag-pop-border);border-radius:8px;padding:7px 11px;box-shadow:var(--ag-pop-shadow);z-index:2147483600;opacity:0;transform:translate(-50%,-100%) translateY(-6px);transition:opacity .12s ease}
+    .heat-popover{position:fixed;pointer-events:none;background:var(--ag-pop-bg);color:var(--ag-pop-text);border:1px solid var(--ag-pop-border);border-radius:8px;padding:7px 11px;box-shadow:var(--ag-pop-shadow);z-index:2147483600;overflow:visible;opacity:0;transform:translate(-50%,-100%) translateY(-6px);transition:opacity .12s ease}
     .pop-date{font-size:11.5px;color:var(--ag-pop-muted)}
     .pop-val{font-size:13.5px;font-weight:600;color:var(--ag-pop-text);margin:2px 0 4px}
     .pop-det{font-size:10.5px;color:var(--ag-pop-sub);margin-top:2px;display:flex;gap:12px;align-items:flex-start}
@@ -1816,20 +1851,20 @@
   </button>
 
   <!-- 上下文圆环悬停/聚焦信息气泡（参考图三层结构） -->
-  <div id="context-tooltip" role="tooltip" data-visible="false" data-placement="bottom">
+  <div id="context-tooltip" popover="manual" role="tooltip" data-visible="false" data-placement="bottom">
     <div id="ctx-tip-title" class="ctx-tip-title" data-i18n="tip.title.default">上下文窗口：</div>
     <div id="ctx-tip-pct" class="ctx-tip-pct" data-i18n="tip.pct.notReady">数据尚未就绪</div>
     <div id="ctx-tip-detail" class="ctx-tip-detail" data-i18n="tip.detail.loading">正在读取当前会话上下文用量…</div>
   </div>
 
   <!-- 顶部快捷操作悬停说明与点击反馈气泡 -->
-  <div id="topbar-action-tooltip" role="tooltip" data-visible="false" data-placement="bottom" data-tone="default">
+  <div id="topbar-action-tooltip" popover="manual" role="tooltip" data-visible="false" data-placement="bottom" data-tone="default">
     <div id="topbar-tip-title" class="topbar-tip-title"></div>
     <div id="topbar-tip-desc" class="topbar-tip-desc"></div>
   </div>
 
   <!-- 窄屏溢出菜单 -->
-  <div id="overflow-menu" hidden aria-label="更多统计快捷菜单" data-i18n-aria="overflow.aria">
+  <div id="overflow-menu" popover="manual" hidden aria-label="更多统计快捷菜单" data-i18n-aria="overflow.aria">
     <button id="overflow-speed-btn" class="overflow-item" type="button">
       <span class="overflow-item-label"><span>⚡</span><span data-i18n="overflow.speed">输出速度</span></span>
       <span id="overflow-speed-val" class="overflow-item-val">-- tok/s</span>
@@ -1845,7 +1880,7 @@
   </div>
 
   <!-- 弹出式面板 1: 会话上下文与速度监控 (#panel, 450px) -->
-  <section id="panel" class="ag-panel" hidden aria-label="会话与上下文详情" data-i18n-aria="panel.ctx.aria">
+  <section id="panel" class="ag-panel" popover="manual" hidden aria-label="会话与上下文详情" data-i18n-aria="panel.ctx.aria">
     <div class="panel-header-bar">
       <div class="panel-title">
         <span class="panel-title-text" style="font-size:13px;font-weight:600;color:var(--ag-text-primary)" data-i18n="panel.ctx.title">💬 当前会话上下文</span>
@@ -2404,7 +2439,7 @@
   </section>
 
   <!-- 弹出式面板 2: Token 用量一览 (#panel-tokens, 730px) -->
-  <section id="panel-tokens" class="ag-panel" hidden aria-label="Token 用量一览" data-i18n-aria="badge.tokens.aria">
+  <section id="panel-tokens" class="ag-panel" popover="manual" hidden aria-label="Token 用量一览" data-i18n-aria="badge.tokens.aria">
     <div class="panel-header-bar">
       <div class="panel-title panel-title-tokens">
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ag-custom-token-accent,var(--ag-token-accent-default))"><path d="M3 13V9M8 13V4M13 13V7"></path></svg>
@@ -2715,7 +2750,7 @@
   </section>
 
   <!-- 自定义颜色选取器面板（替换系统原生取色器） -->
-  <div id="color-picker-popover" hidden role="dialog" aria-label="颜色选取器" data-i18n-aria="cp.title">
+  <div id="color-picker-popover" popover="manual" hidden role="dialog" aria-label="颜色选取器" data-i18n-aria="cp.title">
     <div class="cp-header">
       <div class="cp-title">
         <span data-i18n="cp.title">🎨 颜色选取器</span>
@@ -2773,7 +2808,7 @@
   </div>
 
   <!-- 热力图浮动 Tooltip -->
-  <div class="heat-popover" id="heat-pop">
+  <div class="heat-popover" id="heat-pop" popover="manual">
     <div class="pop-date" id="heat-pop-date">10月24日</div>
     <div class="pop-val" id="heat-pop-val">2.47亿 个 Token</div>
     <div class="pop-det" id="heat-pop-det"></div>
@@ -4826,6 +4861,7 @@
     pop.classList?.remove?.('is-closing');
     pop.classList?.add?.('is-opening');
     pop.hidden = false;
+    showTopLayerPopover(pop);
     positionColorPickerPopover();
 
     if (typeof requestAnimationFrame === 'function') {
@@ -4857,6 +4893,7 @@
       pop.setAttribute?.('data-closing', 'false');
       pop.classList?.remove?.('is-opening', 'is-closing');
       pop.hidden = true;
+      hideTopLayerPopover(pop);
       return;
     }
 
@@ -4867,6 +4904,7 @@
         pop.setAttribute?.('data-closing', 'false');
         pop.classList?.remove?.('is-opening', 'is-closing');
         pop.hidden = true;
+        hideTopLayerPopover(pop);
       }
     }, 130);
   }
@@ -5272,6 +5310,118 @@
     } catch {}
   }
 
+  function supportsTopLayerPopover(node) {
+    return Boolean(
+      node &&
+      typeof node.showPopover === 'function' &&
+      typeof node.hidePopover === 'function'
+    );
+  }
+
+  function isTopLayerPopoverOpen(node) {
+    if (!node) return false;
+    try {
+      if (typeof node.matches === 'function') {
+        return node.matches(':popover-open');
+      }
+    } catch {}
+    return false;
+  }
+
+  function showTopLayerPopover(node) {
+    if (!supportsTopLayerPopover(node)) return false;
+    try {
+      if (!isTopLayerPopoverOpen(node)) {
+        node.showPopover();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function hideTopLayerPopover(node) {
+    if (!supportsTopLayerPopover(node)) return false;
+    try {
+      if (isTopLayerPopoverOpen(node)) {
+        node.hidePopover();
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  function isColorPickerActivelyOpen(node) {
+    return Boolean(
+      node &&
+      !node.hidden &&
+      node.getAttribute?.('data-closing') !== 'true' &&
+      !node.classList?.contains?.('is-closing')
+    );
+  }
+
+  function hasDetachedOpenTopLayerPopover() {
+    const pContext = el('panel');
+    if (pContext && !pContext.hidden && supportsTopLayerPopover(pContext) && !isTopLayerPopoverOpen(pContext)) return true;
+    const pTokens = el('panel-tokens');
+    if (pTokens && !pTokens.hidden && supportsTopLayerPopover(pTokens) && !isTopLayerPopoverOpen(pTokens)) return true;
+    const pOverflow = el('overflow-menu');
+    if (pOverflow && !pOverflow.hidden && supportsTopLayerPopover(pOverflow) && !isTopLayerPopoverOpen(pOverflow)) return true;
+    const ctxTip = el('context-tooltip');
+    if (ctxTip && ctxTip.getAttribute?.('data-visible') === 'true' && supportsTopLayerPopover(ctxTip) && !isTopLayerPopoverOpen(ctxTip)) return true;
+    const actionTip = el('topbar-action-tooltip');
+    if (actionTip && actionTip.getAttribute?.('data-visible') === 'true' && supportsTopLayerPopover(actionTip) && !isTopLayerPopoverOpen(actionTip)) return true;
+    const colorPop = el('color-picker-popover');
+    if (isColorPickerActivelyOpen(colorPop) && supportsTopLayerPopover(colorPop) && !isTopLayerPopoverOpen(colorPop)) return true;
+    const hPop = el('heat-pop');
+    if (hPop && hPop.style?.opacity === '1' && supportsTopLayerPopover(hPop) && !isTopLayerPopoverOpen(hPop)) return true;
+    return false;
+  }
+
+  function repromoteOpenTopLayerPopovers() {
+    const pContext = el('panel');
+    const pTokens = el('panel-tokens');
+    const pOverflow = el('overflow-menu');
+    const ctxTip = el('context-tooltip');
+    const actionTip = el('topbar-action-tooltip');
+    const colorPop = el('color-picker-popover');
+    const hPop = el('heat-pop');
+    if (pContext && !pContext.hidden) showTopLayerPopover(pContext);
+    if (pTokens && !pTokens.hidden) showTopLayerPopover(pTokens);
+    if (pOverflow && !pOverflow.hidden) showTopLayerPopover(pOverflow);
+    if (ctxTip && ctxTip.getAttribute?.('data-visible') === 'true') showTopLayerPopover(ctxTip);
+    if (actionTip && actionTip.getAttribute?.('data-visible') === 'true') showTopLayerPopover(actionTip);
+    if (isColorPickerActivelyOpen(colorPop)) showTopLayerPopover(colorPop);
+    if (hPop && hPop.style?.opacity === '1') showTopLayerPopover(hPop);
+  }
+
+  function hideAllTopLayerPopovers() {
+    for (const id of ['heat-pop', 'color-picker-popover', 'topbar-action-tooltip', 'context-tooltip', 'overflow-menu', 'panel-tokens', 'panel']) {
+      hideTopLayerPopover(el(id));
+    }
+  }
+
+  function mountHostToContainer(parent, refNode = null) {
+    if (!parent || host.parentElement === parent) return;
+    let movedAtomically = false;
+    if (host.isConnected && typeof parent.moveBefore === 'function') {
+      try {
+        parent.moveBefore(host, refNode || null);
+        movedAtomically = host.parentElement === parent;
+      } catch {
+        movedAtomically = false;
+      }
+    }
+    if (!movedAtomically) {
+      if (refNode && typeof parent.insertBefore === 'function') {
+        parent.insertBefore(host, refNode);
+      } else if (typeof parent.appendChild === 'function') {
+        parent.appendChild(host);
+      }
+    }
+  }
+
   function ensureHostDocked() {
     if (state.disposed) return;
     syncWindowControlsOverlay();
@@ -5293,13 +5443,8 @@
         }
       } catch {}
 
-      if (host.parentElement !== targetContainer) {
-        if (targetContainer.firstChild && targetContainer !== titlebar) {
-          targetContainer.insertBefore(host, targetContainer.firstChild);
-        } else {
-          targetContainer.appendChild(host);
-        }
-      }
+      const refNode = (targetContainer !== titlebar && targetContainer.firstChild) ? targetContainer.firstChild : null;
+      mountHostToContainer(targetContainer, refNode);
       host.setAttribute('data-dock', 'flow');
       try {
         host.style.removeProperty?.('right');
@@ -5336,12 +5481,11 @@
       }
     } else {
       const fallbackParent = document.body || document.documentElement;
-      if (fallbackParent && host.parentElement !== fallbackParent) {
-        fallbackParent.appendChild(host);
-      }
+      mountHostToContainer(fallbackParent, null);
       host.setAttribute('data-dock', 'fixed');
       updateFixedFallbackPosition();
     }
+    repromoteOpenTopLayerPopovers();
     updateResponsiveLayout();
   }
 
@@ -5482,7 +5626,10 @@
     if (prev !== nextMode) {
       if (nextMode !== 'minimal') {
         const om = el('overflow-menu');
-        if (om) om.hidden = true;
+        if (om) {
+          om.hidden = true;
+          hideTopLayerPopover(om);
+        }
         el('badge-overflow')?.setAttribute('aria-expanded', 'false');
       }
       syncSpeedBadgeText();
@@ -5572,6 +5719,7 @@
     hideTopbarActionTooltip(true);
     state.tooltipOpen = true;
     tip.setAttribute('data-visible', 'true');
+    showTopLayerPopover(tip);
     positionContextTooltip();
   }
 
@@ -5580,6 +5728,7 @@
     if (!tip) return;
     state.tooltipOpen = false;
     tip.setAttribute('data-visible', 'false');
+    hideTopLayerPopover(tip);
   }
 
   let activeTopbarTipKind = null;
@@ -5691,6 +5840,7 @@
     activeTopbarTipKind = kind;
     syncTopbarActionTooltipContent(kind);
     tip.setAttribute('data-visible', 'true');
+    showTopLayerPopover(tip);
     positionTopbarActionTooltip(anchorEl);
   }
 
@@ -5711,6 +5861,7 @@
     descEl.textContent = '';
     descEl.hidden = true;
     tip.setAttribute('data-visible', 'true');
+    showTopLayerPopover(tip);
     positionTopbarActionTooltip(anchorEl);
     topbarTipFeedbackTimer = setTimeout(() => {
       hideTopbarActionTooltip(true);
@@ -5725,7 +5876,9 @@
     }
     isTopbarTipFeedback = false;
     activeTopbarTipKind = null;
-    el('topbar-action-tooltip')?.setAttribute('data-visible', 'false');
+    const tip = el('topbar-action-tooltip');
+    tip?.setAttribute('data-visible', 'false');
+    hideTopLayerPopover(tip);
   }
 
   let elevatedStackAncestor = null;
@@ -5733,10 +5886,22 @@
   function syncHostStackingElevation(elevate) {
     try {
       if (elevate) {
+        const activeOverlay = !el('panel-tokens')?.hidden
+          ? el('panel-tokens')
+          : (!el('panel')?.hidden
+            ? el('panel')
+            : (!el('overflow-menu')?.hidden ? el('overflow-menu') : null));
+        if (activeOverlay && isTopLayerPopoverOpen(activeOverlay)) {
+          if (elevatedStackAncestor?.style) {
+            elevatedStackAncestor.style.zIndex = '';
+            elevatedStackAncestor = null;
+          }
+          return;
+        }
         const z0 = host.closest?.('div.relative.z-0');
         if (z0?.style) {
           elevatedStackAncestor = z0;
-          z0.style.zIndex = '40';
+          z0.style.zIndex = '2147483000';
         }
       } else if (elevatedStackAncestor?.style) {
         elevatedStackAncestor.style.zIndex = '';
@@ -5807,7 +5972,7 @@
     }
     if (typeof MutationObserver !== 'undefined' && document.body) {
       hostDomObserver = new MutationObserver((mutations) => {
-        if (!host.isConnected || host.getAttribute('data-dock') !== 'flow' || !findHostTitlebar()?.contains?.(host)) {
+        if (!host.isConnected || host.getAttribute('data-dock') !== 'flow' || !findHostTitlebar()?.contains?.(host) || hasDetachedOpenTopLayerPopover()) {
           scheduleLayoutSync();
           return;
         }
@@ -5856,15 +6021,21 @@
     const bTokens = el('badge-tokens');
     const bOverflow = el('badge-overflow');
 
-    if (pOverflow) pOverflow.hidden = true;
+    if (pOverflow) {
+      pOverflow.hidden = true;
+      hideTopLayerPopover(pOverflow);
+    }
     bOverflow?.setAttribute('aria-expanded', 'false');
+    hidePopover();
 
     if (target === 'tokens') {
       hideContextTooltip();
       hideTopbarActionTooltip(true);
-      closeColorPicker();
+      closeColorPicker(true);
       pContext.hidden = true;
+      hideTopLayerPopover(pContext);
       pTokens.hidden = false;
+      showTopLayerPopover(pTokens);
       bContext.setAttribute('aria-expanded', 'false');
       bSpeed?.setAttribute('aria-expanded', 'false');
       bCache?.setAttribute('aria-expanded', 'false');
@@ -5881,10 +6052,12 @@
     } else if (target === 'context') {
       hideContextTooltip();
       hideTopbarActionTooltip(true);
-      closeColorPicker();
+      closeColorPicker(true);
       setPlanDetailExpanded(false, { skipReposition: true });
       pTokens.hidden = true;
+      hideTopLayerPopover(pTokens);
       pContext.hidden = false;
+      showTopLayerPopover(pContext);
       bContext.setAttribute('aria-expanded', 'true');
       bSpeed?.setAttribute('aria-expanded', 'true');
       bCache?.setAttribute('aria-expanded', String(activeContextTab === 'session'));
@@ -5908,12 +6081,13 @@
       setPlanDetailExpanded(false, { skipReposition: true });
       pContext.hidden = true;
       pTokens.hidden = true;
+      hideTopLayerPopover(pContext);
+      hideTopLayerPopover(pTokens);
       bContext.setAttribute('aria-expanded', 'false');
       bSpeed?.setAttribute('aria-expanded', 'false');
       bCache?.setAttribute('aria-expanded', 'false');
       bTokens.setAttribute('aria-expanded', 'false');
-      closeColorPicker();
-      hidePopover();
+      closeColorPicker(true);
       syncHostStackingElevation(false);
     }
   }
@@ -5944,6 +6118,8 @@
     hideContextTooltip();
     hideTopbarActionTooltip(true);
     pOverflow.hidden = !willOpen;
+    if (willOpen) showTopLayerPopover(pOverflow);
+    else hideTopLayerPopover(pOverflow);
     el('badge-overflow')?.setAttribute('aria-expanded', String(willOpen));
     syncHostStackingElevation(willOpen);
     if (willOpen) positionFloatingPanels();
@@ -16435,8 +16611,17 @@
   const heatPopVal = el('heat-pop-val');
   const heatPopDet = el('heat-pop-det');
 
+  function showHeatPopover() {
+    if (!heatPop) return;
+    showTopLayerPopover(heatPop);
+    heatPop.style.opacity = '1';
+  }
+
   function hidePopover() {
-    if (heatPop) heatPop.style.opacity = '0';
+    if (heatPop) {
+      heatPop.style.opacity = '0';
+      hideTopLayerPopover(heatPop);
+    }
   }
 
   function updateHeatTabThumb() {
@@ -16567,7 +16752,10 @@
       hideContextTooltip();
       hideTopbarActionTooltip(true);
       const om = el('overflow-menu');
-      if (om) om.hidden = true;
+      if (om) {
+        om.hidden = true;
+        hideTopLayerPopover(om);
+      }
       syncHostStackingElevation(false);
       return;
     }
@@ -16614,7 +16802,10 @@
       hideContextTooltip();
       hideTopbarActionTooltip(true);
       const om = el('overflow-menu');
-      if (om) om.hidden = true;
+      if (om) {
+        om.hidden = true;
+        hideTopLayerPopover(om);
+      }
       syncHostStackingElevation(false);
       el('badge')?.focus?.();
     }
@@ -17238,7 +17429,7 @@
           const r = cell.getBoundingClientRect();
           heatPop.style.left = `${r.left + r.width / 2}px`;
           heatPop.style.top = `${r.top - 6}px`;
-          heatPop.style.opacity = '1';
+          showHeatPopover();
         };
 
         cell.addEventListener('mouseenter', showPop);
@@ -17314,7 +17505,7 @@
         const r = col.getBoundingClientRect();
         heatPop.style.left = `${r.left + r.width / 2}px`;
         heatPop.style.top = `${r.top - 6}px`;
-        heatPop.style.opacity = '1';
+        showHeatPopover();
       };
 
       col.addEventListener('mouseenter', showPop);
@@ -17426,7 +17617,7 @@
       heatPopDet.style.display = 'block';
       heatPop.style.left = `${e.clientX}px`;
       heatPop.style.top = `${r.top + (height - (pt.val / max) * (height - 12)) - 6}px`;
-      heatPop.style.opacity = '1';
+      showHeatPopover();
     };
     cvs.onmouseleave = hidePopover;
 
@@ -17546,7 +17737,7 @@
         const r = cell.getBoundingClientRect();
         heatPop.style.left = `${r.left + r.width / 2}px`;
         heatPop.style.top = `${r.top - 6}px`;
-        heatPop.style.opacity = '1';
+        showHeatPopover();
       };
 
       cell.addEventListener('mouseenter', showPop);
@@ -17713,7 +17904,7 @@
         const r = g.getBoundingClientRect ? g.getBoundingClientRect() : { left: cx, top: cy, width: radius * 2 };
         heatPop.style.left = `${r.left + (r.width || 0) / 2}px`;
         heatPop.style.top = `${r.top - 6}px`;
-        heatPop.style.opacity = '1';
+        showHeatPopover();
       };
 
       g.addEventListener('mouseenter', showPop);
@@ -18714,6 +18905,7 @@
         topbarTipFeedbackTimer = null;
       }
       if (layoutRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRaf);
+      hideAllTopLayerPopovers();
       syncHostStackingElevation(false);
       try { themeObserver?.disconnect(); } catch {}
       try { resizeObserver?.disconnect(); } catch {}

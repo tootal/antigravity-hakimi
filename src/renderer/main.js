@@ -121,15 +121,21 @@
     const bTokens = el('badge-tokens');
     const bOverflow = el('badge-overflow');
 
-    if (pOverflow) pOverflow.hidden = true;
+    if (pOverflow) {
+      pOverflow.hidden = true;
+      hideTopLayerPopover(pOverflow);
+    }
     bOverflow?.setAttribute('aria-expanded', 'false');
+    hidePopover();
 
     if (target === 'tokens') {
       hideContextTooltip();
       hideTopbarActionTooltip(true);
-      closeColorPicker();
+      closeColorPicker(true);
       pContext.hidden = true;
+      hideTopLayerPopover(pContext);
       pTokens.hidden = false;
+      showTopLayerPopover(pTokens);
       bContext.setAttribute('aria-expanded', 'false');
       bSpeed?.setAttribute('aria-expanded', 'false');
       bCache?.setAttribute('aria-expanded', 'false');
@@ -146,10 +152,12 @@
     } else if (target === 'context') {
       hideContextTooltip();
       hideTopbarActionTooltip(true);
-      closeColorPicker();
+      closeColorPicker(true);
       setPlanDetailExpanded(false, { skipReposition: true });
       pTokens.hidden = true;
+      hideTopLayerPopover(pTokens);
       pContext.hidden = false;
+      showTopLayerPopover(pContext);
       bContext.setAttribute('aria-expanded', 'true');
       bSpeed?.setAttribute('aria-expanded', 'true');
       bCache?.setAttribute('aria-expanded', String(activeContextTab === 'session'));
@@ -173,12 +181,13 @@
       setPlanDetailExpanded(false, { skipReposition: true });
       pContext.hidden = true;
       pTokens.hidden = true;
+      hideTopLayerPopover(pContext);
+      hideTopLayerPopover(pTokens);
       bContext.setAttribute('aria-expanded', 'false');
       bSpeed?.setAttribute('aria-expanded', 'false');
       bCache?.setAttribute('aria-expanded', 'false');
       bTokens.setAttribute('aria-expanded', 'false');
-      closeColorPicker();
-      hidePopover();
+      closeColorPicker(true);
       syncHostStackingElevation(false);
     }
   }
@@ -209,6 +218,8 @@
     hideContextTooltip();
     hideTopbarActionTooltip(true);
     pOverflow.hidden = !willOpen;
+    if (willOpen) showTopLayerPopover(pOverflow);
+    else hideTopLayerPopover(pOverflow);
     el('badge-overflow')?.setAttribute('aria-expanded', String(willOpen));
     syncHostStackingElevation(willOpen);
     if (willOpen) positionFloatingPanels();
@@ -2260,6 +2271,7 @@
         topbarTipFeedbackTimer = null;
       }
       if (layoutRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRaf);
+      hideAllTopLayerPopovers();
       syncHostStackingElevation(false);
       try { themeObserver?.disconnect(); } catch {}
       try { resizeObserver?.disconnect(); } catch {}

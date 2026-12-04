@@ -55,20 +55,20 @@
   </button>
 
   <!-- 上下文圆环悬停/聚焦信息气泡（参考图三层结构） -->
-  <div id="context-tooltip" role="tooltip" data-visible="false" data-placement="bottom">
+  <div id="context-tooltip" popover="manual" role="tooltip" data-visible="false" data-placement="bottom">
     <div id="ctx-tip-title" class="ctx-tip-title" data-i18n="tip.title.default">上下文窗口：</div>
     <div id="ctx-tip-pct" class="ctx-tip-pct" data-i18n="tip.pct.notReady">数据尚未就绪</div>
     <div id="ctx-tip-detail" class="ctx-tip-detail" data-i18n="tip.detail.loading">正在读取当前会话上下文用量…</div>
   </div>
 
   <!-- 顶部快捷操作悬停说明与点击反馈气泡 -->
-  <div id="topbar-action-tooltip" role="tooltip" data-visible="false" data-placement="bottom" data-tone="default">
+  <div id="topbar-action-tooltip" popover="manual" role="tooltip" data-visible="false" data-placement="bottom" data-tone="default">
     <div id="topbar-tip-title" class="topbar-tip-title"></div>
     <div id="topbar-tip-desc" class="topbar-tip-desc"></div>
   </div>
 
   <!-- 窄屏溢出菜单 -->
-  <div id="overflow-menu" hidden aria-label="更多统计快捷菜单" data-i18n-aria="overflow.aria">
+  <div id="overflow-menu" popover="manual" hidden aria-label="更多统计快捷菜单" data-i18n-aria="overflow.aria">
     <button id="overflow-speed-btn" class="overflow-item" type="button">
       <span class="overflow-item-label"><span>⚡</span><span data-i18n="overflow.speed">输出速度</span></span>
       <span id="overflow-speed-val" class="overflow-item-val">-- tok/s</span>
@@ -84,7 +84,7 @@
   </div>
 
   <!-- 弹出式面板 1: 会话上下文与速度监控 (#panel, 450px) -->
-  <section id="panel" class="ag-panel" hidden aria-label="会话与上下文详情" data-i18n-aria="panel.ctx.aria">
+  <section id="panel" class="ag-panel" popover="manual" hidden aria-label="会话与上下文详情" data-i18n-aria="panel.ctx.aria">
     <div class="panel-header-bar">
       <div class="panel-title">
         <span class="panel-title-text" style="font-size:13px;font-weight:600;color:var(--ag-text-primary)" data-i18n="panel.ctx.title">💬 当前会话上下文</span>
@@ -643,7 +643,7 @@
   </section>
 
   <!-- 弹出式面板 2: Token 用量一览 (#panel-tokens, 730px) -->
-  <section id="panel-tokens" class="ag-panel" hidden aria-label="Token 用量一览" data-i18n-aria="badge.tokens.aria">
+  <section id="panel-tokens" class="ag-panel" popover="manual" hidden aria-label="Token 用量一览" data-i18n-aria="badge.tokens.aria">
     <div class="panel-header-bar">
       <div class="panel-title panel-title-tokens">
         <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="color:var(--ag-custom-token-accent,var(--ag-token-accent-default))"><path d="M3 13V9M8 13V4M13 13V7"></path></svg>
@@ -954,7 +954,7 @@
   </section>
 
   <!-- 自定义颜色选取器面板（替换系统原生取色器） -->
-  <div id="color-picker-popover" hidden role="dialog" aria-label="颜色选取器" data-i18n-aria="cp.title">
+  <div id="color-picker-popover" popover="manual" hidden role="dialog" aria-label="颜色选取器" data-i18n-aria="cp.title">
     <div class="cp-header">
       <div class="cp-title">
         <span data-i18n="cp.title">🎨 颜色选取器</span>
@@ -1012,7 +1012,7 @@
   </div>
 
   <!-- 热力图浮动 Tooltip -->
-  <div class="heat-popover" id="heat-pop">
+  <div class="heat-popover" id="heat-pop" popover="manual">
     <div class="pop-date" id="heat-pop-date">10月24日</div>
     <div class="pop-val" id="heat-pop-val">2.47亿 个 Token</div>
     <div class="pop-det" id="heat-pop-det"></div>

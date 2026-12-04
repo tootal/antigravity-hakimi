@@ -658,6 +658,7 @@
     pop.classList?.remove?.('is-closing');
     pop.classList?.add?.('is-opening');
     pop.hidden = false;
+    showTopLayerPopover(pop);
     positionColorPickerPopover();
 
     if (typeof requestAnimationFrame === 'function') {
@@ -689,6 +690,7 @@
       pop.setAttribute?.('data-closing', 'false');
       pop.classList?.remove?.('is-opening', 'is-closing');
       pop.hidden = true;
+      hideTopLayerPopover(pop);
       return;
     }
 
@@ -699,6 +701,7 @@
         pop.setAttribute?.('data-closing', 'false');
         pop.classList?.remove?.('is-opening', 'is-closing');
         pop.hidden = true;
+        hideTopLayerPopover(pop);
       }
     }, 130);
   }

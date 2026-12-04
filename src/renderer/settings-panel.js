@@ -1641,8 +1641,17 @@
   const heatPopVal = el('heat-pop-val');
   const heatPopDet = el('heat-pop-det');
 
+  function showHeatPopover() {
+    if (!heatPop) return;
+    showTopLayerPopover(heatPop);
+    heatPop.style.opacity = '1';
+  }
+
   function hidePopover() {
-    if (heatPop) heatPop.style.opacity = '0';
+    if (heatPop) {
+      heatPop.style.opacity = '0';
+      hideTopLayerPopover(heatPop);
+    }
   }
 
   function updateHeatTabThumb() {
@@ -1773,7 +1782,10 @@
       hideContextTooltip();
       hideTopbarActionTooltip(true);
       const om = el('overflow-menu');
-      if (om) om.hidden = true;
+      if (om) {
+        om.hidden = true;
+        hideTopLayerPopover(om);
+      }
       syncHostStackingElevation(false);
       return;
     }
@@ -1820,7 +1832,10 @@
       hideContextTooltip();
       hideTopbarActionTooltip(true);
       const om = el('overflow-menu');
-      if (om) om.hidden = true;
+      if (om) {
+        om.hidden = true;
+        hideTopLayerPopover(om);
+      }
       syncHostStackingElevation(false);
       el('badge')?.focus?.();
     }
