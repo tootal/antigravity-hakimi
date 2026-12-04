@@ -114,6 +114,7 @@ function readAsarText(asarPath, relPath) {
 function detectInjection(asarPath) {
   const utils = readAsarText(asarPath, 'dist/utils.js');
   const preload = readAsarText(asarPath, 'dist/preload.js');
+  const mainJs = readAsarText(asarPath, core.MAIN_REL);
   const lsDefaults = readAsarText(asarPath, core.LS_DEFAULTS_REL);
   const updaterJs = readAsarText(asarPath, 'dist/updater.js');
   const ipcJs = readAsarText(asarPath, 'dist/ipcHandlers.js');
@@ -132,6 +133,7 @@ function detectInjection(asarPath) {
     updaterGuard: updaterGuard.isUpdaterGuarded(updaterJs),
     updaterTakeover: updaterTakeover.isUpdaterTakeoverInstalled(updaterJs),
     updaterApply: updaterApply.isUpdaterApplyPatched(ipcJs),
+    network: mainJs.includes(TAGS.NETWORK_INIT_START) && files.includes('/dist/hakimi-network.js'),
     region: lsDefaults.includes('127.0.0.1:'),
     regionProxyFile: files.includes(`/${core.INJECTED_PROXY}`),
     legacyProxyFile: files.includes(`/${core.LEGACY_PROXY}`),
@@ -147,6 +149,7 @@ function isClean(asarPath) {
     !inj.updaterGuard &&
     !inj.updaterTakeover &&
     !inj.updaterApply &&
+    !inj.network &&
     !inj.region &&
     !inj.regionProxyFile &&
     !inj.legacyProxyFile
@@ -312,6 +315,7 @@ async function applyPatch(options = {}) {
     modules: {
       meter: inj.meter && inj.meterPreload,
       chinese: inj.chinese,
+      network: inj.network,
       region: inj.region && inj.regionProxyFile,
       updaterGuard: inj.updaterGuard,
       updaterTakeover: inj.updaterTakeover,
@@ -347,6 +351,7 @@ function statusPatch(options = {}) {
     inj.meter ||
     inj.meterPreload ||
     inj.chinese ||
+    inj.network ||
     inj.region ||
     inj.regionProxyFile ||
     inj.legacyProxyFile ||
@@ -362,6 +367,7 @@ function statusPatch(options = {}) {
     modules: {
       meter: inj.meter && inj.meterPreload,
       chinese: inj.chinese,
+      network: inj.network,
       region: inj.region && inj.regionProxyFile,
       updaterGuard: inj.updaterGuard,
       updaterTakeover: inj.updaterTakeover,
@@ -417,6 +423,7 @@ function formatResult(mode, result) {
       `地区解锁  : ${on(mods.region)}`,
       `用量统计  : ${on(mods.meter)}`,
       `界面汉化  : ${on(mods.chinese)}`,
+      `网络代理  : ${on(mods.network)}`,
       `更新守卫  : ${on(mods.updaterGuard)}`,
       `更新接管  : ${on(mods.updaterTakeover)}`,
       `按需下载  : ${on(mods.updaterApply)}`,
@@ -438,6 +445,7 @@ function formatResult(mode, result) {
   if (result.modules?.region) lines.push(`[✓] 地区解锁：dist/lsDefaults.js 已指向本地反代（端口 ${result.ports.cloudCode}/${result.ports.apiServer}）`);
   if (result.modules?.meter) lines.push('[✓] 用量统计：Context Meter 已注入（dist/meter-main.js 等 20+ 模块）');
   if (result.modules?.chinese) lines.push('[✓] 界面汉化：简体中文词表已注入 preload');
+  if (result.modules?.network) lines.push('[✓] 网络代理：配置页的自定义 HTTP 代理会在入口最早生效（供语言服务继承）');
   if (result.modules?.updaterGuard) lines.push('[✓] 更新守卫：保留版本检查，关闭后台自动下载/退出自动安装');
   if (result.modules?.updaterTakeover) lines.push('[✓] 更新接管：点「重启以更新」时自动「安装 → 重打补丁 → 拉起新版」，不会再掉补丁');
   if (result.modules?.updaterApply) lines.push('[✓] 按需下载：点「发现可用更新」才开始下载，下载完自动变成「重启以更新」');

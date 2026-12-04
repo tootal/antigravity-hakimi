@@ -41,6 +41,7 @@ node windows/build-standalone-win.js             # 构建独立副本（官方�
 | Remote SSH 注入 | ❌ | Windows 端不用这条通道 |
 | `dist/updater.js` 更新接管 | ✅（方式不同） | Windows 是 `electron-updater` + NSIS：关自动更新 + 按需下载 + 接管 `quitAndInstall`，点「重启以更新」也不会掉补丁；不包装 Squirrel |
 | `dist/ipcHandlers.js` 按需下载 | ✅ | 把 `updater:apply` 改写成真正触发 `downloadUpdate()`，否则守卫下「发现可用更新」点不动 |
+| `dist/main.js` 网络代理入口 | ✅ | 在 `"use strict"` 之后注入 `initializeNetwork()`，让语言服务子进程继承代理环境变量 |
 | 图标替换 | ❌ | `.icns` / `sips` / `codesign` 属 macOS |
 
 已知限制：渲染层的「账号切换 / 换图标 / 自动更新」卡片是编译产物里的固定 UI（仓库红线不允许手改 `payload/dist/meter-renderer.js`），Windows 上仍会显示，但点击会失败，忽略即可。
@@ -131,6 +132,34 @@ autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
 
 守卫、按需下载与接管都是幂等的（行内标记识别），重复打补丁不会叠加；官方哪天改了这些写法，注入会直接报错而不是静默放过。
 
+## 网络代理（配置页自定义 HTTP 代理）
+
+设置面板里的「🌐 网络代理」卡片与 macOS 是同一份实现（`payload/dist/hakimi-network.js`），纯 Electron/Node，没有 macOS 专属 API，因此整块能力在 Windows 上原样可用。
+
+配置：勾选开关 + 填 `http://host:port`，保存后**重启应用生效**。
+
+校验规则（`normalizeProxy`）：
+
+- 只接受 `http://` 协议，`socks5://`、`https://` 会被拒；
+- 不接受用户名密码（`http://u:p@host:port` 拒绝）；
+- 不接受路径、查询串、锚点，`http://host:port/` 会被归一化成 `origin`；
+- 开了开关但地址为空会报「请填写代理服务器地址」。
+
+生效方式分两条路：
+
+| 通道 | 做法 |
+| --- | --- |
+| 子进程（语言服务、agy CLI） | 写 `HTTP_PROXY` / `HTTPS_PROXY` / `http_proxy` / `https_proxy`，`NO_PROXY` / `no_proxy` 在原有值后追加 `localhost,127.0.0.1,::1`，于是 `spawn` 出去的进程天然继承 |
+| Electron 自身请求 | `whenReady()` 后对 `session.defaultSession` 调 `setProxy({ mode: 'fixed_servers', proxyRules, proxyBypassRules: '<local>' })`；每个新建 webContents 的 session 在 `bindToWc` 里再配一次 |
+
+为什么必须在入口最早注入：代理靠进程环境变量传给子进程，只能赶在 `spawn` 之前设置，晚一步语言服务就继承不到。所以 `dist/main.js` 的注入点在 `"use strict"` 之后、官方代码之前（与地区解锁的 require 并列），Windows 由 `pack-hakimi-win.js` 的 `injectNetworkInit()` 完成，`verifyPacked` 的 `networkInit` 项检查标记与 `dist/hakimi-network.js` 是否同时存在。
+
+配置存放：`%LOCALAPPDATA%\AntigravityContextMeter\modules.json` 的 `networkProxy: { enabled, url }`。老配置文件没有该字段时按 `{ enabled: false, url: '' }` 处理，只有保存过一次才会写回。
+
+原始环境快照存在 `HAKIMI_NETWORK_ORIGINAL_ENV`（只随进程环境传递，不落配置），这样 `app.relaunch` 后不会把「用户原本就有的代理」当成自己的写入值再叠一层；关闭开关时会还原成启动时的原值。
+
+失败行为是 fail-open：配置损坏或校验失败时退化为「禁用」，只打一条 `[HakimiNetwork]` 警告，绝不让应用启动失败。
+
 ## 独立副本模式（`哈基米.exe` 等价）
 
 macOS 是复制官方包成 `哈基米.app`；Windows 可以用同一思路，把整个安装目录复制一份，只在副本里打补丁：
@@ -153,7 +182,7 @@ node windows/build-standalone-win.js --rollback   # 只删带 marker 的副本�
 
 - 副本与官方安装共享 userData（`%APPDATA%\Antigravity`），登录态与会话通用 —— 和 macOS 共用 `com.google.antigravity` 的身份是一个道理；
 - 两份**不要同时启动**（Electron 单实例锁会挡第二个）；
-- 副本里同样能自检：`--status` 会读 asar 判断地区解锁/用量/汉化/更新守卫四项；
+- 副本里同样能自检：`--status` 会读 asar 判断地区解锁/用量/汉化/网络代理/更新守卫五项；
 - 官方升级后，重建副本（`--force`）即可，官方安装不受影响；
 - 副本里点应用内更新也会走接管（runner 按 `pending-update.json` 认准副本目录重打），但重建副本（`--force`）仍是更省事的方式。
 
@@ -167,12 +196,13 @@ node windows/build-standalone-win.js --rollback   # 只删带 marker 的副本�
 地区解锁  : 已启用
 用量统计  : 已启用
 界面汉化  : 已启用
+网络代理  : 已启用
 更新守卫  : 已启用
 更新接管  : 已启用
 按需下载  : 已启用
 自恢复    : 已启用
 备份      : ...\resources\app.asar.bak
-app.asar  : 8.47 MB
+app.asar  : 8.96 MB
 ```
 
 - 备份是**官方原版**；`--rollback` 用它覆盖回 `app.asar`。
@@ -189,7 +219,7 @@ app.asar  : 8.47 MB
 ## 开发
 
 ```powershell
-node --test test/windows-region-fix.test.js   # Windows 模块 25 个用例
+node --test test/windows-region-fix.test.js   # Windows 模块 28 个用例
 node windows/deploy-repatch.js                # 只刷新自恢复目录（不重打 asar）
 ```
 

@@ -133,6 +133,33 @@ function copyPayload(workDir, payloadDir) {
   return copied;
 }
 
+/**
+ * 注入自定义 HTTP 代理初始化（对齐 macOS 的 injectMainNetworkSource）。
+ *
+ * 代理本身是纯 Electron / Node 实现（进程 env + session.setProxy），没有 macOS 专属 API，
+ * 但必须挂在官方入口最前面：language_server 是独立子进程、继承主进程 env，
+ * 晚于它启动就来不及了。macOS 侧由 payload/dist/hakimi-asar-packer.js 做同一件事。
+ */
+function injectNetworkInit(workDir) {
+  const mainFile = path.join(workDir, ...core.MAIN_REL.split('/'));
+  if (!fs.existsSync(mainFile)) return { changed: false, skipped: true };
+
+  const networkRel = path
+    .relative(path.dirname(mainFile), path.join(workDir, 'dist', 'hakimi-network'))
+    .split(path.sep)
+    .join('/');
+  const networkModule = networkRel.startsWith('.') ? networkRel : `./${networkRel}`;
+
+  const source = fs.readFileSync(mainFile, 'utf8');
+  const injected = installer.injectMainNetworkSource(source, networkModule);
+  if (!installer.validateSyntax(injected, core.MAIN_REL)) {
+    throw new Error('注入网络代理初始化后的 dist/main.js 语法校验失败');
+  }
+  if (injected === source) return { changed: false };
+  fs.writeFileSync(mainFile, injected, 'utf8');
+  return { changed: true };
+}
+
 /** 注入地区解锁反代：dist/main.js require + lsDefaults 端点重定向 + 两个反代模块 */
 function injectRegionProxy(workDir, ports) {
   const mainFile = path.join(workDir, ...core.MAIN_REL.split('/'));
@@ -244,6 +271,10 @@ function verifyPacked(asarPath, opts = {}) {
     updaterGuard: expectUpdaterGuard ? updaterGuard.isUpdaterGuarded(updaterJs) : true,
     updaterTakeover: expectUpdaterGuard ? updaterTakeover.isUpdaterTakeoverInstalled(updaterJs) : true,
     updaterApply: expectUpdaterGuard ? updaterApply.isUpdaterApplyPatched(text('dist/ipcHandlers.js')) : true,
+    networkInit:
+      main.includes(installer.TAGS.NETWORK_INIT_START) &&
+      main.includes('hakimi-network') &&
+      files.includes('/dist/hakimi-network.js'),
     regionProxy:
       files.includes(`/${core.INJECTED_PROXY}`) &&
       files.includes(`/${core.INJECTED_CORE}`) &&
@@ -340,6 +371,8 @@ function packHakimiWinAsar(opts = {}) {
 
     // 先复制 payload，再注入反代：injectRegionProxy 只改 main.js / lsDefaults.js 并额外写两个文件
     const copied = copyPayload(workDir, payloadDir);
+    // 网络代理初始化要挂在入口最前面，早于语言服务子进程启动
+    const network = injectNetworkInit(workDir);
     const updater = opts.updaterGuard === false
       ? { changed: false, skipped: true }
       : injectUpdater(workDir);
@@ -361,6 +394,7 @@ function packHakimiWinAsar(opts = {}) {
       sha256,
       checks,
       endpointsChanged: region.endpointsChanged,
+      networkInit: !network.skipped,
       updaterGuarded: opts.updaterGuard !== false && !updater.skipped,
       payloadFiles: copied.length,
       ports,
