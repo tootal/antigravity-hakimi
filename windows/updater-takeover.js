@@ -48,6 +48,22 @@ try {
             // 必须由用户点击显式触发 downloadUpdate()，否则状态永远停在
             // AvailableForDownload，顶栏按钮点了也不会有任何反应。
             let _hakimiDownloadPromise = null;
+
+            // electron-updater 的 downloadUpdate() 依赖 checkForUpdates() 建立的
+            // updateInfoAndProvider 上下文；刚启动就点按钮时上下文还没建立，会直接抛
+            // "Please check update first"。这里补一次检查再下载。
+            const _hakimiCheckOnce = function () {
+                return _hakimiUpdater.checkForUpdates().then(function (_hakimiCheck) {
+                    const _hakimiInfo = _hakimiCheck && _hakimiCheck.updateInfo;
+                    const _hakimiCur = String(_hakimiApp.getVersion() || '');
+                    if (!_hakimiInfo || !_hakimiInfo.version || _hakimiInfo.version === _hakimiCur) {
+                        const _hakimiNoUpdate = new Error('NO_UPDATE_AVAILABLE');
+                        _hakimiNoUpdate.code = 'HAKIMI_NO_UPDATE';
+                        throw _hakimiNoUpdate;
+                    }
+                });
+            };
+
             const _hakimiEnsureDownload = function () {
                 try {
                     if (_hakimiUpdater.installerPath || _hakimiUpdater.downloadedUpdateHelper) {
@@ -56,15 +72,36 @@ try {
                     if (_hakimiDownloadPromise) {
                         return Promise.resolve('downloading');
                     }
-                    console.log('[Hakimi] 用户触发下载更新包');
-                    _hakimiDownloadPromise = _hakimiUpdater.downloadUpdate()
+                    const _hakimiPrepared = _hakimiUpdater.updateInfoAndProvider
+                        ? Promise.resolve()
+                        : _hakimiCheckOnce();
+                    _hakimiDownloadPromise = _hakimiPrepared
+                        .then(function () {
+                            console.log('[Hakimi] 用户触发下载更新包');
+                            return _hakimiUpdater.downloadUpdate();
+                        })
+                        .catch(function (_hakimiRetryErr) {
+                            // 上下文在检查与下载之间失效时（后台检查会重置），补查一次重试。
+                            const _hakimiMsg = String((_hakimiRetryErr && _hakimiRetryErr.message) || '');
+                            if (/please check update first/i.test(_hakimiMsg)) {
+                                return _hakimiCheckOnce().then(function () {
+                                    console.log('[Hakimi] 补检查完成，重试下载更新包');
+                                    return _hakimiUpdater.downloadUpdate();
+                                });
+                            }
+                            throw _hakimiRetryErr;
+                        })
                         .then(function () {
                             console.log('[Hakimi] 更新包下载完成，等待用户点「重启以更新」');
                             return 'downloaded';
                         })
                         .catch(function (_hakimiDlErr) {
-                            const _hakimiMsg = (_hakimiDlErr && _hakimiDlErr.message) || String(_hakimiDlErr);
-                            console.warn('[Hakimi] 更新包下载失败:', _hakimiMsg);
+                            if (_hakimiDlErr && _hakimiDlErr.code === 'HAKIMI_NO_UPDATE') {
+                                console.log('[Hakimi] 检查更新：当前已是最新版本');
+                                return 'none';
+                            }
+                            const _hakimiErrMsg = (_hakimiDlErr && _hakimiDlErr.message) || String(_hakimiDlErr);
+                            console.warn('[Hakimi] 更新包下载失败:', _hakimiErrMsg);
                             try {
                                 const _hakimiDialog = require('electron').dialog;
                                 if (_hakimiDialog && _hakimiDialog.showMessageBox) {
@@ -73,7 +110,7 @@ try {
                                             type: 'error',
                                             title: '更新下载失败',
                                             message: 'Antigravity 更新包下载失败，请稍后重试。',
-                                            detail: _hakimiMsg,
+                                            detail: _hakimiErrMsg,
                                         })
                                     ).catch(function () {});
                                 }

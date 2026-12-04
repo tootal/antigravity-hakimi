@@ -88,6 +88,11 @@ autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
 
 改法（`windows/updater-apply.js`）：把 `updater:apply` 的 handler 改写成先向 `globalThis.__hakimiUpdaterBridge.ensureDownload()` 要下载，只有返回 `'ready'`（早就下好了）才照旧广播 Ready；下载中的进度靠官方 `download-progress` 刷，下载完靠官方 `update-downloaded` 广播带 `version` 的 `Ready`。桥接由 `updater-takeover.js` 挂上，同时给 `quitAndInstall` 加一道前置：手上没有安装包时只触发下载、**绝不退出应用**。
 
+`ensureDownload()` 还必须守住两个前置，否则点下去会直接弹「更新下载失败」：
+
+- `downloadUpdate()` 依赖 `checkForUpdates()` 建立的 `updateInfoAndProvider`。刚启动就点按钮时它还是空的，直接抛 `Please check update first`。所以上下文为空时先补一次检查，并对这个错误再做一次「补检查 + 重试」。
+- 已下载过的包要复用 `pending` 缓存：sha512 命中时 `downloadUpdate()` 约 0.5 秒返回，不会重复拉 165MB，顶栏随即变成「重启以更新」。
+
 语义上对齐 macOS 的 `hakimi-updater.js`：后台绝不自动下载，全部由用户显式触发；下完顶栏变成「重启以更新 →」，再点才走第三层的接管重打。
 
 ### 第三层：接管（用户主动点更新也不丢）
