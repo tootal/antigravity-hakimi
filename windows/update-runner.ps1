@@ -23,6 +23,13 @@ New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $Log       = Join-Path $LogDir 'update-runner.log'
 $ConfigPath = Join-Path $Base 'repatch\config.json'
 $RepatchJs = Join-Path $Base 'repatch\windows\repatch.js'
+$AckPath   = Join-Path $Base 'runner-start.ack'
+
+# 尽早写 ack：主进程会同步等这个文件，确认执行器真的起来了才退出应用。
+# 如果这里没写成功，主进程会取消退出并提示用户，而不是留下「应用关了却没更新」的死状态。
+try {
+    Set-Content -Path $AckPath -Value (Get-Date -Format 'o') -Encoding UTF8 -Force
+} catch {}
 
 function Write-Log([string]$Message) {
     $line = "[{0}] {1}" -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $Message

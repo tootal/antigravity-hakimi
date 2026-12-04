@@ -115,15 +115,17 @@ autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
   payload\dist\**             # 注入管线，约 1.8MB
 ```
 
-所以用户视角就是：点「重启以更新」→ 应用关闭 → 几十秒后带补丁的新版本回来。
+所以用户视角就是：点「重启以更新」→ 弹确认框（立即重启 / 取消）→ 应用关闭 → 几十秒后带补丁的新版本回来。
 
 几个实现细节（都是实测踩出来的）：
 
 - 用 Electron 当 Node 跑脚本时，Electron 仍会劫持 `fs` 把 `*.asar` 当目录，`openSync('app.asar','r+')` 会抛 ENOENT。重打脚本第一行必须 `process.noAsar = true`。
 - `.ps1` 部署时统一补 UTF-8 BOM：系统自带的 PowerShell 5.1 对无 BOM 文件按 ANSI 解析，中文会让引号配对错乱直接 ParserError。
 - 独立副本与官方安装共用这一个重打器目录，所以 `quitAndInstall` 会把「当前 exe 所在目录」写进 `pending-update.json`，runner 优先按它走，避免副本更新去重打官方目录。
+- 拉起 runner 必须用 `cmd.exe /c start` + **绝对路径**的 `powershell.exe`。直接 `spawn('powershell.exe')` 依赖 PATH，失败只触发没人监听的异步 `error` 事件，表现为「点了卡一下、什么都没发生」。
+- 退出应用前同步等 `runner-start.ack`（runner 第一件事写它）：8 秒内没等到就**不退出**，弹「更新未启动」错误框。这一步是为了避免「应用关掉了、更新却没开始」的死状态，代价是先卡一下（正常约 0.3~1 秒）。
 
-日志：`%LOCALAPPDATA%\AntigravityContextMeter\logs\update-runner.log`。
+日志：`%LOCALAPPDATA%\AntigravityContextMeter\logs\update-runner.log`（runner 流程）、`update-spawn.log`（拉起 runner 的 spawn / ack 结果）。
 
 `--no-updater-guard` 可以同时关掉守卫、按需下载与接管（不推荐，除非你打算手动管版本）。
 
