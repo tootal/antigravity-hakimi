@@ -9,7 +9,7 @@ const vm = require('node:vm');
 const ROOT = path.resolve(__dirname, '..');
 const { buildRenderer } = require(path.join(ROOT, 'scripts', 'build-renderer.js'));
 
-function createRendererHarness({ supportPopover = true, supportMoveBefore = true, deferTimers = false } = {}) {
+function createRendererHarness({ supportPopover = true, supportMoveBefore = true, deferTimers = false, extraApi = null } = {}) {
   buildRenderer();
   const coreSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
   const rendererSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
@@ -238,7 +238,18 @@ function createRendererHarness({ supportPopover = true, supportMoveBefore = true
       return null;
     }
 
-    querySelectorAll() { return []; }
+    querySelectorAll(sel) {
+      if (sel === '[data-testid="model-selector-trigger"]') {
+        const res = [];
+        const walk = (n) => {
+          if (n.getAttribute('data-testid') === 'model-selector-trigger') res.push(n);
+          for (const c of n.children || []) walk(c);
+        };
+        walk(this);
+        return res;
+      }
+      return [];
+    }
 
     closest(sel) {
       let cur = this;
@@ -281,7 +292,7 @@ function createRendererHarness({ supportPopover = true, supportMoveBefore = true
     createDocumentFragment: () => new FakeElement('fragment'),
     getElementById: (id) => body.getElementById(id),
     querySelector: (sel) => body.querySelector(sel),
-    querySelectorAll: () => [],
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
     addEventListener: (type, fn) => {
       if (!docListeners.has(type)) docListeners.set(type, []);
       docListeners.get(type).push(fn);
@@ -344,6 +355,7 @@ function createRendererHarness({ supportPopover = true, supportMoveBefore = true
       getSettings: async () => ({}),
       saveSettings: async () => ({ ok: true }),
       getTokenHistory: async () => ({ summary: {}, dailyMap: {}, speedRecords: [] }),
+      ...(extraApi || {}),
     },
   };
   sandbox.window = sandbox;
@@ -580,4 +592,78 @@ test('fallback stacking elevation raises div.relative.z-0 above high-z split sas
   assert.equal(panelTokens.hidden, true);
   assert.equal(h.paneWrap.style.zIndex, '', 'closing panel must restore ancestor zIndex');
   h.api.dispose();
+});
+
+test('accounts-popover and model-shortcuts-popover promote to native Top Layer above open #panel', async () => {
+  const accountSwitcherSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'account-switcher.js'), 'utf8');
+  const modelQuotaSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'model-quota.js'), 'utf8');
+
+  assert.match(accountSwitcherSrc, /id="accounts-popover"[^>]*\bpopover="manual"/, '#accounts-popover must declare popover="manual"');
+  assert.match(accountSwitcherSrc, /\[popover\]\{[\s\S]*inset:auto;[\s\S]*margin:0;[\s\S]*padding:0;/, 'account-switcher must normalize [popover] UA styles');
+  assert.match(modelQuotaSrc, /id="model-shortcuts-popover"[^>]*\bpopover="manual"/, '#model-shortcuts-popover must declare popover="manual"');
+  assert.match(modelQuotaSrc, /\[popover\]\{[\s\S]*inset:auto;[\s\S]*margin:0;[\s\S]*padding:0;/, 'model-quota must normalize [popover] UA styles');
+
+  const h = createRendererHarness({
+    supportPopover: true,
+    supportMoveBefore: true,
+    extraApi: {
+      getAccountsStatus: async () => ({
+        ok: true,
+        supported: true,
+        hasActiveToken: true,
+        activeEmail: 'user@example.com',
+        activeTierName: 'Google AI Ultra 20x',
+        activeProfileId: 'user@example.com',
+        currentUnsaved: false,
+        agyCliRunning: false,
+        profiles: [
+          { id: 'user@example.com', email: 'user@example.com', tierName: 'Google AI Ultra 20x', isActive: true, vaultPresent: true },
+        ],
+      }),
+    },
+  });
+  await new Promise((r) => setImmediate(r));
+
+  const panelContext = h.shadow.getElementById('panel');
+  await h.shadow.getElementById('badge').click();
+  assert.deepEqual(h.topLayer, [panelContext], '#panel should be in Top Layer');
+
+  // Opening #accounts-popover while #panel is open stacks it ABOVE #panel in Top Layer
+  h.api.openAccountsPopoverForTest();
+  const accountsHost = h.body.getElementById('ag-accounts-host');
+  const accountsPopover = accountsHost.shadowRoot.getElementById('accounts-popover');
+  assert.equal(accountsPopover.hidden, false);
+  assert.deepEqual(h.topLayer, [panelContext, accountsPopover], '#accounts-popover must stack above #panel in Top Layer');
+
+  // Clicking inside accountsHost must not close #panel behind it
+  for (const fn of h.docListeners.get('click') || []) {
+    fn({ composedPath: () => [accountsPopover, accountsHost, h.body] });
+  }
+  assert.equal(panelContext.hidden, false, 'clicking inside accountsHost must keep #panel open');
+
+  // Opening shortcuts popover closes accounts popover and stacks #model-shortcuts-popover above #panel
+  const trigger = new h.FakeElement('button');
+  trigger.setAttribute('data-testid', 'model-selector-trigger');
+  trigger.textContent = 'Gemini 4 Neon (High)';
+  h.body.appendChild(trigger);
+  h.api.renderModelQuotaForTest(true);
+  const quotaHost = h.body.getElementById('ag-model-quota-host');
+  assert.ok(quotaHost, '#ag-model-quota-host should be mounted');
+  const shortcutsBtn = quotaHost.shadowRoot.getElementById('model-quota-shortcuts-btn');
+  await shortcutsBtn.click();
+  const shortcutsHost = h.body.getElementById('ag-model-shortcuts-host');
+  const shortcutsPopover = shortcutsHost.shadowRoot.getElementById('model-shortcuts-popover');
+  assert.equal(accountsPopover.hidden, true);
+  assert.equal(shortcutsPopover.hidden, false);
+  assert.deepEqual(h.topLayer, [panelContext, shortcutsPopover], '#model-shortcuts-popover must stack above #panel in Top Layer');
+
+  // Clicking inside shortcutsHost must not close #panel behind it
+  for (const fn of h.docListeners.get('click') || []) {
+    fn({ composedPath: () => [shortcutsPopover, shortcutsHost, h.body] });
+  }
+  assert.equal(panelContext.hidden, false, 'clicking inside shortcutsHost must keep #panel open');
+
+  // Dispose demotes all open popovers cleanly
+  h.api.dispose();
+  assert.deepEqual(h.topLayer, [], 'dispose() must demote accounts and shortcuts popovers from Top Layer');
 });

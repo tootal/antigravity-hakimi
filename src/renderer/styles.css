@@ -1626,6 +1626,10 @@
     .acc-settings-row-info span{font-size:10px;color:var(--ag-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .acc-settings-row-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
     .acc-settings-mini-btn{padding:2px 8px;font-size:10.5px}
+    .acc-settings-confirm{display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard)}
+    .acc-settings-confirm[hidden]{display:none!important}
+    .acc-settings-confirm-text{font-size:10.5px;line-height:1.4;color:var(--ag-text-secondary)}
+    .acc-settings-confirm-actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
 
     /* 应用内换图标卡片与预览区 */
     .hakimi-icon-preview-row{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:6px;background:var(--ag-bg-subcard);border:1px dashed var(--ag-border-subcard);transition:border-color .15s ease,background-color .15s ease}

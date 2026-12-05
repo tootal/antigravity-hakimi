@@ -132,6 +132,7 @@
       hideContextTooltip();
       hideTopbarActionTooltip(true);
       closeColorPicker(true);
+      if (typeof resetAccountsSettingsConfirm === 'function') resetAccountsSettingsConfirm();
       pContext.hidden = true;
       hideTopLayerPopover(pContext);
       pTokens.hidden = false;
@@ -179,6 +180,7 @@
       }
     } else {
       setPlanDetailExpanded(false, { skipReposition: true });
+      if (typeof resetAccountsSettingsConfirm === 'function') resetAccountsSettingsConfirm();
       pContext.hidden = true;
       pTokens.hidden = true;
       hideTopLayerPopover(pContext);

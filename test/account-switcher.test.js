@@ -2091,3 +2091,218 @@ test('renderer account switcher supports Remote SSH read-only local Vault select
 
   api.dispose();
 });
+
+test('settings card + 添加新账号 shows inline confirmation inside card and triggers prepareAddAccount with visible feedback', async () => {
+  const vm = require('vm');
+  const byId = new Map();
+  const makeNode = (tag, id = '') => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const node = {
+      nodeType: 1,
+      tagName: String(tag || 'DIV').toUpperCase(),
+      id,
+      hidden:
+        id === 'panel' ||
+        id === 'panel-tokens' ||
+        id === 'overflow-menu' ||
+        id === 'color-picker-popover' ||
+        id === 'accounts-popover' ||
+        id === 'acc-status' ||
+        id === 'accounts-settings-add-confirm',
+      disabled: false,
+      textContent: '',
+      value: '',
+      className: '',
+      style: {
+        setProperty(k, v) { this[k] = v; },
+        removeProperty(k) { delete this[k]; },
+        getPropertyValue(k) { return this[k] || ''; },
+      },
+      children,
+      childNodes: children,
+      parentElement: null,
+      get isConnected() { return true; },
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      hasAttribute(k) { return attrs.has(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type, ev = {}) {
+        for (const fn of listeners.get(type) || []) fn(ev);
+      },
+      appendChild(child) {
+        child.parentElement = node;
+        children.push(child);
+        return child;
+      },
+      replaceChildren(...items) {
+        children.length = 0;
+        for (const it of items) {
+          if (it && typeof it === 'object') {
+            it.parentElement = node;
+            children.push(it);
+          }
+        }
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      closest() { return null; },
+      contains(target) { return target === node || children.includes(target); },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40 }; },
+      scrollIntoView() {},
+      remove() {},
+      attachShadow() {
+        let html = '';
+        return {
+          get innerHTML() { return html; },
+          set innerHTML(val) {
+            html = String(val || '');
+            for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+              if (!byId.has(m[1])) byId.set(m[1], makeNode('DIV', m[1]));
+            }
+          },
+          getElementById(k) { return byId.get(k) || null; },
+          querySelector() { return null; },
+          querySelectorAll() { return []; },
+        };
+      },
+    };
+    return node;
+  };
+
+  const body = makeNode('BODY', 'body');
+  const fakeDoc = {
+    hidden: false,
+    body,
+    documentElement: body,
+    head: makeNode('HEAD', 'head'),
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const prepareCalls = [];
+  const sandbox = {
+    location: { protocol: 'https:', hostname: '127.0.0.1', pathname: '/' },
+    document: fakeDoc,
+    navigator: { platform: 'MacIntel' },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    innerWidth: 1280,
+    innerHeight: 800,
+    outerWidth: 1280,
+    addEventListener() {},
+    removeEventListener() {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    AbortController,
+    Date,
+    Math,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Promise,
+    JSON,
+    console,
+    contextMeterAPI: {
+      getSettings: async () => ({ ok: true, uiPreferences: {} }),
+      getTokenHistory: async () => ({
+        ok: true,
+        data: {
+          updatedAt: '2026-12-05 18:00:00',
+          firstUseDate: '2026-11-20',
+          summary: { grandTotalTokens: 1000, todayTokens: 1000, monthTokens: 1000, yearTokens: 1000, totalConversations: 1, activeDaysCount: 1 },
+          dailyMap: {},
+          dailyMapBySource: { all: {}, desktop: {}, cli: {} },
+          planStatus: { status: 'identified', email: 'haroldkane64.kr@gmail.com', tierName: 'Google AI Ultra 20x' },
+          rawPlanStatus: { status: 'identified', email: 'haroldkane64.kr@gmail.com', tierName: 'Google AI Ultra 20x' },
+          cascadeModelConfigs: [],
+          speedRecords: [],
+        },
+      }),
+      getAccountsStatus: async () => ({
+        ok: true,
+        supported: true,
+        hasActiveToken: true,
+        activeEmail: 'haroldkane64.kr@gmail.com',
+        activeTierName: 'Google AI Ultra 20x',
+        activeProfileId: 'haroldkane64.kr@gmail.com',
+        currentUnsaved: false,
+        agyCliRunning: false,
+        profiles: [
+          { id: 'haroldkane64.kr@gmail.com', email: 'haroldkane64.kr@gmail.com', tierName: 'Google AI Ultra 20x', isActive: true, vaultPresent: true },
+        ],
+      }),
+      prepareAddAccount: async (payload) => {
+        prepareCalls.push(payload);
+        return { ok: true, supported: true, coldSwitching: true };
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
+  vm.runInNewContext(`${coreSrc}\n${rendererSrc}`, sandbox, { filename: 'meter-renderer-settings-add-test.js' });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  const api = sandbox.__AGContextMeter;
+  const addBtn = byId.get('btn-accounts-settings-add');
+  const addConfirm = byId.get('accounts-settings-add-confirm');
+  const addCancel = byId.get('btn-accounts-settings-add-cancel');
+  const addGo = byId.get('btn-accounts-settings-add-go');
+  const resultBox = byId.get('accounts-settings-result');
+  const resultText = byId.get('accounts-settings-result-text');
+
+  assert.equal(addConfirm.hidden, true, 'inline add confirmation should start hidden');
+  assert.equal(addBtn.getAttribute('aria-expanded'), 'false');
+
+  // Click "+ 添加新账号" inside Settings card -> opens inline confirm, NOT hidden behind-panel popover
+  addBtn.dispatch('click');
+  const snapOpen = api.getAccountsUiSnapshotForTest();
+  assert.equal(snapOpen.settingsAddConfirmOpen, true);
+  assert.equal(snapOpen.settingsAddConfirmHidden, false);
+  assert.equal(snapOpen.popoverOpen, false, 'settings card add should confirm inline rather than opening duplicate popover');
+  assert.equal(addBtn.getAttribute('aria-expanded'), 'true');
+
+  // Cancel hides inline confirm
+  addCancel.dispatch('click');
+  assert.equal(api.getAccountsUiSnapshotForTest().settingsAddConfirmHidden, true);
+  assert.equal(addBtn.getAttribute('aria-expanded'), 'false');
+
+  // Open again and confirm -> invokes prepareAddAccount and syncs status banner in Settings card
+  addBtn.dispatch('click');
+  assert.equal(api.getAccountsUiSnapshotForTest().settingsAddConfirmHidden, false);
+  addGo.dispatch('click');
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.equal(prepareCalls.length, 1);
+  assert.equal(prepareCalls[0].currentEmail, 'haroldkane64.kr@gmail.com');
+  assert.equal(api.getAccountsUiSnapshotForTest().settingsAddConfirmHidden, true);
+  assert.equal(resultBox.style.display, 'block');
+  assert.match(resultText.textContent, /备份当前账号|重启/);
+
+  api.dispose();
+});

@@ -1554,6 +1554,9 @@
     if (bodyEl) {
       bodyEl.hidden = nextCollapsed;
     }
+    if (cardId === 'accounts-settings-card' && nextCollapsed && typeof resetAccountsSettingsConfirm === 'function') {
+      resetAccountsSettingsConfirm();
+    }
     return !nextCollapsed;
   }
 
@@ -1775,6 +1778,12 @@
   const outside = e => {
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
     const pop = el('color-picker-popover');
+    if (
+      (typeof accountsHost !== 'undefined' && accountsHost && path.includes(accountsHost)) ||
+      (typeof shortcutsHost !== 'undefined' && shortcutsHost && path.includes(shortcutsHost))
+    ) {
+      return;
+    }
     if (!path.includes(host)) {
       closeColorPicker(true);
       toggle(false);

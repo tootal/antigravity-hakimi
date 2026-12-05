@@ -1684,6 +1684,10 @@
     .acc-settings-row-info span{font-size:10px;color:var(--ag-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .acc-settings-row-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
     .acc-settings-mini-btn{padding:2px 8px;font-size:10.5px}
+    .acc-settings-confirm{display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard)}
+    .acc-settings-confirm[hidden]{display:none!important}
+    .acc-settings-confirm-text{font-size:10.5px;line-height:1.4;color:var(--ag-text-secondary)}
+    .acc-settings-confirm-actions{display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap}
 
     /* 应用内换图标卡片与预览区 */
     .hakimi-icon-preview-row{display:flex;align-items:center;gap:9px;padding:6px 8px;border-radius:6px;background:var(--ag-bg-subcard);border:1px dashed var(--ag-border-subcard);transition:border-color .15s ease,background-color .15s ease}
@@ -2189,8 +2193,15 @@
             <div id="accounts-settings-list" class="acc-settings-list"></div>
             <div class="ctx-settings-card-actions">
               <button id="btn-accounts-settings-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>
-              <button id="btn-accounts-settings-add" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="accounts.addBtn">+ 添加新账号</button>
+              <button id="btn-accounts-settings-add" class="unlock-btn unlock-btn-secondary" type="button" aria-expanded="false" aria-controls="accounts-settings-add-confirm" data-i18n="accounts.addBtn">+ 添加新账号</button>
               <button id="btn-accounts-settings-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
+            </div>
+            <div id="accounts-settings-add-confirm" class="acc-settings-confirm" hidden>
+              <div id="accounts-settings-add-confirm-text" class="acc-settings-confirm-text" data-i18n="accounts.addConfirmText">将先自动备份当前账号至系统钥匙串，再重启并清除本地活动凭据以进入官方登录页（不会吊销原账号 Token，历史对话保持共享）。</div>
+              <div class="acc-settings-confirm-actions">
+                <button id="btn-accounts-settings-add-cancel" class="unlock-btn unlock-btn-secondary acc-settings-mini-btn" type="button" data-i18n="accounts.cancel">取消</button>
+                <button id="btn-accounts-settings-add-go" class="unlock-btn unlock-btn-primary acc-settings-mini-btn" type="button" data-i18n="accounts.addConfirmGo">备份并重启登录</button>
+              </div>
             </div>
             <div id="accounts-settings-result" class="unlock-result-box" style="display:none;">
               <div id="accounts-settings-result-text" class="unlock-result-text"></div>
@@ -6002,6 +6013,7 @@
       hideContextTooltip();
       hideTopbarActionTooltip(true);
       closeColorPicker(true);
+      if (typeof resetAccountsSettingsConfirm === 'function') resetAccountsSettingsConfirm();
       pContext.hidden = true;
       hideTopLayerPopover(pContext);
       pTokens.hidden = false;
@@ -6049,6 +6061,7 @@
       }
     } else {
       setPlanDetailExpanded(false, { skipReposition: true });
+      if (typeof resetAccountsSettingsConfirm === 'function') resetAccountsSettingsConfirm();
       pContext.hidden = true;
       pTokens.hidden = true;
       hideTopLayerPopover(pContext);
@@ -7655,6 +7668,21 @@
       --ag-ms-shadow:0 12px 30px rgba(0,0,0,0.14),0 2px 8px rgba(0,0,0,0.08);
       color-scheme:light;
     }
+    [popover]{
+      inset:auto;
+      margin:0;
+      padding:0;
+      color:inherit;
+    }
+    [popover]::backdrop{
+      background:transparent;
+      pointer-events:none;
+    }
+    @supports selector(:popover-open){
+      #model-shortcuts-popover[popover]:not(:popover-open){
+        display:none!important;
+      }
+    }
     #model-shortcuts-popover{
       position:fixed;left:12px;bottom:12px;width:296px;max-width:calc(100vw - 24px);
       max-height:min(460px,calc(100vh - 24px));display:flex;flex-direction:column;
@@ -7768,7 +7796,7 @@
     }
     #model-switch-toast[hidden]{display:none!important}
   </style>
-  <div id="model-shortcuts-popover" hidden role="dialog" aria-label="快捷切换设置">
+  <div id="model-shortcuts-popover" popover="manual" hidden role="dialog" aria-label="快捷切换设置">
     <div class="ms-header">
       <span id="ms-title" class="ms-title" data-i18n="quota.shortcuts.title">快捷切换设置</span>
       <button id="ms-close" class="ms-close-btn" type="button" aria-label="关闭">×</button>
@@ -8459,7 +8487,10 @@
     shortcutsPopoverOpen = false;
     shortcutRecordingTarget = null;
     addPresetOpen = false;
-    if (msDom.popover) msDom.popover.hidden = true;
+    if (msDom.popover) {
+      msDom.popover.hidden = true;
+      hideTopLayerPopover(msDom.popover);
+    }
     showShortcutStatus('');
     qSetAttr(qDom.shortcutsBtn, 'aria-expanded', 'false');
   }
@@ -8474,7 +8505,13 @@
     addPresetOpen = false;
     showShortcutStatus('');
     renderModelShortcutsPopover();
-    if (msDom.popover) msDom.popover.hidden = false;
+    if (msDom.popover) {
+      msDom.popover.hidden = false;
+      if (isTopLayerPopoverOpen(msDom.popover)) {
+        hideTopLayerPopover(msDom.popover);
+      }
+      showTopLayerPopover(msDom.popover);
+    }
     qSetAttr(qDom.shortcutsBtn, 'aria-expanded', 'true');
     positionModelShortcutsPopover();
     return true;
@@ -10044,6 +10081,21 @@
     #acc-login-pill:hover{border-color:var(--ag-acc-accent)}
     #acc-login-pill[hidden]{display:none!important}
     #acc-login-pill svg{width:13px;height:13px;flex-shrink:0;color:var(--ag-acc-accent)}
+    [popover]{
+      inset:auto;
+      margin:0;
+      padding:0;
+      color:inherit;
+    }
+    [popover]::backdrop{
+      background:transparent;
+      pointer-events:none;
+    }
+    @supports selector(:popover-open){
+      #accounts-popover[popover]:not(:popover-open){
+        display:none!important;
+      }
+    }
     #accounts-popover{
       position:fixed;left:12px;bottom:12px;width:320px;max-width:calc(100vw - 24px);
       max-height:min(490px,calc(100vh - 24px));display:flex;flex-direction:column;
@@ -10184,7 +10236,7 @@
     </svg>
     <span id="acc-login-pill-text" data-i18n="accounts.loginPill">切换已保存账号</span>
   </button>
-  <div id="accounts-popover" hidden role="dialog" aria-label="账号快捷切换">
+  <div id="accounts-popover" popover="manual" hidden role="dialog" aria-label="账号快捷切换">
     <div class="acc-header">
       <div class="acc-title-wrap">
         <span id="acc-title" class="acc-title" data-i18n="accounts.title">账号快捷切换</span>
@@ -10283,6 +10335,7 @@
   let accountsPopoverOpen = false;
   let accountsBusy = false;
   let accountsAddConfirmOpen = false;
+  let accountsSettingsAddConfirmOpen = false;
   let accountsPendingSwitchId = null;
   let accountsPendingDeleteId = null;
   let accountsEditingId = null;
@@ -10444,6 +10497,9 @@
     const listEl = el('accounts-settings-list');
     const saveBtn = el('btn-accounts-settings-save');
     const addBtn = el('btn-accounts-settings-add');
+    const addConfirmBox = el('accounts-settings-add-confirm');
+    const addCancelBtn = el('btn-accounts-settings-add-cancel');
+    const addGoBtn = el('btn-accounts-settings-add-go');
     const statusBox = el('accounts-settings-result');
     const statusText = el('accounts-settings-result-text');
 
@@ -10493,6 +10549,16 @@
     if (addBtn) {
       addBtn.hidden = isRemote;
       addBtn.disabled = isRemote || accountsBusy || agyBlocked;
+      addBtn.setAttribute?.('aria-expanded', String(!isRemote && accountsSettingsAddConfirmOpen));
+    }
+    if (addConfirmBox) {
+      addConfirmBox.hidden = isRemote || !accountsSettingsAddConfirmOpen;
+    }
+    if (addCancelBtn) {
+      addCancelBtn.disabled = accountsBusy;
+    }
+    if (addGoBtn) {
+      addGoBtn.disabled = isRemote || accountsBusy || agyBlocked;
     }
     if (listEl) {
       listEl.replaceChildren();
@@ -10540,6 +10606,7 @@
               } else {
                 accountsPendingSwitchId = p.id;
                 accountsAddConfirmOpen = false;
+                accountsSettingsAddConfirmOpen = false;
                 accountsPendingDeleteId = null;
                 renderAccountsUI();
               }
@@ -10559,6 +10626,7 @@
               } else {
                 accountsPendingDeleteId = p.id;
                 accountsPendingSwitchId = null;
+                accountsSettingsAddConfirmOpen = false;
                 renderAccountsUI();
               }
             });
@@ -10938,6 +11006,12 @@
     accDom.popover.style.bottom = 'auto';
   }
 
+  function resetAccountsSettingsConfirm() {
+    if (!accountsSettingsAddConfirmOpen) return;
+    accountsSettingsAddConfirmOpen = false;
+    renderAccountsSettingsCard();
+  }
+
   function closeAccountsPopover() {
     if (!accountsPopoverOpen) return;
     accountsPopoverOpen = false;
@@ -10946,7 +11020,10 @@
     accountsPendingDeleteId = null;
     accountsEditingId = null;
     accountsEditingValue = '';
-    if (accDom.popover) accDom.popover.hidden = true;
+    if (accDom.popover) {
+      accDom.popover.hidden = true;
+      hideTopLayerPopover(accDom.popover);
+    }
     syncQuotaCardAccountsButton();
   }
 
@@ -10961,7 +11038,13 @@
     accountsPendingSwitchId = null;
     accountsPendingDeleteId = null;
     accountsEditingId = null;
-    if (accDom.popover) accDom.popover.hidden = false;
+    if (accDom.popover) {
+      accDom.popover.hidden = false;
+      if (isTopLayerPopoverOpen(accDom.popover)) {
+        hideTopLayerPopover(accDom.popover);
+      }
+      showTopLayerPopover(accDom.popover);
+    }
     renderAccountsUI();
     positionAccountsPopover();
     const hint = getLiveAccountIdentityHint();
@@ -11065,6 +11148,7 @@
   async function handleSaveCurrentAccountAction() {
     if (accountsBusy || getAccountRemoteMeta()) return;
     accountsBusy = true;
+    accountsSettingsAddConfirmOpen = false;
     accountsPendingDeleteId = null;
     accountsPendingSwitchId = null;
     renderAccountsUI();
@@ -11096,6 +11180,7 @@
     if (accountsBusy || !targetId) return;
     accountsBusy = true;
     accountsAddConfirmOpen = false;
+    accountsSettingsAddConfirmOpen = false;
     accountsPendingSwitchId = null;
     accountsPendingDeleteId = null;
     renderAccountsUI();
@@ -11133,6 +11218,7 @@
     if (accountsBusy || getAccountRemoteMeta()) return;
     accountsBusy = true;
     accountsAddConfirmOpen = false;
+    accountsSettingsAddConfirmOpen = false;
     accountsPendingSwitchId = null;
     accountsPendingDeleteId = null;
     renderAccountsUI();
@@ -11144,6 +11230,7 @@
       });
       if (res && res.ok && res.coldSwitching) {
         showAccountsStatus(t('accounts.msg.coldPreparingAdd'), 'warn');
+        renderAccountsUI();
         return;
       }
       showAccountsStatus(res?.error || t('accounts.err.addFail'), 'danger');
@@ -11181,6 +11268,7 @@
   async function handleRemoveAccountAction(targetId) {
     if (accountsBusy || !targetId || getAccountRemoteMeta()) return;
     accountsBusy = true;
+    accountsSettingsAddConfirmOpen = false;
     renderAccountsUI();
     try {
       const res = await invokeAccountsApi('remove', { targetId });
@@ -11211,12 +11299,14 @@
     if (accountsPopoverOpen && e?.key === 'Escape') {
       if (accountsEditingId) {
         e.preventDefault?.();
+        e.stopPropagation?.();
         accountsEditingId = null;
         accountsEditingValue = '';
         renderAccountsUI();
         return;
       }
       e.preventDefault?.();
+      e.stopPropagation?.();
       closeAccountsPopover();
     }
   }
@@ -11278,10 +11368,21 @@
     void handleSaveCurrentAccountAction();
   });
   el('btn-accounts-settings-add')?.addEventListener('click', () => {
-    if (getAccountRemoteMeta()) return;
-    openAccountsPopover(el('btn-accounts-settings-add'));
-    accountsAddConfirmOpen = true;
+    if (getAccountRemoteMeta() || accountsBusy || accountsState?.agyCliRunning) return;
+    accountsSettingsAddConfirmOpen = !accountsSettingsAddConfirmOpen;
+    accountsPendingSwitchId = null;
+    accountsPendingDeleteId = null;
     renderAccountsUI();
+    if (accountsSettingsAddConfirmOpen) {
+      try { el('accounts-settings-add-confirm')?.scrollIntoView?.({ block: 'nearest' }); } catch {}
+    }
+  });
+  el('btn-accounts-settings-add-cancel')?.addEventListener('click', () => {
+    accountsSettingsAddConfirmOpen = false;
+    renderAccountsUI();
+  });
+  el('btn-accounts-settings-add-go')?.addEventListener('click', () => {
+    void handlePrepareAddAccountAction();
   });
   el('btn-accounts-settings-refresh')?.addEventListener('click', () => {
     void refreshAccountsStatus({ refreshLiveIdentity: true });
@@ -11293,6 +11394,7 @@
     const miniBtns = accDom.list?.querySelectorAll ? accDom.list.querySelectorAll('.acc-mini-icon-btn') : [];
     const settingsSaveBtn = el('btn-accounts-settings-save');
     const settingsAddBtn = el('btn-accounts-settings-add');
+    const settingsAddConfirm = el('accounts-settings-add-confirm');
     return {
       available: isAccountSwitcherAvailable(),
       isRemote: Boolean(remoteMeta),
@@ -11306,6 +11408,8 @@
       addBtnHidden: Boolean(accDom.addBtn?.hidden),
       settingsSaveBtnHidden: Boolean(settingsSaveBtn?.hidden),
       settingsAddBtnHidden: Boolean(settingsAddBtn?.hidden),
+      settingsAddConfirmOpen: accountsSettingsAddConfirmOpen,
+      settingsAddConfirmHidden: Boolean(settingsAddConfirm?.hidden),
       rowCount: listRows.length || 0,
       miniActionBtnCount: miniBtns.length || 0,
       addConfirmOpen: accountsAddConfirmOpen,
@@ -11323,7 +11427,9 @@
   }
 
   function disposeAccountSwitcher() {
+    accountsSettingsAddConfirmOpen = false;
     closeAccountsPopover();
+    hideTopLayerPopover(accDom.popover);
     try { document.removeEventListener?.('mousedown', onAccountsOutsideMouseDown, true); } catch {}
     try { window.removeEventListener?.('keydown', onAccountsKeydown, true); } catch {}
     try { window.removeEventListener?.('resize', positionAccountsPopover); } catch {}
@@ -15923,6 +16029,9 @@
     if (bodyEl) {
       bodyEl.hidden = nextCollapsed;
     }
+    if (cardId === 'accounts-settings-card' && nextCollapsed && typeof resetAccountsSettingsConfirm === 'function') {
+      resetAccountsSettingsConfirm();
+    }
     return !nextCollapsed;
   }
 
@@ -16144,6 +16253,12 @@
   const outside = e => {
     const path = typeof e.composedPath === 'function' ? e.composedPath() : [];
     const pop = el('color-picker-popover');
+    if (
+      (typeof accountsHost !== 'undefined' && accountsHost && path.includes(accountsHost)) ||
+      (typeof shortcutsHost !== 'undefined' && shortcutsHost && path.includes(shortcutsHost))
+    ) {
+      return;
+    }
     if (!path.includes(host)) {
       closeColorPicker(true);
       toggle(false);

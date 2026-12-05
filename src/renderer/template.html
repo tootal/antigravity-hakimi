@@ -393,8 +393,15 @@
             <div id="accounts-settings-list" class="acc-settings-list"></div>
             <div class="ctx-settings-card-actions">
               <button id="btn-accounts-settings-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>
-              <button id="btn-accounts-settings-add" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="accounts.addBtn">+ 添加新账号</button>
+              <button id="btn-accounts-settings-add" class="unlock-btn unlock-btn-secondary" type="button" aria-expanded="false" aria-controls="accounts-settings-add-confirm" data-i18n="accounts.addBtn">+ 添加新账号</button>
               <button id="btn-accounts-settings-refresh" class="unlock-btn unlock-btn-secondary" type="button" data-i18n="models.btn.refreshStatus">刷新状态</button>
+            </div>
+            <div id="accounts-settings-add-confirm" class="acc-settings-confirm" hidden>
+              <div id="accounts-settings-add-confirm-text" class="acc-settings-confirm-text" data-i18n="accounts.addConfirmText">将先自动备份当前账号至系统钥匙串，再重启并清除本地活动凭据以进入官方登录页（不会吊销原账号 Token，历史对话保持共享）。</div>
+              <div class="acc-settings-confirm-actions">
+                <button id="btn-accounts-settings-add-cancel" class="unlock-btn unlock-btn-secondary acc-settings-mini-btn" type="button" data-i18n="accounts.cancel">取消</button>
+                <button id="btn-accounts-settings-add-go" class="unlock-btn unlock-btn-primary acc-settings-mini-btn" type="button" data-i18n="accounts.addConfirmGo">备份并重启登录</button>
+              </div>
             </div>
             <div id="accounts-settings-result" class="unlock-result-box" style="display:none;">
               <div id="accounts-settings-result-text" class="unlock-result-text"></div>

@@ -361,6 +361,21 @@
       --ag-ms-shadow:0 12px 30px rgba(0,0,0,0.14),0 2px 8px rgba(0,0,0,0.08);
       color-scheme:light;
     }
+    [popover]{
+      inset:auto;
+      margin:0;
+      padding:0;
+      color:inherit;
+    }
+    [popover]::backdrop{
+      background:transparent;
+      pointer-events:none;
+    }
+    @supports selector(:popover-open){
+      #model-shortcuts-popover[popover]:not(:popover-open){
+        display:none!important;
+      }
+    }
     #model-shortcuts-popover{
       position:fixed;left:12px;bottom:12px;width:296px;max-width:calc(100vw - 24px);
       max-height:min(460px,calc(100vh - 24px));display:flex;flex-direction:column;
@@ -474,7 +489,7 @@
     }
     #model-switch-toast[hidden]{display:none!important}
   </style>
-  <div id="model-shortcuts-popover" hidden role="dialog" aria-label="快捷切换设置">
+  <div id="model-shortcuts-popover" popover="manual" hidden role="dialog" aria-label="快捷切换设置">
     <div class="ms-header">
       <span id="ms-title" class="ms-title" data-i18n="quota.shortcuts.title">快捷切换设置</span>
       <button id="ms-close" class="ms-close-btn" type="button" aria-label="关闭">×</button>
@@ -1165,7 +1180,10 @@
     shortcutsPopoverOpen = false;
     shortcutRecordingTarget = null;
     addPresetOpen = false;
-    if (msDom.popover) msDom.popover.hidden = true;
+    if (msDom.popover) {
+      msDom.popover.hidden = true;
+      hideTopLayerPopover(msDom.popover);
+    }
     showShortcutStatus('');
     qSetAttr(qDom.shortcutsBtn, 'aria-expanded', 'false');
   }
@@ -1180,7 +1198,13 @@
     addPresetOpen = false;
     showShortcutStatus('');
     renderModelShortcutsPopover();
-    if (msDom.popover) msDom.popover.hidden = false;
+    if (msDom.popover) {
+      msDom.popover.hidden = false;
+      if (isTopLayerPopoverOpen(msDom.popover)) {
+        hideTopLayerPopover(msDom.popover);
+      }
+      showTopLayerPopover(msDom.popover);
+    }
     qSetAttr(qDom.shortcutsBtn, 'aria-expanded', 'true');
     positionModelShortcutsPopover();
     return true;
