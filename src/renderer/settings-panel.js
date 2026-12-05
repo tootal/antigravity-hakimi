@@ -311,7 +311,6 @@
     try { renderCliUnlockState(currentCliUnlockStatus); } catch {}
     try { renderHakimiUpgradeState(currentHakimiUpgradeState); } catch {}
     try { renderHakimiIconState(currentHakimiIconState); } catch {}
-    try { if (typeof syncMessageForkButtons === 'function') syncMessageForkButtons(); } catch {}
     try { if (typeof syncCodeBlockRunButtons === 'function') syncCodeBlockRunButtons(); } catch {}
     try { if (typeof syncModelVisibilityPanels === 'function') syncModelVisibilityPanels(); } catch {}
     try { if (typeof renderConvActionSettingsUI === 'function') renderConvActionSettingsUI(); } catch {}

@@ -35,8 +35,7 @@
    - 顶栏内置纯图标 `/compact` 快捷压缩按钮；缓存命中率智能区分新会话首轮冷启动与多轮缓存失效（琥珀色/红色告警与悬停构成气泡），并在会话详情提供四维缓存速览卡片。
    - 历史看板统计桌面端与 CLI 的纯 Token 消耗（输入 / 输出 / 缓存读取），提供按需惰性渲染的日/周/月/年/累计热力图、按模型与档位分组的输出速率中位数对比，以及订阅套餐（按 `userTier.id` 区分 `Google AI Ultra 5x` 与 `20x`）与 Prompt / Flow 额度池详情；支持归档元数据缓存（60s TTL）与隐藏标签页自动暂停空闲轮询。
 
-6. **消息级 Time-Travel Fork、Shell 代码块一键运行、简体中文界面与 Markdown 单波浪线修复**
-   - **消息级 Time-Travel Fork（方案 A）**：在聊天区每轮回复底部操作栏（`[data-testid="cascade-system-message-toolbar"]`）的「复制 / 点赞 / 点踩」按钮组中紧邻「复制」挂载原生风格分叉按钮（自动避让官方原生 Fork 按钮，并过滤 `/btw` 旁路提问、Battle 模式、运行中会话及已被超限清理的早期轮次）。直接读取宿主 React Fiber 获取该轮精确 `stepIndex`（历史轮次未解析出步号时绝不误退回末尾），通过官方本地 `ForkConversation` 派生（兼容本机与 Remote SSH 窗口），自动按 `[Fork]` / `[Fork 2]` 递增命名并切换至新会话：**单击**立即在当前工作区从该轮末尾派生分支（未触发物理清理时可无损回到压缩前快照），**`Shift + 点击`** 立即在新建 Git Worktree 中派生独立副本，**右键点击**弹出极简双项菜单按需选择；键盘用户可直接按 **`⌥⌘F`** 从最新一轮派生（**`⌥⇧⌘F`** 新建 Worktree），焦点位于输入框 / 可编辑区域时不会拦截按键。
+6. **Shell 代码块一键运行、简体中文界面与 Markdown 单波浪线修复**
    - **Shell 代码块一键 `▶ 运行`**：自动识别聊天区 `bash` / `sh` / `zsh` / `shell` / `console` / `terminal` 代码块（适配宿主 `div.code-block` 卡片与 `<pre>`，优先从 React Fiber 读取完整原始 `codeSnippet`，排除非 Shell 代码块、终端卡片与编辑器），在代码块头部操作栏挂载 **`▶ 运行`** 按钮。**单击直接执行（零二次确认）**，自动按当前会话 `cascadeId` 对齐项目工作区根目录作为 `cwd`（兼顾相对与绝对路径并保留登录 Shell `PATH`），在代码块下方展开可折叠流式输出抽屉（实时 stdout/stderr、生效目录、耗时、退出码、停止/重跑/复制输出）；检测到会重启宿主 `哈基米.app` 的命令或 **`Shift + 点击` / 右键菜单** 时自动在独立系统 Terminal 窗口执行。仅限本机桌面窗口生效，Remote SSH 窗口自动隐藏并拦截。
    - **全量简体中文界面**：通过 `app.asar` 预加载注入全量简体中文词库（`zh-CN.json`）与 DOM 翻译引擎（`i18n-runtime.js`），严格限定于本地 Electron DOM 界面渲染，不触碰聊天正文、代码块或外发请求，支持在面板中随时切回英文界面。
    - **Markdown `remark-gfm` 单波浪线修复**：在 `dist/preload.js` 注入本地回环主框架作用域的预加载钩子，将 `remark-gfm` 默认配置设为 `singleTilde: false`，防止数值范围或路径中的单 `~` 被误渲染为删除线，同时保留标准 `~~删除线~~`。
@@ -201,12 +200,12 @@ bash ./build-hakimi.sh --stage-only --local
   - `hakimi-builder.js` / `hakimi-codesign.js` / `hakimi-updater.js` / `hakimi-upgrade-helper.js` / `hakimi-icon-manager.js`：官方源极简/完整清单拉取与 Google 验签、基于公开 GitHub Web 端点（`commits/main.atom` / `info/refs` / `compare/*.patch`，零 `api.github.com`）的 `main` 提交对比与沙盒试构建、持久化本机代码签名证书自动创建与身份继承、双源静默升级状态机与 `dist/updater.js` 接管桥接、应用内图标实时预览与沙盒替换/还原、零依赖脱离式 APFS 原子冷替换与 Orphan GC
   - `meter-region-unlock.js` / `meter-cli-unlock.js` / `meter-ssh.js` / `meter-enhance.js`：桌面端与 `agy` CLI 地区解锁、Remote SSH 远端 ELF64 自动解锁、一次性远端账号冷切重启编排与会话通道、后台语言服务检测与重启
   - `meter-account-cold-helper.js` / `meter-account-switcher.js`：macOS 钥匙串多账号冷切换独立工作进程与编排引擎（含钥匙串身份防错配、活动账号档位同步与 Remote SSH 只读 Vault 选号同步）
-  - `meter-main.js` / `meter-shell-runner.js` / `local-api.js` / `meter-collector.js` / `meter-core.js` / `meter-storage.js` / `meter-quota-cycle.js`：主进程 IPC（含会话 Fork、本机 Shell 代码块流式执行/工作区 `cwd` 解析及拼车周期占比路由）、本地 API、Token 历史与额度采集、主周期重置追踪与本机占比归因、Ultra `5x`/`20x` 套餐识别及纯 Token 统计分析
+  - `meter-main.js` / `meter-shell-runner.js` / `local-api.js` / `meter-collector.js` / `meter-core.js` / `meter-storage.js` / `meter-quota-cycle.js`：主进程 IPC（含本机 Shell 代码块流式执行/工作区 `cwd` 解析及拼车周期占比路由）、本地 API、Token 历史与额度采集、主周期重置追踪与本机占比归因、Ultra `5x`/`20x` 套餐识别及纯 Token 统计分析
   - `i18n/i18n-runtime.js` & `i18n/zh-CN.json`：桌面端简体中文 DOM 翻译运行时与词库
-- `src/renderer/`：Context Meter 悬浮胶囊、消息级 Time-Travel Fork 按钮与右键双项菜单（`message-fork.js`）、Shell 代码块一键 `▶ 运行` 按钮与内嵌流式输出抽屉（`code-block-runner.js`）、原生模型列表显示/隐藏管理（`model-visibility.js`）、拼车本机周期占比与预警卡片（`quota-cycle.js`）、顶栏升级提示与设置面板、左下角模型额度与 Effort 速切卡片、自定义快捷键浮层、多账号冷切换浮层、速率对比与纯 Token 热力图源码
+- `src/renderer/`：Context Meter 悬浮胶囊、Shell 代码块一键 `▶ 运行` 按钮与内嵌流式输出抽屉（`code-block-runner.js`）、原生模型列表显示/隐藏管理（`model-visibility.js`）、拼车本机周期占比与预警卡片（`quota-cycle.js`）、顶栏升级提示与设置面板、左下角模型额度与 Effort 速切卡片、自定义快捷键浮层、多账号冷切换浮层、速率对比与纯 Token 热力图源码
 - `unlock/agy-cli/agy-patch.py`：独立 Python 版 `agy` CLI 自适应地区解锁工具
 - `linux/`：Linux 专用轻量补丁工具（`hakimi-linux.py` / `hakimi-linux.sh` / `README.md`），同时覆盖 `agy` CLI 与 `~/.antigravity-hub-server/bin/*/language_server`，支持 `status` / `patch` / `restore` 与 systemd 用户定时器自动重打，不触碰桌面端安装目录
-- `test/`：自动化单元测试套件（持久化代码签名、Shell 代码块一键运行、双源自动升级与原子冷替换、应用内图标替换与还原、冷切账号与防错配、消息级 Time-Travel Fork、ARM64/ELF64 地区解锁与 Linux 独立工具、ASAR 打包与符号守卫、模型额度/显示隐藏/拼车周期占比与快捷键、Remote SSH）
+- `test/`：自动化单元测试套件（持久化代码签名、Shell 代码块一键运行、双源自动升级与原子冷替换、应用内图标替换与还原、冷切账号与防错配、ARM64/ELF64 地区解锁与 Linux 独立工具、ASAR 打包与符号守卫、模型额度/显示隐藏/拼车周期占比与快捷键、Remote SSH）
 
 ---
 

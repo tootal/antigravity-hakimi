@@ -273,7 +273,6 @@
   /* @INSERT_MODEL_QUOTA_MODULE */
   /* @INSERT_QUOTA_CYCLE_MODULE */
   /* @INSERT_ACCOUNT_SWITCHER_MODULE */
-  /* @INSERT_MESSAGE_FORK_MODULE */
   /* @INSERT_CODE_BLOCK_RUNNER_MODULE */
   /* @INSERT_MODEL_VISIBILITY_MODULE */
   /* @INSERT_CONVERSATION_ACTIONS_MODULE */
@@ -2107,7 +2106,6 @@
         reportedFinalCallOutputs: state.reportedFinalCallOutputs || new Map()
       });
       toggle(false); hideContextTooltip(); hideTopbarActionTooltip(true); render();
-      if (typeof onMessageForkRouteChange === 'function') onMessageForkRouteChange(id);
       if (!state.quotaSynced || Date.now() - lastHistorySync >= HISTORY_RESUME_STALE_MS) {
         void syncTokenHistoryFromHost(false);
       }
@@ -2214,10 +2212,6 @@
       renderHakimiIconState(st);
     },
     triggerSessionCompactForTest: (src) => triggerSessionCompact(src),
-    syncMessageForkButtonsForTest: () => syncMessageForkButtons(),
-    triggerMessageForkForTest: (id, opts) => triggerMessageFork(id, opts),
-    openMessageForkMenuForTest: (btn) => openMessageForkMenu(btn),
-    closeMessageForkMenuForTest: () => closeMessageForkMenu(),
     syncCodeBlockRunButtonsForTest: () => syncCodeBlockRunButtons(),
     detectCodeBlockLanguageForTest: (preEl, wrapperEl) => detectCodeBlockLanguage(preEl, wrapperEl),
     extractCodeBlockTextForTest: (preEl) => extractCodeBlockText(preEl),
@@ -2292,7 +2286,6 @@
       disposeModelQuota();
       if (typeof disposeQuotaCycle === 'function') disposeQuotaCycle();
       if (typeof disposeAccountSwitcher === 'function') disposeAccountSwitcher();
-      if (typeof disposeMessageFork === 'function') disposeMessageFork();
       if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
       if (typeof disposeModelVisibility === 'function') disposeModelVisibility();
       if (typeof disposeConversationActions === 'function') disposeConversationActions();
@@ -2310,7 +2303,6 @@
   void restoreSettingsFromHost();
   if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true, consumeLastResult: true });
   render();
-  if (typeof initMessageFork === 'function') initMessageFork();
   if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
   if (typeof initModelVisibility === 'function') initModelVisibility();
   if (typeof initConversationActions === 'function') initConversationActions();
