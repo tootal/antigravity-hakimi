@@ -275,7 +275,8 @@ function runDoctor(options = {}) {
       try {
         const reg = regionUnlock.analyzeRegionUnlock(hakimiLs, { quiet: true });
         if (reg.status === 'patched') {
-          push('hakimi_region_unlock', 'OK', '账号地区解锁补丁', `已生效 (${reg.va || 'ValidateAndOnboardAccount'})`);
+          const fnLabel = reg.fnName ? String(reg.fnName).split('.').pop() : 'ValidateAndOnboardAccount';
+          push('hakimi_region_unlock', 'OK', '账号地区解锁补丁', `已生效 (${reg.va || fnLabel})`);
         } else {
           push('hakimi_region_unlock', 'FAIL', '账号地区解锁补丁', `未处于已解锁状态: ${reg.status} (${reg.reason || ''})`);
         }

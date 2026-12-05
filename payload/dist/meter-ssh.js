@@ -12,13 +12,16 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const {
+  REGION_FUNC_CANDIDATES,
   sha256Buffer,
   readCString,
   scanGopclntabBySuffix,
   analyzeArm64RegionInRange,
+  selectRegionUnlockCandidate,
 } = require('./binary-utils');
 
 const TARGET_REGION_FUNC = 'authclient.ValidateAndOnboardAccount';
+const TARGET_REGION_FUNCS = REGION_FUNC_CANDIDATES;
 const FREE_TIE_BYTES = Buffer.from('667265652d746965', 'hex'); // "free-tie" LE
 
 // ============================================================================
@@ -208,6 +211,30 @@ function decodeX64JneOrJmp(buf, off, fnEnd) {
   return null;
 }
 
+function isX64EarlyReturnNil(buf, pos, fnEnd) {
+  if (!Number.isInteger(pos) || pos < 0 || pos >= fnEnd) return false;
+  const limit = Math.min(fnEnd, pos + 0x18);
+  let hasZeroEax = false;
+  for (let i = pos; i < limit; i++) {
+    if (buf[i] === 0xe8) return false; // call rel32
+    if (
+      (i + 1 < limit && (buf[i] === 0x31 || buf[i] === 0x33) && buf[i + 1] === 0xc0) ||
+      (i + 4 < limit &&
+        buf[i] === 0xb8 &&
+        buf[i + 1] === 0x00 &&
+        buf[i + 2] === 0x00 &&
+        buf[i + 3] === 0x00 &&
+        buf[i + 4] === 0x00)
+    ) {
+      hasZeroEax = true;
+    }
+    if (buf[i] === 0xc3) {
+      return hasZeroEax;
+    }
+  }
+  return false;
+}
+
 function analyzeX64RegionInRange(buf, fnStart, fnEnd, fnName) {
   const hasFreeTieConst = buf.indexOf(FREE_TIE_BYTES, fnStart) >= fnStart && buf.indexOf(FREE_TIE_BYTES, fnStart) < fnEnd;
   const candidates = [];
@@ -289,8 +316,12 @@ function analyzeX64RegionInRange(buf, fnStart, fnEnd, fnName) {
 
     const isBreakOnly =
       immediateBreakTarget !== null && loopExits.some((e) => e.dest === immediateBreakTarget);
-    const hasMatchBody =
+    const isEarlyReturn =
       !isBreakOnly &&
+      isX64EarlyReturnNil(buf, immediateBreakTarget !== null ? immediateBreakTarget : tailEnd, fnEnd);
+    const isAllowedExit = isBreakOnly || isEarlyReturn;
+    const hasMatchBody =
+      !isAllowedExit &&
       br.target === loopTop &&
       loopExits.some((e) => e.dest > tailEnd + 0x10);
 
@@ -306,17 +337,19 @@ function analyzeX64RegionInRange(buf, fnStart, fnEnd, fnName) {
       tailEnd,
       hasMatchBody,
       isBreakOnly,
+      isEarlyReturn,
+      isAllowedExit,
     });
   }
 
   const ineligible = candidates.filter((c) => c.hasMatchBody);
-  const allowed = candidates.filter((c) => c.isBreakOnly && !c.hasMatchBody);
+  const allowed = candidates.filter((c) => c.isAllowedExit && !c.hasMatchBody);
 
   if (ineligible.length === 0) {
     return { ok: false, status: 'pattern_missing', code: 'PATTERN_NOT_FOUND', fnName, hasFreeTieConst, allowedTiersCount: allowed.length, error: '未找到 x86-64 free-tier 地区限制分支' };
   }
   if (ineligible.length > 1) {
-    return { ok: false, status: 'ambiguous', code: 'AMBIGUOUS_MATCH', fnName, error: `在 ValidateAndOnboardAccount 中命中 ${ineligible.length} 处 x86-64 候选分支` };
+    return { ok: false, status: 'ambiguous', code: 'AMBIGUOUS_MATCH', fnName, error: `在 ${fnName || 'ValidateAndOnboardAccount'} 中命中 ${ineligible.length} 处 x86-64 候选分支` };
   }
   if (allowed.some((c) => c.state !== 'unpatched')) {
     return { ok: false, status: 'corrupted_allowed_tiers', code: 'ALLOWED_TIERS_MODIFIED', fnName, error: '检测到 allowedTiers 循环被意外修改' };
@@ -350,23 +383,32 @@ function analyzeElfRegionUnlock(filePathOrBuf) {
   } catch (e) {
     return { ok: false, status: 'unsupported', code: 'INVALID_ELF', sha256, error: e.message };
   }
-  const goInfo = findElfGoFunctions(buf, elf, [TARGET_REGION_FUNC]);
+  const goInfo = findElfGoFunctions(buf, elf, TARGET_REGION_FUNCS);
   if (!goInfo.foundPcln) {
     return { ok: false, status: 'pclntab_missing', code: 'PCLNTAB_NOT_FOUND', sha256, error: '找不到 Go .gopclntab 符号表' };
   }
-  const fn = goInfo.funcs[TARGET_REGION_FUNC];
-  if (!fn) {
-    return { ok: false, status: 'symbol_missing', code: 'SYMBOL_NOT_FOUND', sha256, error: `找不到 ${TARGET_REGION_FUNC}` };
+  const candidateFns = TARGET_REGION_FUNCS
+    .filter((suffix) => Boolean(goInfo.funcs[suffix]))
+    .map((suffix) => ({ suffix, fn: goInfo.funcs[suffix] }));
+  if (candidateFns.length === 0) {
+    return { ok: false, status: 'symbol_missing', code: 'SYMBOL_NOT_FOUND', sha256, error: `找不到 ${TARGET_REGION_FUNCS.join(' / ')}` };
   }
-  const fnStart = Math.max(elf.textOff, fn.fnStart);
-  const fnEnd = Math.min(buf.length, fn.fnEnd);
-  if (fnEnd <= fnStart + 24) {
-    return { ok: false, status: 'pattern_missing', code: 'FUNCTION_TOO_SMALL', fnName: fn.name, sha256, error: '函数体过短' };
-  }
-  const res =
-    elf.arch === 'arm64'
-      ? analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name)
-      : analyzeX64RegionInRange(buf, fnStart, fnEnd, fn.name);
+  const candidateResults = candidateFns.map(({ suffix, fn }) => {
+    const fnStart = Math.max(elf.textOff, fn.fnStart);
+    const fnEnd = Math.min(buf.length, fn.fnEnd);
+    if (fnEnd <= fnStart + 24) {
+      return {
+        suffix,
+        result: { ok: false, status: 'pattern_missing', code: 'FUNCTION_TOO_SMALL', fnName: fn.name, error: '函数体过短' },
+      };
+    }
+    const res =
+      elf.arch === 'arm64'
+        ? analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name)
+        : analyzeX64RegionInRange(buf, fnStart, fnEnd, fn.name);
+    return { suffix, result: res };
+  });
+  const res = selectRegionUnlockCandidate(candidateResults);
   return { ...res, format: 'ELF64', goTextSource: goInfo.goTextSource, sha256 };
 }
 
@@ -475,7 +517,7 @@ def find_go_funcs(b, arch, text_sec, rela_sec, secs, targets):
             tstart = struct.unpack_from("<Q", b, i + 24)[0]
             fn_off = struct.unpack_from("<Q", b, i + 32)[0]
             pcln_off = struct.unpack_from("<Q", b, i + 64)[0]
-            if not (1 <= nfunc < 500000):
+            if not (1 <= nfunc < 5000000):
                 continue
             ft = i + pcln_off
             fnm = i + fn_off
@@ -534,6 +576,22 @@ def find_go_funcs(b, arch, text_sec, rela_sec, secs, targets):
                         found[suf] = (nm, eo, neo, go_toff + eo, go_toff + neo, go_tva + eo)
             return found
     return None
+
+def is_x64_early_ret_nil(b, pos, fn_e):
+    if pos is None or pos < 0 or pos >= fn_e:
+        return False
+    lim = min(fn_e, pos + 0x18)
+    has_zero = False
+    for i in range(pos, lim):
+        if b[i] == 0xe8:
+            return False
+        if (i + 1 < lim and b[i] in (0x31, 0x33) and b[i+1] == 0xc0) or (
+            i + 4 < lim and b[i] == 0xb8 and b[i+1] == 0 and b[i+2] == 0 and b[i+3] == 0 and b[i+4] == 0
+        ):
+            has_zero = True
+        if b[i] == 0xc3:
+            return has_zero
+    return False
 
 def analyze_region_x64(b, fn_s, fn_e):
     cands = []
@@ -607,9 +665,11 @@ def analyze_region_x64(b, fn_s, fn_e):
         elif tail_end + 5 <= fn_e and b[tail_end] == 0xe9:
             imm_brk = tail_end + 5 + struct.unpack_from("<i", b, tail_end + 1)[0]
         is_brk = imm_brk is not None and imm_brk in exits
-        has_body = (not is_brk) and tgt == ltop and any(d > tail_end + 0x10 for d in exits)
+        is_ret = (not is_brk) and is_x64_early_ret_nil(b, imm_brk if imm_brk is not None else tail_end, fn_e)
+        is_alw = is_brk or is_ret
+        has_body = (not is_alw) and tgt == ltop and any(d > tail_end + 0x10 for d in exits)
         seen.add(jo)
-        cands.append((jo, st, pbytes, has_body, is_brk))
+        cands.append((jo, st, pbytes, has_body, is_alw))
     inel = [c for c in cands if c[3]]
     alw = [c for c in cands if c[4] and not c[3]]
     if len(inel) != 1 or any(c[1] != "unpatched" for c in alw):
@@ -623,6 +683,24 @@ def analyze_region_a64(b, fn_s, fn_e):
         return o + sxt((w >> 5) & 0x7ffff, 19) * 4 if (w & 0xff000010) == 0x54000000 else None
     def dec_b(w, o):
         return o + sxt(w & 0x03ffffff, 26) * 4 if (w & 0xfc000000) == 0x14000000 else None
+    def is_early_ret_nil(start_off):
+        if start_off < 0 or start_off + 4 > fn_e:
+            return False
+        pos = start_off
+        jt = dec_b(struct.unpack_from("<I", b, pos)[0], pos)
+        if jt is not None and 0 <= jt and jt + 4 <= fn_e:
+            pos = jt
+        lim = min(fn_e, pos + 0x20)
+        has_zero = False
+        for off in range(pos, lim - 3, 4):
+            w = struct.unpack_from("<I", b, off)[0]
+            if (w & 0xfc000000) == 0x94000000 or (w & 0xfffffc1f) == 0xd63f0000:
+                return False
+            if w in (0xaa1f03e0, 0x2a1f03e0, 0xd2800000, 0x52800000):
+                has_zero = True
+            if w == 0xd65f03c0:
+                return has_zero
+        return False
     cands = []
     for p in range(fn_s, fn_e - 20, 4):
         w0, w1 = struct.unpack_from("<II", b, p)
@@ -653,9 +731,11 @@ def analyze_region_a64(b, fn_s, fn_e):
                 exits.append(d)
         if not exits:
             continue
-        has_body = any(d > te for d in exits)
         is_brk = all(d == te for d in exits)
-        cands.append((p + 4, st, T, has_body, is_brk))
+        is_ret = (not is_brk) and is_early_ret_nil(te)
+        is_alw = is_brk or is_ret
+        has_body = (not is_alw) and any(d > te for d in exits)
+        cands.append((p + 4, st, T, has_body, is_alw))
     inel = [c for c in cands if c[3]]
     alw = [c for c in cands if c[4] and not c[3]]
     if len(inel) != 1 or any(c[1] != "unpatched" for c in alw):
@@ -673,16 +753,24 @@ def main():
     with open(bin_path, "rb") as f:
         data = bytearray(f.read())
     arch, tsec, rsec, secs = parse_elf64(data)
-    targets = ["authclient.ValidateAndOnboardAccount"]
+    targets = ["authclient.checkFreeTierEligibility", "authclient.ValidateAndOnboardAccount"]
     funcs = find_go_funcs(data, arch, tsec, rsec, secs, targets)
-    if not funcs:
+    if funcs is None:
         raise RuntimeError("gopclntab not found")
-    fn_reg = funcs.get(targets[0])
-    if not fn_reg:
-        raise RuntimeError("ValidateAndOnboardAccount not found")
-    reg_hit = analyze_region_a64(data, fn_reg[3], min(len(data), fn_reg[4])) if arch == "arm64" else analyze_region_x64(data, fn_reg[3], min(len(data), fn_reg[4]))
-    if not reg_hit:
-        raise RuntimeError("region free-tier branch not found")
+    present = [(t, funcs[t]) for t in targets if t in funcs]
+    if not present:
+        raise RuntimeError("ValidateAndOnboardAccount / checkFreeTierEligibility not found")
+    hits = []
+    for t, fn_reg in present:
+        fn_s, fn_e = fn_reg[3], min(len(data), fn_reg[4])
+        if fn_e <= fn_s + 24:
+            continue
+        h = analyze_region_a64(data, fn_s, fn_e) if arch == "arm64" else analyze_region_x64(data, fn_s, fn_e)
+        if h:
+            hits.append((t, h))
+    if len(hits) != 1:
+        raise RuntimeError("region free-tier branch not found" if not hits else "ambiguous free-tier branch match")
+    _matched_fn, reg_hit = hits[0]
     reg_off, reg_st, reg_bytes = reg_hit
     changed = False
     if not analyze_only and reg_st == "unpatched":

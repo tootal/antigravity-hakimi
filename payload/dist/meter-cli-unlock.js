@@ -9,10 +9,13 @@ const {
   assertNotOfficialAntigravityApp,
   isOfficialAntigravityPath,
 } = require('./asar-engine');
-const { sha256Buffer } = require('./binary-utils');
+const {
+  REGION_FUNC_CANDIDATES,
+  sha256Buffer,
+  scanGopclntabBySuffix,
+} = require('./binary-utils');
 const {
   parseMachOTextSection,
-  findGoFunction,
   analyzeRegionUnlock,
 } = require('./meter-region-unlock');
 const {
@@ -173,7 +176,7 @@ function inspectCliBinaryLayout(buf) {
     } catch (e) {
       return { ok: false, format: 'ELF', reason: e.message };
     }
-    const goInfo = findElfGoFunctions(buf, elf, [FUNC_REGION]);
+    const goInfo = findElfGoFunctions(buf, elf, REGION_FUNC_CANDIDATES);
     if (!goInfo.foundPcln) {
       return {
         ok: false,
@@ -202,8 +205,12 @@ function inspectCliBinaryLayout(buf) {
     } catch (e) {
       return { ok: false, format: 'Mach-O', reason: e.message };
     }
-    const fn = findGoFunction(buf, macho.textOff, FUNC_REGION);
-    if (!fn.foundPcln) {
+    const goInfo = scanGopclntabBySuffix(buf, REGION_FUNC_CANDIDATES, {
+      minLC: 0x04,
+      textOff: macho.textOff,
+      textVA: macho.textVA,
+    });
+    if (!goInfo.foundPcln) {
       return {
         ok: false,
         format: 'Mach-O',
@@ -211,8 +218,6 @@ function inspectCliBinaryLayout(buf) {
         reason: '未在 Mach-O 二进制中检测到 Go .gopclntab 符号表',
       };
     }
-    const funcs = Object.create(null);
-    if (fn.name) funcs[FUNC_REGION] = fn;
     return {
       ok: true,
       container: {
@@ -220,8 +225,8 @@ function inspectCliBinaryLayout(buf) {
         arch: macho.arch,
         goTextSource: null,
       },
-      funcs,
-      totalSymbols: fn.nfunc || 0,
+      funcs: goInfo.funcs,
+      totalSymbols: goInfo.nfunc || 0,
     };
   }
 
@@ -290,7 +295,8 @@ function analyzeAgyCli(binaryPathOrOpts = null, maybeOpts = {}) {
   const { container, funcs, totalSymbols } = layout;
 
   let regionUnlock = null;
-  if (funcs[FUNC_REGION]) {
+  const hasRegionCandidate = REGION_FUNC_CANDIDATES.some((sym) => Boolean(funcs[sym]));
+  if (hasRegionCandidate) {
     try {
       regionUnlock = container.format === 'ELF64'
         ? analyzeElfRegionUnlock(buf)
@@ -304,7 +310,7 @@ function analyzeAgyCli(binaryPathOrOpts = null, maybeOpts = {}) {
   let reason = null;
   if (!regionUnlock) {
     status = 'unsupported';
-    reason = `目标 agy CLI 缺少 ${FUNC_REGION} 符号`;
+    reason = `目标 agy CLI 缺少 ${REGION_FUNC_CANDIDATES.join(' / ')} 符号`;
   } else if (regionUnlock.status === 'patched') {
     status = 'patched';
   } else if (regionUnlock.status === 'unpatched') {
@@ -477,7 +483,8 @@ function applyAgyCliUnlock(options = {}) {
       if (!verified.ok || verified.status !== 'patched' || verified.branchOffset !== branchOffset) {
         return { ok: false, code: 'REGION_VERIFY_FAILED', error: 'CLI 地区补丁内存校验失败，停止处理' };
       }
-      patchedHooks.push('ValidateAndOnboardAccount');
+      const hookName = String(pre.regionUnlock.fnName || FUNC_REGION).split('.').pop();
+      patchedHooks.push(hookName);
     } else {
       const { branchOffset, patchedWord, currentWord } = pre.regionUnlock;
       if (
@@ -494,7 +501,8 @@ function applyAgyCliUnlock(options = {}) {
       if (!verified.ok || verified.status !== 'patched' || verified.branchOffset !== branchOffset) {
         return { ok: false, code: 'REGION_VERIFY_FAILED', error: 'CLI 地区补丁内存校验失败，停止处理' };
       }
-      patchedHooks.push('ValidateAndOnboardAccount');
+      const hookName = String(pre.regionUnlock.fnName || FUNC_REGION).split('.').pop();
+      patchedHooks.push(hookName);
     }
   }
 

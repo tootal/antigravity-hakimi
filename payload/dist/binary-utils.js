@@ -6,6 +6,11 @@
 
 const crypto = require('crypto');
 
+const REGION_FUNC_CANDIDATES = [
+  'authclient.checkFreeTierEligibility',
+  'authclient.ValidateAndOnboardAccount',
+];
+
 function sha256Buffer(buf) {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
@@ -43,6 +48,72 @@ function decodeArm64UncondBranchTarget(word, instrOffset) {
 }
 
 /**
+ * Detect a short ARM64 early `return nil` epilogue at `startOff` (or reached via a
+ * single unconditional `b` at `startOff`), as emitted for `allowedTiers` inside the
+ * extracted `authclient.checkFreeTierEligibility` helper:
+ *   mov x0, xzr; ldur x29, [sp, #-8]; ldr x30, [sp], #frame; ret
+ */
+function isArm64EarlyReturnNil(buf, startOff, fnEnd) {
+  if (!Number.isInteger(startOff) || startOff < 0 || startOff + 4 > fnEnd) return false;
+  let pos = startOff;
+  const jmpTarget = decodeArm64UncondBranchTarget(buf.readUInt32LE(pos), pos);
+  if (jmpTarget !== null && jmpTarget >= 0 && jmpTarget + 4 <= fnEnd) {
+    pos = jmpTarget;
+  }
+  const limit = Math.min(fnEnd, pos + 0x20);
+  let hasZeroX0 = false;
+  for (let off = pos; off + 4 <= limit; off += 4) {
+    const w = buf.readUInt32LE(off);
+    if (((w & 0xfc000000) >>> 0) === 0x94000000) return false; // bl
+    if (((w & 0xfffffc1f) >>> 0) === 0xd63f0000) return false; // blr
+    if (w === 0xaa1f03e0 || w === 0x2a1f03e0 || w === 0xd2800000 || w === 0x52800000) {
+      hasZeroX0 = true;
+    }
+    if (w === 0xd65f03c0) {
+      return hasZeroX0;
+    }
+  }
+  return false;
+}
+
+/**
+ * Select a single safe region-unlock match across candidate Go functions
+ * (e.g. extracted `checkFreeTierEligibility` vs legacy inline `ValidateAndOnboardAccount`).
+ * Fails closed if multiple candidates match or if any candidate hits a safety violation.
+ * @param {Array<{ suffix: string, result: object }>} candidateResults
+ */
+function selectRegionUnlockCandidate(candidateResults) {
+  const okHits = candidateResults.filter((item) => item.result && item.result.ok);
+  if (okHits.length === 1) {
+    return okHits[0].result;
+  }
+  if (okHits.length > 1) {
+    const names = okHits.map((h) => h.result.fnName || h.suffix).join(', ');
+    return {
+      ok: false,
+      status: 'ambiguous',
+      code: 'AMBIGUOUS_MATCH',
+      fnName: names,
+      error: `在多个候选函数 (${names}) 中同时命中 free-tier 分支，为安全起见停止处理`,
+    };
+  }
+  const hardFailure = candidateResults.find(
+    (item) =>
+      item.result &&
+      item.result.code &&
+      item.result.code !== 'PATTERN_NOT_FOUND' &&
+      item.result.code !== 'FUNCTION_TOO_SMALL'
+  );
+  if (hardFailure) return hardFailure.result;
+  return candidateResults[0]?.result || {
+    ok: false,
+    status: 'pattern_missing',
+    code: 'PATTERN_NOT_FOUND',
+    error: '未找到 free-tier 地区限制分支',
+  };
+}
+
+/**
  * Scan Go .gopclntab (Go 1.18+ 0xFFFFFFF0 / Go 1.20+ 0xFFFFFFF1) for target function suffixes.
  * @param {Buffer} buf
  * @param {string[]} targetSuffixes
@@ -50,7 +121,7 @@ function decodeArm64UncondBranchTarget(word, instrOffset) {
  */
 function scanGopclntabBySuffix(buf, targetSuffixes, options = {}) {
   const minLC = options.minLC ?? 0x04;
-  const maxNfunc = options.maxNfunc ?? 500000;
+  const maxNfunc = options.maxNfunc ?? 5000000;
   const suffixes = Array.isArray(targetSuffixes) ? targetSuffixes : [targetSuffixes];
   const magics = [
     Buffer.from([0xf1, 0xff, 0xff, 0xff, 0x00, 0x00, minLC, 0x08]),
@@ -196,13 +267,15 @@ function analyzeArm64RegionInRange(buf, fnStart, fnEnd, fnName) {
     }
     if (loopExits.length === 0) continue;
 
-    const hasMatchBody = loopExits.some((e) => e.dest > tailEnd);
     const isBreakOnly = loopExits.every((e) => e.dest === tailEnd);
-    candidates.push({ p, w0, w1, T, tailEnd, state, loopExits, hasMatchBody, isBreakOnly });
+    const isEarlyReturn = !isBreakOnly && isArm64EarlyReturnNil(buf, tailEnd, fnEnd);
+    const isAllowedExit = isBreakOnly || isEarlyReturn;
+    const hasMatchBody = !isAllowedExit && loopExits.some((e) => e.dest > tailEnd);
+    candidates.push({ p, w0, w1, T, tailEnd, state, loopExits, hasMatchBody, isBreakOnly, isEarlyReturn, isAllowedExit });
   }
 
   const ineligible = candidates.filter((c) => c.hasMatchBody);
-  const allowed = candidates.filter((c) => c.isBreakOnly && !c.hasMatchBody);
+  const allowed = candidates.filter((c) => c.isAllowedExit && !c.hasMatchBody);
 
   if (ineligible.length === 0) {
     return {
@@ -226,7 +299,7 @@ function analyzeArm64RegionInRange(buf, fnStart, fnEnd, fnName) {
       fnName,
       fnStart,
       fnEnd,
-      error: `在 ValidateAndOnboardAccount 中命中 ${ineligible.length} 处候选分支，为安全起见停止处理`,
+      error: `在 ${fnName || 'ValidateAndOnboardAccount'} 中命中 ${ineligible.length} 处候选分支，为安全起见停止处理`,
     };
   }
 
@@ -279,12 +352,15 @@ function analyzeArm64RegionInRange(buf, fnStart, fnEnd, fnName) {
 }
 
 module.exports = {
+  REGION_FUNC_CANDIDATES,
   sha256Buffer,
   signExtend,
   readCString,
   decodeArm64BneTarget,
   decodeArm64CondBranchTarget,
   decodeArm64UncondBranchTarget,
+  isArm64EarlyReturnNil,
+  selectRegionUnlockCandidate,
   scanGopclntabBySuffix,
   analyzeArm64RegionInRange,
 };

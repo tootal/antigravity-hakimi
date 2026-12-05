@@ -40,6 +40,10 @@ from datetime import datetime, timezone
 
 TOOL_VERSION = "1.0.0"
 FUNC_REGION = "authclient.ValidateAndOnboardAccount"
+REGION_FUNCS = (
+    "authclient.checkFreeTierEligibility",
+    "authclient.ValidateAndOnboardAccount",
+)
 PCLNTAB_MAGICS = (0xFFFFFFF1, 0xFFFFFFF0)  # Go 1.20+ / Go 1.18+
 FREE_TIE = b"free-tie"
 HUB_DIR_NAME = ".antigravity-hub-server"
@@ -168,7 +172,7 @@ def resolve_elf_go_text_base(data, container, pcln_off, text_start):
 
 
 def build_functions(data, container):
-    """从 .gopclntab 定位 authclient.ValidateAndOnboardAccount 的文件区间。"""
+    """从 .gopclntab 定位候选地区校验函数（checkFreeTierEligibility / ValidateAndOnboardAccount）的文件区间。"""
     minlc = 4 if container["arch"] == "arm64" else 1
     for magic in PCLNTAB_MAGICS:
         pat = struct.pack("<I", magic) + bytes([0, 0, minlc, 8])
@@ -202,17 +206,19 @@ def build_functions(data, container):
                 if name_off < 0 or fnname + name_off >= len(data):
                     continue
                 name = read_cstr(data, fnname + name_off, 512)
-                if name == FUNC_REGION or name.endswith("/" + FUNC_REGION) or name.endswith("." + FUNC_REGION):
-                    next_entry_off = struct.unpack_from("<I", data, functab + (k + 1) * 8)[0]
-                    found[FUNC_REGION] = {
-                        "name": name,
-                        "entry_off": entry_off,
-                        "next_entry_off": next_entry_off,
-                        "size": max(0, next_entry_off - entry_off),
-                        "fn_start": go_toff + entry_off,
-                        "fn_end": go_toff + next_entry_off,
-                        "fn_va": go_tva + entry_off,
-                    }
+                for suf in REGION_FUNCS:
+                    if suf not in found and (name == suf or name.endswith("/" + suf) or name.endswith("." + suf)):
+                        next_entry_off = struct.unpack_from("<I", data, functab + (k + 1) * 8)[0]
+                        found[suf] = {
+                            "name": name,
+                            "entry_off": entry_off,
+                            "next_entry_off": next_entry_off,
+                            "size": max(0, next_entry_off - entry_off),
+                            "fn_start": go_toff + entry_off,
+                            "fn_end": go_toff + next_entry_off,
+                            "fn_va": go_tva + entry_off,
+                        }
+                if len(found) == len(REGION_FUNCS):
                     break
 
             return found, go_tva, go_toff, source, nfunc
@@ -223,6 +229,23 @@ def build_functions(data, container):
 # ---------------------------------------------------------------------------
 # 自适应分支分析（与 payload/dist/meter-ssh.js 保持同一套特征）
 # ---------------------------------------------------------------------------
+
+
+def is_x64_early_return_nil(b, pos, fn_e):
+    if pos is None or pos < 0 or pos >= fn_e:
+        return False
+    lim = min(fn_e, pos + 0x18)
+    has_zero_eax = False
+    for i in range(pos, lim):
+        if b[i] == 0xE8:
+            return False
+        if (i + 1 < lim and b[i] in (0x31, 0x33) and b[i + 1] == 0xC0) or (
+            i + 4 < lim and b[i] == 0xB8 and b[i + 1] == 0 and b[i + 2] == 0 and b[i + 3] == 0 and b[i + 4] == 0
+        ):
+            has_zero_eax = True
+        if b[i] == 0xC3:
+            return has_zero_eax
+    return False
 
 
 def analyze_region_x64(b, fn_s, fn_e):
@@ -302,8 +325,12 @@ def analyze_region_x64(b, fn_s, fn_e):
             immediate_break = tail_end + 5 + struct.unpack_from("<i", b, tail_end + 1)[0]
 
         is_break_only = immediate_break is not None and immediate_break in exits
+        is_early_return = (not is_break_only) and is_x64_early_return_nil(
+            b, immediate_break if immediate_break is not None else tail_end, fn_e
+        )
+        is_allowed_exit = is_break_only or is_early_return
         has_match_body = (
-            not is_break_only
+            not is_allowed_exit
             and tgt == loop_top
             and any(d > tail_end + 0x10 for d in exits)
         )
@@ -317,10 +344,11 @@ def analyze_region_x64(b, fn_s, fn_e):
             "patched_bytes": pbytes,
             "has_match_body": has_match_body,
             "is_break_only": is_break_only,
+            "is_allowed_exit": is_allowed_exit,
         })
 
     ineligible = [c for c in cands if c["has_match_body"]]
-    allowed = [c for c in cands if c["is_break_only"] and not c["has_match_body"]]
+    allowed = [c for c in cands if c["is_allowed_exit"] and not c["has_match_body"]]
     if len(ineligible) != 1:
         return {
             "ok": False,
@@ -356,6 +384,25 @@ def analyze_region_a64(b, fn_s, fn_e):
     def dec_b(w, o):
         return o + sxt(w & 0x03FFFFFF, 26) * 4 if (w & 0xFC000000) == 0x14000000 else None
 
+    def is_early_return_nil(start_off):
+        if start_off < 0 or start_off + 4 > fn_e:
+            return False
+        pos = start_off
+        jt = dec_b(struct.unpack_from("<I", b, pos)[0], pos)
+        if jt is not None and 0 <= jt and jt + 4 <= fn_e:
+            pos = jt
+        lim = min(fn_e, pos + 0x20)
+        has_zero_x0 = False
+        for off in range(pos, lim - 3, 4):
+            w = struct.unpack_from("<I", b, off)[0]
+            if (w & 0xFC000000) == 0x94000000 or (w & 0xFFFFFC1F) == 0xD63F0000:
+                return False
+            if w in (0xAA1F03E0, 0x2A1F03E0, 0xD2800000, 0x52800000):
+                has_zero_x0 = True
+            if w == 0xD65F03C0:
+                return has_zero_x0
+        return False
+
     cands = []
     for p in range(fn_s, fn_e - 20, 4):
         w0, w1 = struct.unpack_from("<II", b, p)
@@ -389,8 +436,10 @@ def analyze_region_a64(b, fn_s, fn_e):
         if not exits:
             continue
 
-        has_body = any(d > tail_end for d in exits)
         is_break_only = all(d == tail_end for d in exits)
+        is_early_return = (not is_break_only) and is_early_return_nil(tail_end)
+        is_allowed_exit = is_break_only or is_early_return
+        has_body = (not is_allowed_exit) and any(d > tail_end for d in exits)
         cands.append({
             "cmp_offset": p,
             "branch_offset": p + 4,
@@ -398,10 +447,11 @@ def analyze_region_a64(b, fn_s, fn_e):
             "target": target,
             "has_match_body": has_body,
             "is_break_only": is_break_only,
+            "is_allowed_exit": is_allowed_exit,
         })
 
     ineligible = [c for c in cands if c["has_match_body"]]
-    allowed = [c for c in cands if c["is_break_only"] and not c["has_match_body"]]
+    allowed = [c for c in cands if c["is_allowed_exit"] and not c["has_match_body"]]
     if len(ineligible) != 1:
         return {
             "ok": False,
@@ -449,31 +499,53 @@ def analyze(data):
             "error": str(exc),
         }
 
-    fn = funcs.get(FUNC_REGION)
-    if not fn:
+    present = [(sym, funcs[sym]) for sym in REGION_FUNCS if sym in funcs]
+    if not present:
         return {
             "ok": False,
             "status": "symbol_missing",
             "format": "ELF64",
             "arch": container["arch"],
             "sha256": sha,
-            "error": f"{FUNC_REGION} 不在符号表中（可能已被重构或裁剪）",
+            "error": f"{' / '.join(REGION_FUNCS)} 不在符号表中（可能已被重构或裁剪）",
         }
 
-    fn_s = max(container["text_off"], fn["fn_start"])
-    fn_e = min(len(data), fn["fn_end"])
-    if fn_e <= fn_s + 24:
-        return {
+    evaluated = []
+    for sym, fn in present:
+        fn_s = max(container["text_off"], fn["fn_start"])
+        fn_e = min(len(data), fn["fn_end"])
+        if fn_e <= fn_s + 24:
+            region = {
+                "ok": False,
+                "status": "function_too_small",
+                "error": "函数体过短，无法安全匹配",
+            }
+        else:
+            region = (
+                analyze_region_a64(data, fn_s, fn_e)
+                if container["arch"] == "arm64"
+                else analyze_region_x64(data, fn_s, fn_e)
+            )
+        evaluated.append((sym, fn, region))
+
+    ok_hits = [item for item in evaluated if item[2].get("ok")]
+    if len(ok_hits) == 1:
+        _sym, fn, region = ok_hits[0]
+    elif len(ok_hits) > 1:
+        names = ", ".join(item[1]["name"] for item in ok_hits)
+        fn = ok_hits[0][1]
+        region = {
             "ok": False,
-            "status": "function_too_small",
-            "format": "ELF64",
-            "arch": container["arch"],
-            "sha256": sha,
-            "fn_name": fn["name"],
-            "error": "函数体过短，无法安全匹配",
+            "status": "ambiguous",
+            "error": f"在多个候选函数 ({names}) 中同时命中 free-tier 限制分支，为安全起见停止处理",
         }
+    else:
+        hard = next(
+            (item for item in evaluated if item[2].get("status") not in ("pattern_missing", "function_too_small")),
+            None,
+        )
+        _sym, fn, region = hard if hard is not None else evaluated[0]
 
-    region = analyze_region_a64(data, fn_s, fn_e) if container["arch"] == "arm64" else analyze_region_x64(data, fn_s, fn_e)
     result = {
         "format": "ELF64",
         "arch": container["arch"],

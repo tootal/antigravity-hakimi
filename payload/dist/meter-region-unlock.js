@@ -4,9 +4,11 @@
 const fs = require('fs');
 const { assertNotOfficialAntigravityApp } = require('./asar-engine');
 const {
+  REGION_FUNC_CANDIDATES,
   sha256Buffer,
   scanGopclntabBySuffix,
   analyzeArm64RegionInRange,
+  selectRegionUnlockCandidate,
 } = require('./binary-utils');
 
 const MH_MAGIC_64 = 0xfeedfacf;
@@ -135,8 +137,12 @@ function analyzeRegionUnlock(filePathOrBuf) {
     return { ok: false, status: 'unsupported', code: 'INVALID_MACHO', sha256, error: e.message };
   }
 
-  const fn = findGoFunction(buf, macho.textOff, TARGET_FUNC_SUFFIX);
-  if (!fn.foundPcln) {
+  const goInfo = scanGopclntabBySuffix(buf, REGION_FUNC_CANDIDATES, {
+    minLC: 0x04,
+    textOff: macho.textOff,
+    textVA: macho.textVA,
+  });
+  if (!goInfo.foundPcln) {
     return {
       ok: false,
       status: 'pclntab_missing',
@@ -145,30 +151,40 @@ function analyzeRegionUnlock(filePathOrBuf) {
       error: '找不到 Go .gopclntab 符号表，二进制格式可能已变更',
     };
   }
-  if (!fn.name) {
+
+  const candidateFns = REGION_FUNC_CANDIDATES
+    .filter((suffix) => Boolean(goInfo.funcs[suffix]))
+    .map((suffix) => ({ suffix, fn: goInfo.funcs[suffix] }));
+
+  if (candidateFns.length === 0) {
     return {
       ok: false,
       status: 'symbol_missing',
       code: 'SYMBOL_NOT_FOUND',
       sha256,
-      error: `函数表中找不到 ${TARGET_FUNC_SUFFIX}，新版可能已重命名或重构`,
+      error: `函数表中找不到 ${REGION_FUNC_CANDIDATES.join(' / ')}，新版可能已重命名或重构`,
     };
   }
 
-  const fnStart = Math.max(macho.textOff, fn.fnStart);
-  const fnEnd = Math.min(buf.length, fn.fnEnd);
-  if (fnEnd <= fnStart + 24) {
-    return {
-      ok: false,
-      status: 'pattern_missing',
-      code: 'FUNCTION_TOO_SMALL',
-      fnName: fn.name,
-      sha256,
-      error: `${fn.name} 函数体过短，无法安全匹配`,
-    };
-  }
+  const candidateResults = candidateFns.map(({ suffix, fn }) => {
+    const fnStart = Math.max(macho.textOff, fn.fnStart);
+    const fnEnd = Math.min(buf.length, fn.fnEnd);
+    if (fnEnd <= fnStart + 24) {
+      return {
+        suffix,
+        result: {
+          ok: false,
+          status: 'pattern_missing',
+          code: 'FUNCTION_TOO_SMALL',
+          fnName: fn.name,
+          error: `${fn.name} 函数体过短，无法安全匹配`,
+        },
+      };
+    }
+    return { suffix, result: analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name) };
+  });
 
-  const analyzed = analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name);
+  const analyzed = selectRegionUnlockCandidate(candidateResults);
   if (!analyzed.ok) {
     return { ...analyzed, sha256 };
   }
@@ -289,6 +305,8 @@ if (require.main === module) {
 }
 
 module.exports = {
+  TARGET_FUNC_SUFFIX,
+  REGION_FUNC_CANDIDATES,
   parseMachOTextSection,
   findGoFunction,
   analyzeRegionUnlock,

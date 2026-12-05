@@ -951,3 +951,125 @@ test('meter-collector isolates SSH remote planStatus from local archive and inva
     fs.rmSync(tmpAg, { recursive: true, force: true });
   }
 });
+
+test('ELF64 arm64 + embedded Python3 remote patcher support extracted checkFreeTierEligibility with early return-nil allowedTiers', (t) => {
+  const buf = Buffer.alloc(0x7000, 0);
+  Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]).copy(buf, 0);
+  buf.writeUInt16LE(2, 16); // ET_EXEC
+  buf.writeUInt16LE(183, 18); // EM_AARCH64
+  buf.writeUInt32LE(1, 20);
+  buf.writeBigUInt64LE(0x6000n, 40);
+  buf.writeUInt16LE(64, 52);
+  buf.writeUInt16LE(64, 58);
+  buf.writeUInt16LE(4, 60);
+  buf.writeUInt16LE(3, 62);
+
+  const textOff = 0x1000;
+  const textVA = 0x400000;
+  const encBCond = (cond, from, to) => (0x54000000 | ((((to - from) / 4) & 0x7ffff) << 5) | (cond & 0xf)) >>> 0;
+
+  // ValidateAndOnboardAccount thin stub @ 0x100
+  buf.writeUInt32LE(0x94000080, textOff + 0x100);
+  buf.writeUInt32LE(0xd65f03c0, textOff + 0x104);
+
+  // checkFreeTierEligibility @ 0x300
+  const chkStart = textOff + 0x300;
+  const alwT = chkStart + 0x20;
+  const alwP = chkStart + 0x30;
+  const alwTailEnd = alwP + 0x18;
+  buf.writeUInt32LE(encBCond(0xd, alwT + 4, alwTailEnd + 0x10), alwT + 4);
+  buf.writeUInt32LE(0xf100251f, alwP);
+  buf.writeUInt32LE(encBCond(1, alwP + 4, alwT), alwP + 4);
+  buf.writeUInt32LE(0x528e4cc9, alwP + 8);
+  buf.writeUInt32LE(encBCond(1, alwP + 12, alwT), alwP + 12);
+  buf.writeUInt32LE(0x7101c8ff, alwP + 16);
+  buf.writeUInt32LE(encBCond(1, alwP + 20, alwT), alwP + 20);
+  // Early return nil epilogue
+  buf.writeUInt32LE(0xaa1f03e0, alwTailEnd);
+  buf.writeUInt32LE(0xf85f83fd, alwTailEnd + 4);
+  buf.writeUInt32LE(0xf84b07fe, alwTailEnd + 8);
+  buf.writeUInt32LE(0xd65f03c0, alwTailEnd + 12);
+
+  const inelT = chkStart + 0x90;
+  const inelP = chkStart + 0xa0;
+  const inelTailEnd = inelP + 0x18;
+  const inelBranchOff = inelP + 4;
+  buf.writeUInt32LE(encBCond(0xd, inelT + 4, inelTailEnd + 0x30), inelT + 4);
+  buf.writeUInt32LE(0xf100249f, inelP);
+  buf.writeUInt32LE(encBCond(1, inelBranchOff, inelT), inelBranchOff);
+  buf.writeUInt32LE(0x528e4cc9, inelP + 8);
+  buf.writeUInt32LE(encBCond(1, inelP + 12, inelT), inelP + 12);
+  buf.writeUInt32LE(0x7101c87f, inelP + 16);
+  buf.writeUInt32LE(encBCond(1, inelP + 20, inelT), inelP + 20);
+
+  const pclnOff = 0x3000;
+  const fnNameOff = 0x100;
+  const ftOff = 0x500;
+  const funcs = [
+    { eo: 0x000, name: 'internal/abi.(*RegArgs).Dump' },
+    { eo: 0x100, name: 'exa.google/authclient.ValidateAndOnboardAccount' },
+    { eo: 0x300, name: 'exa.google/authclient.checkFreeTierEligibility' },
+  ];
+  Buffer.from([0xf1, 0xff, 0xff, 0xff, 0x00, 0x00, 0x04, 0x08]).copy(buf, pclnOff);
+  buf.writeBigUInt64LE(BigInt(funcs.length), pclnOff + 8);
+  buf.writeBigUInt64LE(BigInt(textVA), pclnOff + 24);
+  buf.writeBigUInt64LE(BigInt(fnNameOff), pclnOff + 32);
+  buf.writeBigUInt64LE(BigInt(ftOff), pclnOff + 64);
+
+  const fnStart = pclnOff + fnNameOff;
+  const ft = pclnOff + ftOff;
+  const recBase = (funcs.length + 1) * 8 + 16;
+  let nc = 0;
+  for (let i = 0; i < funcs.length; i++) {
+    const nb = Buffer.from(`${funcs[i].name}\0`, 'utf8');
+    nb.copy(buf, fnStart + nc);
+    const fo = recBase + i * 8;
+    buf.writeUInt32LE(funcs[i].eo, ft + i * 8);
+    buf.writeUInt32LE(fo, ft + i * 8 + 4);
+    buf.writeUInt32LE(funcs[i].eo, ft + fo);
+    buf.writeInt32LE(nc, ft + fo + 4);
+    nc += nb.length;
+  }
+  buf.writeUInt32LE(0x880, ft + funcs.length * 8);
+
+  const shstrOff = 0x5800;
+  const shstr = '\0.text\0.gopclntab\0.shstrtab\0';
+  buf.write(shstr, shstrOff, 'ascii');
+  writeElfSectionHeader(buf, 0x6000 + 0 * 64, { nameOff: 0, type: 0, flags: 0, addr: 0, fileOff: 0, size: 0 });
+  writeElfSectionHeader(buf, 0x6000 + 1 * 64, { nameOff: 1, type: 1, flags: 6, addr: textVA, fileOff: textOff, size: 0x1000 });
+  writeElfSectionHeader(buf, 0x6000 + 2 * 64, { nameOff: 7, type: 1, flags: 2, addr: 0x500000, fileOff: pclnOff, size: 0x1000 });
+  writeElfSectionHeader(buf, 0x6000 + 3 * 64, { nameOff: 18, type: 3, flags: 0, addr: 0, fileOff: shstrOff, size: shstr.length });
+
+  const origAllowed = buf.readUInt32LE(alwP + 4);
+  const pre = sshMod.analyzeElfRegionUnlock(buf);
+  assert.equal(pre.ok, true, pre.error);
+  assert.match(pre.fnName, /authclient\.checkFreeTierEligibility$/);
+  assert.equal(pre.allowedTiersCount, 1);
+  assert.equal(pre.branchOffset, inelBranchOff);
+
+  const pyCheck = spawnSync('python3', ['--version'], { encoding: 'utf8' });
+  if (pyCheck.status !== 0) {
+    t.skip('python3 not available in test environment');
+    return;
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-ssh-extracted-'));
+  try {
+    const pyPath = path.join(tmp, 'patcher.py');
+    const binPath = path.join(tmp, 'ls_arm64');
+    fs.writeFileSync(pyPath, sshMod.getRemotePythonPatcherSource(), 'utf8');
+    fs.writeFileSync(binPath, buf);
+
+    const r1 = spawnSync('python3', [pyPath, binPath], { encoding: 'utf8' });
+    assert.equal(r1.status, 0, r1.stderr + r1.stdout);
+    const j1 = JSON.parse(r1.stdout);
+    assert.equal(j1.ok, true);
+    assert.equal(j1.changed, true);
+
+    const patchedBuf = fs.readFileSync(binPath);
+    assert.equal(patchedBuf.readUInt32LE(alwP + 4), origAllowed);
+    assert.equal(sshMod.analyzeElfRegionUnlock(patchedBuf).status, 'patched');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
