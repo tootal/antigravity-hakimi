@@ -1225,7 +1225,25 @@
       'qc.card.label': { 'zh-CN': '本机', 'zh-TW': '本機', en: 'Local' },
       'qc.card.labelOver': { 'zh-CN': '⚠ 本机', 'zh-TW': '⚠ 本機', en: '⚠ Local' },
       'qc.card.pctText': { 'zh-CN': '约 {pct}', 'zh-TW': '約 {pct}', en: '~{pct}' },
-      'qc.card.tip': { 'zh-CN': '本轮本机约用 {local} / 账号总 {total}（{source}，起自 {start}）· 点击复制或设置预警', 'zh-TW': '本輪本機約用 {local} / 帳號總 {total}（{source}，起自 {start}）· 點擊複製或設定預警', en: 'Local ~{local} / Account {total} ({source}, since {start}) · Click to copy or configure alert' }
+      'qc.card.tip': { 'zh-CN': '本轮本机约用 {local} / 账号总 {total}（{source}，起自 {start}）· 点击复制或设置预警', 'zh-TW': '本輪本機約用 {local} / 帳號總 {total}（{source}，起自 {start}）· 點擊複製或設定預警', en: 'Local ~{local} / Account {total} ({source}, since {start}) · Click to copy or configure alert' },
+
+      // 文件路径右键定位与打开方式菜单
+      'fileMenu.revealInFinder': { 'zh-CN': '在 Finder 中显示', 'zh-TW': '在 Finder 中顯示', en: 'Reveal in Finder' },
+      'fileMenu.openWith': { 'zh-CN': '打开方式', 'zh-TW': '打開方式', en: 'Open With' },
+      'fileMenu.defaultApp': { 'zh-CN': '系统默认应用', 'zh-TW': '系統預設應用程式', en: 'Default App' },
+      'fileMenu.finder': { 'zh-CN': 'Finder', 'zh-TW': 'Finder', en: 'Finder' },
+      'fileMenu.copyPath': { 'zh-CN': '复制路径', 'zh-TW': '複製路徑', en: 'Copy Path' },
+      'fileMenu.copyFile': { 'zh-CN': '复制文件', 'zh-TW': '複製檔案', en: 'Copy File' },
+      'fileMenu.detectingApps': { 'zh-CN': '正在探测本机应用…', 'zh-TW': '正在偵測本機應用程式…', en: 'Detecting installed apps…' },
+      'fileMenu.noApps': { 'zh-CN': '未检测到可用应用', 'zh-TW': '未偵測到可用應用程式', en: 'No compatible apps found' },
+      'fileMenu.openInTerminalTip': { 'zh-CN': '在终端打开所在目录', 'zh-TW': '在終端機開啟所在目錄', en: 'Open containing folder in terminal' },
+      'fileMenu.copiedPath': { 'zh-CN': '已复制路径', 'zh-TW': '已複製路徑', en: 'Path copied' },
+      'fileMenu.copyPathFailed': { 'zh-CN': '复制路径失败', 'zh-TW': '複製路徑失敗', en: 'Failed to copy path' },
+      'fileMenu.copiedFile': { 'zh-CN': '已复制文件到剪贴板', 'zh-TW': '已複製檔案至剪貼簿', en: 'File copied to clipboard' },
+      'fileMenu.copyFileFailed': { 'zh-CN': '复制文件失败', 'zh-TW': '複製檔案失敗', en: 'Failed to copy file' },
+      'fileMenu.parentOpened': { 'zh-CN': '原文件已移除，已打开所在目录', 'zh-TW': '原檔案已移除，已開啟所在目錄', en: 'File removed; opened parent folder' },
+      'fileMenu.revealFailed': { 'zh-CN': '在 Finder 中显示失败', 'zh-TW': '在 Finder 中顯示失敗', en: 'Failed to reveal in Finder' },
+      'fileMenu.openFailed': { 'zh-CN': '打开文件失败', 'zh-TW': '開啟檔案失敗', en: 'Failed to open file' }
   };
 
   function t(key, vars = null) {

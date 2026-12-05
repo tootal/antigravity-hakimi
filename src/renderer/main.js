@@ -276,6 +276,7 @@
   /* @INSERT_QUOTA_CYCLE_MODULE */
   /* @INSERT_ACCOUNT_SWITCHER_MODULE */
   /* @INSERT_CODE_BLOCK_RUNNER_MODULE */
+  /* @INSERT_FILE_CONTEXT_MENU_MODULE */
   /* @INSERT_MODEL_VISIBILITY_MODULE */
   /* @INSERT_CONVERSATION_ACTIONS_MODULE */
 
@@ -2217,6 +2218,8 @@
     syncCodeBlockRunButtonsForTest: () => syncCodeBlockRunButtons(),
     detectCodeBlockLanguageForTest: (preEl, wrapperEl) => detectCodeBlockLanguage(preEl, wrapperEl),
     extractCodeBlockTextForTest: (preEl) => extractCodeBlockText(preEl),
+    extractFileTargetForTest: (targetEl) => extractLocalFileTargetFromEvent(targetEl),
+    closeFileContextMenuForTest: () => closeFileContextMenu(),
     getHiddenModelsForTest: () => getHiddenModelsList(),
     setHiddenModelsForTest: (list) => setHiddenModelsList(list),
     toggleHiddenModelForTest: (key) => toggleHiddenModel(key),
@@ -2289,6 +2292,7 @@
       if (typeof disposeQuotaCycle === 'function') disposeQuotaCycle();
       if (typeof disposeAccountSwitcher === 'function') disposeAccountSwitcher();
       if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
+      if (typeof disposeFileContextMenu === 'function') disposeFileContextMenu();
       if (typeof disposeModelVisibility === 'function') disposeModelVisibility();
       if (typeof disposeConversationActions === 'function') disposeConversationActions();
       try { if (typeof unsubscribeHakimiUpgradeChanged === 'function') unsubscribeHakimiUpgradeChanged(); } catch {}
@@ -2306,6 +2310,7 @@
   if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true, consumeLastResult: true });
   render();
   if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
+  if (typeof initFileContextMenu === 'function') initFileContextMenu();
   if (typeof initModelVisibility === 'function') initModelVisibility();
   if (typeof initConversationActions === 'function') initConversationActions();
   if (typeof renderQuotaCycleSettingsUI === 'function') renderQuotaCycleSettingsUI();

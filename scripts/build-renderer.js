@@ -43,6 +43,7 @@ function buildRenderer() {
   const quotaCycle = readUtf8(path.join(SRC_DIR, 'quota-cycle.js'));
   const accountSwitcher = readUtf8(path.join(SRC_DIR, 'account-switcher.js'));
   const codeBlockRunner = readUtf8(path.join(SRC_DIR, 'code-block-runner.js'));
+  const fileContextMenu = readUtf8(path.join(SRC_DIR, 'file-context-menu.js'));
   const modelVisibility = readUtf8(path.join(SRC_DIR, 'model-visibility.js'));
   const conversationActions = readUtf8(path.join(SRC_DIR, 'conversation-actions.js'));
   const speedPanel = readUtf8(path.join(SRC_DIR, 'speed-panel.js'));
@@ -69,6 +70,7 @@ function buildRenderer() {
   main = replaceOnce(main, '  /* @INSERT_QUOTA_CYCLE_MODULE */', quotaCycle, 'quota-cycle');
   main = replaceOnce(main, '  /* @INSERT_ACCOUNT_SWITCHER_MODULE */', accountSwitcher, 'account-switcher');
   main = replaceOnce(main, '  /* @INSERT_CODE_BLOCK_RUNNER_MODULE */', codeBlockRunner, 'code-block-runner');
+  main = replaceOnce(main, '  /* @INSERT_FILE_CONTEXT_MENU_MODULE */', fileContextMenu, 'file-context-menu');
   main = replaceOnce(main, '  /* @INSERT_MODEL_VISIBILITY_MODULE */', modelVisibility, 'model-visibility');
   main = replaceOnce(main, '  /* @INSERT_CONVERSATION_ACTIONS_MODULE */', conversationActions, 'conversation-actions');
   main = replaceOnce(main, '  /* @INSERT_SPEED_PANEL_MODULE */', speedPanel, 'speed-panel');

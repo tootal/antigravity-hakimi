@@ -459,6 +459,12 @@ function registerIpcOnce() {
   ipcMain.handle('context-meter:code-run', handleCodeBlockRun);
   ipcMain.handle('context-meter:code-run-stop', handleCodeBlockRunStop);
 
+  ipcMain.handle('context-meter:file-apps', handleFileAppsList);
+  ipcMain.handle('context-meter:file-reveal', handleFileReveal);
+  ipcMain.handle('context-meter:file-open-with', handleFileOpenWith);
+  ipcMain.handle('context-meter:file-copy', handleFileCopy);
+  ipcMain.handle('context-meter:file-resolve', handleFileResolve);
+
   ipcMain.handle('context-meter:cli-unlock-status', async (event, options) => {
     const url = isLocalMainFrameSender(event);
     if (!url) throw new Error('仅允许本机主聊天窗口');
@@ -1564,6 +1570,193 @@ async function handleQuotaCycleCalibrate(event, payload, deps = {}) {
   }
 }
 
+async function resolveCwdForFileAction(req = {}, deps = {}, fileActions) {
+  const rawInput = typeof req.uri === 'string' && req.uri.trim()
+    ? req.uri.trim()
+    : (typeof req.path === 'string' ? req.path.trim() : '');
+  if (!rawInput || !fileActions.isRelativeInput(rawInput)) {
+    return typeof req.cwd === 'string' ? req.cwd.trim() : '';
+  }
+  try {
+    const runner = deps.runner || require('./meter-shell-runner');
+    const callRpc = await resolveLocalRpcCallerForCodeRun(deps);
+    const cwdRes = await runner.resolveConversationCwd({
+      cascadeId: req.cascadeId,
+      workspaceUriHint: req.workspaceUriHint,
+      cwd: req.cwd,
+      callRpc,
+      homeDir: deps.homeDir,
+    });
+    return cwdRes && cwdRes.ok && typeof cwdRes.cwd === 'string' ? cwdRes.cwd : '';
+  } catch {
+    return '';
+  }
+}
+
+function getElectronShellSafe(deps = {}) {
+  if (deps.electronShell !== undefined) return deps.electronShell;
+  try {
+    const electron = require('electron');
+    return electron && electron.shell ? electron.shell : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleFileAppsList(event, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, apps: [], error: 'Remote SSH 窗口暂不支持本地文件操作' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const discovered = fileActions.discoverOpenWithApps(deps.discoverOptions || {});
+    return {
+      ok: true,
+      supported: true,
+      apps: fileActions.toPublicAppList(discovered),
+    };
+  } catch (e) {
+    return { ok: false, supported: true, apps: [], error: e.message };
+  }
+}
+
+async function handleFileResolve(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持本地文件操作' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const req = payload && typeof payload === 'object' ? payload : { uri: String(payload || '') };
+    const rawInput = typeof req.uri === 'string' && req.uri.trim() ? req.uri.trim() : String(req.path || '').trim();
+    const cwd = await resolveCwdForFileAction(req, deps, fileActions);
+    const parsed = fileActions.parseFileTarget(rawInput, {
+      ...(deps.fileOptions || {}),
+      homeDir: deps.homeDir || deps.fileOptions?.homeDir,
+      cwd,
+    });
+    if (!parsed.ok) {
+      return { ok: false, supported: true, reason: parsed.reason, error: '无效的本地文件路径' };
+    }
+    const inspected = fileActions.inspectFileTarget(parsed.localPath, deps.fileOptions?.fs);
+    return {
+      ok: true,
+      supported: true,
+      targetPath: parsed.localPath,
+      exists: inspected.exists,
+      isDirectory: inspected.isDirectory,
+      status: inspected.status,
+      line: parsed.line,
+      column: parsed.column,
+    };
+  } catch (e) {
+    return { ok: false, supported: true, error: e.message };
+  }
+}
+
+async function handleFileReveal(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持在本地 Finder 中显示' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const req = payload && typeof payload === 'object' ? payload : { uri: String(payload || '') };
+    const rawInput = typeof req.uri === 'string' && req.uri.trim() ? req.uri.trim() : String(req.path || '').trim();
+    const cwd = await resolveCwdForFileAction(req, deps, fileActions);
+    const res = fileActions.revealLocalFile(rawInput, {
+      ...(deps.fileOptions || {}),
+      homeDir: deps.homeDir || deps.fileOptions?.homeDir,
+      cwd,
+      electronShell: getElectronShellSafe(deps),
+    });
+    return { ...res, supported: true };
+  } catch (e) {
+    return { ok: false, supported: true, error: e.message };
+  }
+}
+
+async function handleFileOpenWith(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持用本机应用打开文件' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const req = payload && typeof payload === 'object' ? payload : {};
+    const rawInput = typeof req.uri === 'string' && req.uri.trim() ? req.uri.trim() : String(req.path || '').trim();
+    const cwd = await resolveCwdForFileAction(req, deps, fileActions);
+    const res = fileActions.openFileWithApp(rawInput, req.appId, {
+      ...(deps.fileOptions || {}),
+      homeDir: deps.homeDir || deps.fileOptions?.homeDir,
+      cwd,
+      line: req.line,
+      column: req.column,
+      electronShell: getElectronShellSafe(deps),
+    });
+    return { ...res, supported: true };
+  } catch (e) {
+    return { ok: false, supported: true, error: e.message };
+  }
+}
+
+async function handleFileCopy(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持复制本地文件对象' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const req = payload && typeof payload === 'object' ? payload : { uri: String(payload || '') };
+    const rawInput = typeof req.uri === 'string' && req.uri.trim() ? req.uri.trim() : String(req.path || '').trim();
+    const cwd = await resolveCwdForFileAction(req, deps, fileActions);
+    const res = await fileActions.copyLocalFileToClipboard(rawInput, {
+      ...(deps.fileOptions || {}),
+      homeDir: deps.homeDir || deps.fileOptions?.homeDir,
+      cwd,
+    });
+    return { ...res, supported: true };
+  } catch (e) {
+    return { ok: false, supported: true, error: e.message };
+  }
+}
+
 exports.handleModulesStatus = handleModulesStatus;
 exports.handleNetworkSettings = handleNetworkSettings;
 exports.handleSleepBlockerSettings = handleSleepBlockerSettings;
@@ -1575,6 +1768,11 @@ exports.handleAccountsSwitch = handleAccountsSwitch;
 exports.handleCodeBlockCwd = handleCodeBlockCwd;
 exports.handleCodeBlockRun = handleCodeBlockRun;
 exports.handleCodeBlockRunStop = handleCodeBlockRunStop;
+exports.handleFileAppsList = handleFileAppsList;
+exports.handleFileResolve = handleFileResolve;
+exports.handleFileReveal = handleFileReveal;
+exports.handleFileOpenWith = handleFileOpenWith;
+exports.handleFileCopy = handleFileCopy;
 exports.handleQuotaCycleSaveConfig = handleQuotaCycleSaveConfig;
 exports.handleQuotaCycleReset = handleQuotaCycleReset;
 exports.handleQuotaCycleCalibrate = handleQuotaCycleCalibrate;
