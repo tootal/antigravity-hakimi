@@ -1685,6 +1685,7 @@
     .acc-settings-row-info{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
     .acc-settings-row-info strong{font-size:11px;color:var(--ag-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .acc-settings-row-info span{font-size:10px;color:var(--ag-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .acc-settings-row-info .acc-settings-row-time{font-size:9.5px;color:var(--ag-text-muted);opacity:0.86;font-variant-numeric:tabular-nums}
     .acc-settings-row-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
     .acc-settings-mini-btn{padding:2px 8px;font-size:10.5px}
     .acc-settings-confirm{display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard)}
@@ -3558,6 +3559,13 @@
       'accounts.pill.unsaved': { 'zh-CN': '未保存', 'zh-TW': '未儲存', en: 'Unsaved' },
       'accounts.pill.current': { 'zh-CN': '当前', 'zh-TW': '目前', en: 'Active' },
       'accounts.vaultMissing': { 'zh-CN': '钥匙串快照缺失', 'zh-TW': '鑰匙圈快照遺失', en: 'Snapshot missing' },
+      'accounts.switchedOutAt': { 'zh-CN': '上次切出 {time}', 'zh-TW': '上次切出 {time}', en: 'Last out {time}' },
+      'accounts.switchedOutAtRel': { 'zh-CN': '上次切出 {time} · {rel}', 'zh-TW': '上次切出 {time} · {rel}', en: 'Last out {time} · {rel}' },
+      'accounts.switchedOutTitle': { 'zh-CN': '上次切出时间：{time}', 'zh-TW': '上次切出時間：{time}', en: 'Last switched out: {time}' },
+      'accounts.rel.justNow': { 'zh-CN': '刚刚', 'zh-TW': '剛剛', en: 'just now' },
+      'accounts.rel.minsAgo': { 'zh-CN': '{n}分钟前', 'zh-TW': '{n}分鐘前', en: '{n}m ago' },
+      'accounts.rel.hoursAgo': { 'zh-CN': '{n}小时前', 'zh-TW': '{n}小時前', en: '{n}h ago' },
+      'accounts.rel.daysAgo': { 'zh-CN': '{n}天前', 'zh-TW': '{n}天前', en: '{n}d ago' },
       'accounts.emptyHint': {
         'zh-CN': '尚未保存任何账号快照。点击上方「保存当前」备份当前登录态，再点「+ 添加新账号」即可在多号间一键冷切。',
         'zh-TW': '尚未儲存任何帳號快照。點擊上方「儲存目前」備份目前登入態，再點「+ 新增帳號」即可在多號間一鍵冷切。',
@@ -10233,6 +10241,11 @@
       font-size:10px;color:var(--ag-acc-muted);
       overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
     }
+    .acc-time{
+      font-size:9.5px;color:var(--ag-acc-muted);opacity:0.88;
+      font-variant-numeric:tabular-nums;
+      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    }
     .acc-rename-input{
       width:100%;box-sizing:border-box;padding:2px 6px;border-radius:4px;
       border:1px solid var(--ag-acc-accent);background:var(--ag-acc-bg);color:var(--ag-acc-text);
@@ -10525,6 +10538,44 @@
     return raw ? raw.charAt(0).toUpperCase() : '?';
   }
 
+  function formatAccountSwitchedOutMeta(isoOrTs, nowMs = Date.now()) {
+    if (!isoOrTs) return null;
+    const ms = typeof isoOrTs === 'number' ? isoOrTs : Date.parse(isoOrTs);
+    if (!Number.isFinite(ms)) return null;
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return null;
+    const now = new Date(nowMs);
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    const mm = pad2(d.getMonth() + 1);
+    const dd = pad2(d.getDate());
+    const hh = pad2(d.getHours());
+    const mi = pad2(d.getMinutes());
+    const ss = pad2(d.getSeconds());
+    const shortTime = yyyy === now.getFullYear()
+      ? `${mm}-${dd} ${hh}:${mi}`
+      : `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+    const fullTime = `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+    const diffMs = nowMs - ms;
+    let relText = '';
+    if (diffMs >= -60000 && diffMs < 60000) {
+      relText = t('accounts.rel.justNow');
+    } else if (diffMs >= 60000 && diffMs < 3600000) {
+      relText = t('accounts.rel.minsAgo', { n: Math.floor(diffMs / 60000) });
+    } else if (diffMs >= 3600000 && diffMs < 86400000) {
+      relText = t('accounts.rel.hoursAgo', { n: Math.floor(diffMs / 3600000) });
+    } else if (diffMs >= 86400000 && diffMs < 30 * 86400000) {
+      relText = t('accounts.rel.daysAgo', { n: Math.floor(diffMs / 86400000) });
+    }
+    const text = relText
+      ? t('accounts.switchedOutAtRel', { time: shortTime, rel: relText })
+      : t('accounts.switchedOutAt', { time: shortTime });
+    return {
+      text,
+      title: t('accounts.switchedOutTitle', { time: fullTime })
+    };
+  }
+
   function syncLoginPageFallbackPill() {
     if (!accDom.loginPill) return;
     const available = isAccountSwitcherAvailable();
@@ -10675,6 +10726,16 @@
           sub.textContent = subParts.join(' · ') || p.id;
           left.appendChild(name);
           left.appendChild(sub);
+          if (!p.isActive) {
+            const switchedOut = formatAccountSwitchedOutMeta(p.lastSwitchedOutAt);
+            if (switchedOut) {
+              const timeEl = document.createElement('span');
+              timeEl.className = 'acc-settings-row-time';
+              timeEl.textContent = switchedOut.text;
+              timeEl.title = switchedOut.title;
+              left.appendChild(timeEl);
+            }
+          }
 
           const right = document.createElement('div');
           right.className = 'acc-settings-row-actions';
@@ -10957,6 +11018,16 @@
             sub.textContent = subParts.join(' · ') || p.email || p.id;
             meta.appendChild(name);
             meta.appendChild(sub);
+            if (!p.isActive) {
+              const switchedOut = formatAccountSwitchedOutMeta(p.lastSwitchedOutAt);
+              if (switchedOut) {
+                const timeEl = document.createElement('div');
+                timeEl.className = 'acc-time';
+                timeEl.textContent = switchedOut.text;
+                timeEl.title = switchedOut.title;
+                meta.appendChild(timeEl);
+              }
+            }
           }
 
           const actions = document.createElement('div');

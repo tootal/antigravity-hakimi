@@ -955,10 +955,25 @@ function touchProfileLastUsed(targetId, options = {}) {
   const registry = loadProfilesRegistry({ stateDir });
   const idx = registry.profiles.findIndex((p) => p.id === cleanId);
   if (idx < 0) return false;
+  const now = new Date().toISOString();
   registry.profiles[idx] = {
     ...registry.profiles[idx],
-    lastUsedAt: new Date().toISOString(),
+    lastUsedAt: now,
   };
+  const outgoingEmail = normalizeEmail(options.outgoingEmail || '');
+  if (outgoingEmail) {
+    const prev = findMatchingProfile(registry.profiles, { currentEmail: outgoingEmail });
+    if (prev && prev.id !== cleanId) {
+      const prevIdx = registry.profiles.findIndex((p) => p.id === prev.id);
+      if (prevIdx >= 0) {
+        registry.profiles[prevIdx] = {
+          ...registry.profiles[prevIdx],
+          lastUsedAt: now,
+          lastSwitchedOutAt: now,
+        };
+      }
+    }
+  }
   return Boolean(saveProfilesRegistry(registry, { stateDir }).ok);
 }
 

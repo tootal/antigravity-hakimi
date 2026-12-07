@@ -1822,6 +1822,11 @@ test('meter-main routes SSH accounts status & switch while keeping local Vault m
     assert.equal(hostStore['agy.onboarding.lastLoginUsername'], 'bob@gmail.com');
     const updatedReg = switcher.loadProfilesRegistry({ stateDir });
     assert.ok(updatedReg.profiles.find((p) => p.id === 'bob@gmail.com').lastUsedAt);
+    assert.equal(updatedReg.profiles.find((p) => p.id === 'bob@gmail.com').lastSwitchedOutAt, '');
+    assert.ok(
+      updatedReg.profiles.find((p) => p.id === 'alice@gmail.com').lastSwitchedOutAt,
+      'outgoing SSH account should record lastSwitchedOutAt on successful switch'
+    );
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -2836,6 +2841,456 @@ test('renderer settings card and popover autoManageAgy checkboxes stay synced, p
   assert.equal(switchCalls.length, 1);
   assert.equal(switchCalls[0].targetId, 'bob@gmail.com');
   assert.equal(switchCalls[0].autoManageAgy, true);
+
+  api.dispose();
+});
+
+test('lastSwitchedOutAt records outgoing switch/prepare-add timestamps accurately and never stamps on save or failure', () => {
+  withTempDir((tmp) => {
+    const homeDir = path.join(tmp, 'home');
+    const geminiDir = path.join(homeDir, '.gemini');
+    const userDataDir = path.join(homeDir, 'Library', 'Application Support', 'Antigravity');
+    const stateDir = path.join(tmp, 'state');
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    const secretA = encodeGoKeyringSecret({ id_token_email: 'alice@work.com', refresh_token: 'RT_A' });
+    const secretB = encodeGoKeyringSecret({ id_token_email: 'bob@home.com', refresh_token: 'RT_B' });
+    const secretU = encodeGoKeyringSecret({ id_token_email: 'unsaved@lab.com', refresh_token: 'RT_U' });
+    const kc = makeMockKeychain({
+      'gemini::antigravity': secretA,
+      'antigravity-hakimi-accounts::bob@home.com': secretB,
+    });
+
+    // Invalid timestamp string is sanitized to empty string
+    const normalizedBad = coldHelper.normalizeRegistryEntry({
+      id: 'bob@home.com',
+      email: 'bob@home.com',
+      lastSwitchedOutAt: 'not-a-valid-date',
+    });
+    assert.equal(normalizedBad.lastSwitchedOutAt, '');
+
+    switcher.saveProfilesRegistry(
+      {
+        profiles: [
+          { id: 'bob@home.com', email: 'bob@home.com', label: 'Bob', tokenFingerprint: switcher.computeTokenFingerprint(secretB) },
+        ],
+      },
+      { stateDir }
+    );
+
+    // 1. Manual saveCurrentAccount must NOT stamp lastSwitchedOutAt
+    const savedA = switcher.saveCurrentAccount(
+      { email: 'alice@work.com', label: 'Alice', tierName: 'Pro' },
+      { platform: 'darwin', stateDir, homeDir, userDataDir, keychain: kc, detectAgyCliImpl: () => [] }
+    );
+    assert.equal(savedA.ok, true);
+    assert.equal(savedA.profile.lastSwitchedOutAt, '');
+
+    // 2. Failed switch (active slot write fails) must NOT stamp outgoing lastSwitchedOutAt
+    const failWriteKc = {
+      has: (s, a) => kc.has(s, a),
+      get: (s, a) => kc.get(s, a),
+      delete: (s, a) => kc.delete(s, a),
+      set(s, a, v) {
+        if (s === switcher.ACTIVE_KEYCHAIN_SERVICE && a === switcher.ACTIVE_KEYCHAIN_ACCOUNT) {
+          throw new Error('simulated keychain write error');
+        }
+        return kc.set(s, a, v);
+      },
+    };
+    const failedSwitch = coldHelper.executeColdAccountJob(
+      {
+        action: 'switch',
+        targetId: 'bob@home.com',
+        currentEmail: 'alice@work.com',
+        stateDir,
+        homeDir,
+        geminiDir,
+        userDataDir,
+      },
+      { keychain: failWriteKc, skipStop: true, relaunch: false, detectAgyCliImpl: () => [] }
+    );
+    assert.equal(failedSwitch.ok, false);
+    assert.equal(
+      switcher.loadProfilesRegistry({ stateDir }).profiles.find((p) => p.id === 'alice@work.com').lastSwitchedOutAt,
+      ''
+    );
+
+    // 3. Successful cold switch alice -> bob stamps lastSwitchedOutAt on alice only
+    const sw1 = coldHelper.executeColdAccountJob(
+      {
+        action: 'switch',
+        targetId: 'bob@home.com',
+        currentEmail: 'alice@work.com',
+        stateDir,
+        homeDir,
+        geminiDir,
+        userDataDir,
+      },
+      { keychain: kc, skipStop: true, relaunch: false, detectAgyCliImpl: () => [] }
+    );
+    assert.equal(sw1.ok, true);
+    const regAfterSw1 = switcher.loadProfilesRegistry({ stateDir });
+    const aliceAfterSw1 = regAfterSw1.profiles.find((p) => p.id === 'alice@work.com');
+    const bobAfterSw1 = regAfterSw1.profiles.find((p) => p.id === 'bob@home.com');
+    assert.ok(Number.isFinite(Date.parse(aliceAfterSw1.lastSwitchedOutAt)), 'outgoing alice should have valid lastSwitchedOutAt');
+    assert.equal(bobAfterSw1.lastSwitchedOutAt, '', 'incoming bob has not been switched out yet');
+    assert.equal(sw1.previousProfile.lastSwitchedOutAt, aliceAfterSw1.lastSwitchedOutAt);
+
+    // 4. Rename preserves existing lastSwitchedOutAt
+    const renamed = switcher.renameAccount(
+      { targetId: 'alice@work.com', label: 'Alice Work' },
+      { platform: 'darwin', stateDir, keychain: kc, detectAgyCliImpl: () => [] }
+    );
+    assert.equal(renamed.ok, true);
+    assert.equal(renamed.profile.lastSwitchedOutAt, aliceAfterSw1.lastSwitchedOutAt);
+
+    // 5. Failed prepare-add (delete does not clear active slot) must NOT stamp bob
+    const failDelKc = {
+      has: (s, a) => (s === switcher.ACTIVE_KEYCHAIN_SERVICE && a === switcher.ACTIVE_KEYCHAIN_ACCOUNT ? true : kc.has(s, a)),
+      get: (s, a) => kc.get(s, a),
+      set: (s, a, v) => kc.set(s, a, v),
+      delete: () => false,
+    };
+    const failedAdd = coldHelper.executeColdAccountJob(
+      {
+        action: 'prepare-add',
+        currentEmail: 'bob@home.com',
+        stateDir,
+        homeDir,
+        geminiDir,
+        userDataDir,
+      },
+      { keychain: failDelKc, skipStop: true, relaunch: false, detectAgyCliImpl: () => [] }
+    );
+    assert.equal(failedAdd.ok, false);
+    assert.equal(
+      switcher.loadProfilesRegistry({ stateDir }).profiles.find((p) => p.id === 'bob@home.com').lastSwitchedOutAt,
+      ''
+    );
+
+    // 6. Successful prepare-add logs out bob and stamps bob.lastSwitchedOutAt
+    const prepAdd = coldHelper.executeColdAccountJob(
+      {
+        action: 'prepare-add',
+        currentEmail: 'bob@home.com',
+        stateDir,
+        homeDir,
+        geminiDir,
+        userDataDir,
+      },
+      { keychain: kc, skipStop: true, relaunch: false, detectAgyCliImpl: () => [] }
+    );
+    assert.equal(prepAdd.ok, true);
+    const bobAfterAdd = switcher.loadProfilesRegistry({ stateDir }).profiles.find((p) => p.id === 'bob@home.com');
+    assert.ok(Number.isFinite(Date.parse(bobAfterAdd.lastSwitchedOutAt)), 'prepare-add should stamp outgoing bob.lastSwitchedOutAt');
+    assert.equal(prepAdd.backedUpProfile.lastSwitchedOutAt, bobAfterAdd.lastSwitchedOutAt);
+
+    // 7. Switching from unsaved active account to alice auto-saves unsaved and stamps its lastSwitchedOutAt
+    kc.set(switcher.ACTIVE_KEYCHAIN_SERVICE, switcher.ACTIVE_KEYCHAIN_ACCOUNT, secretU);
+    const sw2 = coldHelper.executeColdAccountJob(
+      {
+        action: 'switch',
+        targetId: 'alice@work.com',
+        currentEmail: 'unsaved@lab.com',
+        stateDir,
+        homeDir,
+        geminiDir,
+        userDataDir,
+      },
+      { keychain: kc, skipStop: true, relaunch: false, detectAgyCliImpl: () => [] }
+    );
+    assert.equal(sw2.ok, true);
+    assert.equal(sw2.autoSavedPrevious, true);
+    const regAfterSw2 = switcher.loadProfilesRegistry({ stateDir });
+    const unsavedAfterSw2 = regAfterSw2.profiles.find((p) => p.id === 'unsaved@lab.com');
+    assert.ok(unsavedAfterSw2 && Number.isFinite(Date.parse(unsavedAfterSw2.lastSwitchedOutAt)));
+    // alice's prior lastSwitchedOutAt stays intact in registry (UI hides it while isActive === true)
+    assert.equal(
+      regAfterSw2.profiles.find((p) => p.id === 'alice@work.com').lastSwitchedOutAt,
+      aliceAfterSw1.lastSwitchedOutAt
+    );
+
+    // 8. Manual update snapshot on currently active alice preserves existing lastSwitchedOutAt
+    const updatedA = switcher.saveCurrentAccount(
+      { email: 'alice@work.com', tierName: 'Google AI Ultra 20x' },
+      { platform: 'darwin', stateDir, homeDir, userDataDir, keychain: kc, detectAgyCliImpl: () => [] }
+    );
+    assert.equal(updatedA.ok, true);
+    assert.equal(updatedA.profile.lastSwitchedOutAt, aliceAfterSw1.lastSwitchedOutAt);
+
+    // 9. touchProfileLastUsed without outgoingEmail leaves other profiles untouched
+    const prevUnsavedTs = unsavedAfterSw2.lastSwitchedOutAt;
+    assert.equal(switcher.touchProfileLastUsed('bob@home.com', { stateDir }), true);
+    assert.equal(
+      switcher.loadProfilesRegistry({ stateDir }).profiles.find((p) => p.id === 'unsaved@lab.com').lastSwitchedOutAt,
+      prevUnsavedTs
+    );
+  });
+});
+
+test('renderer account switcher renders lastSwitchedOutAt for inactive accounts in popover & settings card across languages', async () => {
+  const vm = require('vm');
+  const byId = new Map();
+  const makeNode = (tag, id = '') => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const node = {
+      nodeType: 1,
+      tagName: String(tag || 'DIV').toUpperCase(),
+      id,
+      hidden:
+        id === 'panel' ||
+        id === 'panel-tokens' ||
+        id === 'overflow-menu' ||
+        id === 'color-picker-popover' ||
+        id === 'accounts-popover' ||
+        id === 'acc-status' ||
+        id === 'acc-agy-warn' ||
+        id === 'accounts-settings-add-confirm',
+      disabled: false,
+      checked: false,
+      textContent: '',
+      title: '',
+      value: '',
+      className: '',
+      style: {
+        setProperty(k, v) { this[k] = v; },
+        removeProperty(k) { delete this[k]; },
+        getPropertyValue(k) { return this[k] || ''; },
+      },
+      children,
+      childNodes: children,
+      parentElement: null,
+      get isConnected() { return true; },
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      hasAttribute(k) { return attrs.has(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type, ev = {}) {
+        for (const fn of listeners.get(type) || []) fn(ev);
+      },
+      appendChild(child) {
+        child.parentElement = node;
+        children.push(child);
+        return child;
+      },
+      replaceChildren(...items) {
+        children.length = 0;
+        for (const it of items) {
+          if (it && typeof it === 'object') {
+            it.parentElement = node;
+            children.push(it);
+          }
+        }
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      closest() { return null; },
+      contains(target) { return target === node || children.includes(target); },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40 }; },
+      scrollIntoView() {},
+      remove() {},
+      attachShadow() {
+        let html = '';
+        return {
+          get innerHTML() { return html; },
+          set innerHTML(val) {
+            html = String(val || '');
+            for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+              if (!byId.has(m[1])) byId.set(m[1], makeNode('DIV', m[1]));
+            }
+          },
+          getElementById(k) { return byId.get(k) || null; },
+          querySelector() { return null; },
+          querySelectorAll() { return []; },
+        };
+      },
+    };
+    return node;
+  };
+
+  const findByClass = (root, cls) => {
+    const out = [];
+    const walk = (n) => {
+      if (!n) return;
+      if (String(n.className || '').split(/\s+/).includes(cls)) out.push(n);
+      for (const ch of n.children || []) walk(ch);
+    };
+    walk(root);
+    return out;
+  };
+
+  const body = makeNode('BODY', 'body');
+  const fakeDoc = {
+    hidden: false,
+    body,
+    documentElement: body,
+    head: makeNode('HEAD', 'head'),
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const nowMs = Date.now();
+  const twoHoursAgoIso = new Date(nowMs - 2 * 3600 * 1000 - 15 * 60 * 1000).toISOString();
+  const prevYearIso = new Date(new Date(nowMs).getFullYear() - 1, 5, 12, 9, 45, 30).toISOString();
+
+  const sandbox = {
+    location: { protocol: 'https:', hostname: '127.0.0.1', pathname: '/' },
+    document: fakeDoc,
+    navigator: { platform: 'MacIntel' },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    innerWidth: 1280,
+    innerHeight: 800,
+    outerWidth: 1280,
+    addEventListener() {},
+    removeEventListener() {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    AbortController,
+    Date,
+    Math,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Promise,
+    JSON,
+    console,
+    contextMeterAPI: {
+      getSettings: async () => ({ ok: true, uiPreferences: {} }),
+      getTokenHistory: async () => ({
+        ok: true,
+        data: {
+          updatedAt: '2026-12-07 10:00:00',
+          firstUseDate: '2026-11-20',
+          summary: { grandTotalTokens: 1000, todayTokens: 1000, monthTokens: 1000, yearTokens: 1000, totalConversations: 1, activeDaysCount: 1 },
+          dailyMap: {},
+          dailyMapBySource: { all: {}, desktop: {}, cli: {} },
+          planStatus: { status: 'identified', email: 'active@gmail.com', tierName: 'Google AI Ultra 20x' },
+          rawPlanStatus: { status: 'identified', email: 'active@gmail.com', tierName: 'Google AI Ultra 20x' },
+          cascadeModelConfigs: [],
+          speedRecords: [],
+        },
+      }),
+      getAccountsStatus: async () => ({
+        ok: true,
+        supported: true,
+        hasActiveToken: true,
+        activeEmail: 'active@gmail.com',
+        activeTierName: 'Google AI Ultra 20x',
+        activeProfileId: 'active@gmail.com',
+        currentUnsaved: false,
+        agyCliRunning: false,
+        agyCliPids: [],
+        profiles: [
+          {
+            id: 'active@gmail.com',
+            email: 'active@gmail.com',
+            label: 'Active',
+            tierName: 'Google AI Ultra 20x',
+            lastSwitchedOutAt: twoHoursAgoIso,
+            isActive: true,
+            vaultPresent: true,
+          },
+          {
+            id: 'recent@gmail.com',
+            email: 'recent@gmail.com',
+            label: 'Recent',
+            tierName: 'Google AI Pro',
+            lastSwitchedOutAt: twoHoursAgoIso,
+            isActive: false,
+            vaultPresent: true,
+          },
+          {
+            id: 'older@gmail.com',
+            email: 'older@gmail.com',
+            label: 'Older',
+            tierName: 'Google AI Ultra 5x',
+            lastSwitchedOutAt: prevYearIso,
+            isActive: false,
+            vaultPresent: true,
+          },
+          {
+            id: 'never@gmail.com',
+            email: 'never@gmail.com',
+            label: 'Never',
+            tierName: 'Pro',
+            lastSwitchedOutAt: '',
+            isActive: false,
+            vaultPresent: true,
+          },
+        ],
+      }),
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
+  vm.runInNewContext(`${coreSrc}\n${rendererSrc}`, sandbox, { filename: 'meter-renderer-switched-out-time-test.js' });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  const api = sandbox.__AGContextMeter;
+  const popList = byId.get('acc-list');
+  const setList = byId.get('accounts-settings-list');
+  assert.equal(popList.children.length, 4);
+  assert.equal(setList.children.length, 4);
+
+  // Row 0: active account hides switch-out time even if historical value exists
+  assert.equal(findByClass(popList.children[0], 'acc-time').length, 0);
+  assert.equal(findByClass(setList.children[0], 'acc-settings-row-time').length, 0);
+
+  // Row 1: recent inactive account renders relative + short date in both popover and settings card
+  const popRecentTime = findByClass(popList.children[1], 'acc-time');
+  const setRecentTime = findByClass(setList.children[1], 'acc-settings-row-time');
+  assert.equal(popRecentTime.length, 1);
+  assert.equal(setRecentTime.length, 1);
+  assert.match(popRecentTime[0].textContent, /^上次切出 \d{2}-\d{2} \d{2}:\d{2} · 2小时前$/);
+  assert.equal(setRecentTime[0].textContent, popRecentTime[0].textContent);
+  assert.match(popRecentTime[0].title, /^上次切出时间：\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
+
+  // Row 2: previous-year inactive account includes YYYY-MM-DD without relative suffix
+  const popOlderTime = findByClass(popList.children[2], 'acc-time');
+  const setOlderTime = findByClass(setList.children[2], 'acc-settings-row-time');
+  assert.equal(popOlderTime.length, 1);
+  assert.equal(setOlderTime.length, 1);
+  const expectedPrevYear = String(new Date(nowMs).getFullYear() - 1);
+  assert.equal(popOlderTime[0].textContent, `上次切出 ${expectedPrevYear}-06-12 09:45`);
+  assert.equal(setOlderTime[0].textContent, popOlderTime[0].textContent);
+  assert.equal(popOlderTime[0].title, `上次切出时间：${expectedPrevYear}-06-12 09:45:30`);
+
+  // Row 3: inactive account with empty lastSwitchedOutAt omits time line cleanly
+  assert.equal(findByClass(popList.children[3], 'acc-time').length, 0);
+  assert.equal(findByClass(setList.children[3], 'acc-settings-row-time').length, 0);
+
+  // Switching panel language to English updates rendered switch-out time strings
+  api.setPanelLanguage('en');
+  const popRecentEn = findByClass(popList.children[1], 'acc-time');
+  assert.match(popRecentEn[0].textContent, /^Last out \d{2}-\d{2} \d{2}:\d{2} · 2h ago$/);
+  assert.match(popRecentEn[0].title, /^Last switched out: \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/);
 
   api.dispose();
 });

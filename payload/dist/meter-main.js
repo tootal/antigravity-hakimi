@@ -1371,7 +1371,12 @@ async function handleAccountsSwitch(event, payload = {}, deps = {}) {
           try { invalidateRemote(remote.hostId); } catch {}
         },
         onSuccess: () => {
-          try { switcherMod.touchProfileLastUsed(prep.targetProfile.id, deps.switcherOptions || {}); } catch {}
+          try {
+            switcherMod.touchProfileLastUsed(prep.targetProfile.id, {
+              ...(deps.switcherOptions || {}),
+              outgoingEmail: probe.signedIn ? probe.email : '',
+            });
+          } catch {}
           try { invalidateRemote(remote.hostId); } catch {}
         },
       });

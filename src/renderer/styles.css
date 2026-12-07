@@ -1627,6 +1627,7 @@
     .acc-settings-row-info{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
     .acc-settings-row-info strong{font-size:11px;color:var(--ag-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .acc-settings-row-info span{font-size:10px;color:var(--ag-text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .acc-settings-row-info .acc-settings-row-time{font-size:9.5px;color:var(--ag-text-muted);opacity:0.86;font-variant-numeric:tabular-nums}
     .acc-settings-row-actions{display:inline-flex;align-items:center;gap:5px;flex-shrink:0}
     .acc-settings-mini-btn{padding:2px 8px;font-size:10.5px}
     .acc-settings-confirm{display:flex;flex-direction:column;gap:6px;padding:7px 9px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard)}

@@ -171,6 +171,11 @@
       font-size:10px;color:var(--ag-acc-muted);
       overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
     }
+    .acc-time{
+      font-size:9.5px;color:var(--ag-acc-muted);opacity:0.88;
+      font-variant-numeric:tabular-nums;
+      overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+    }
     .acc-rename-input{
       width:100%;box-sizing:border-box;padding:2px 6px;border-radius:4px;
       border:1px solid var(--ag-acc-accent);background:var(--ag-acc-bg);color:var(--ag-acc-text);
@@ -463,6 +468,44 @@
     return raw ? raw.charAt(0).toUpperCase() : '?';
   }
 
+  function formatAccountSwitchedOutMeta(isoOrTs, nowMs = Date.now()) {
+    if (!isoOrTs) return null;
+    const ms = typeof isoOrTs === 'number' ? isoOrTs : Date.parse(isoOrTs);
+    if (!Number.isFinite(ms)) return null;
+    const d = new Date(ms);
+    if (Number.isNaN(d.getTime())) return null;
+    const now = new Date(nowMs);
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    const mm = pad2(d.getMonth() + 1);
+    const dd = pad2(d.getDate());
+    const hh = pad2(d.getHours());
+    const mi = pad2(d.getMinutes());
+    const ss = pad2(d.getSeconds());
+    const shortTime = yyyy === now.getFullYear()
+      ? `${mm}-${dd} ${hh}:${mi}`
+      : `${yyyy}-${mm}-${dd} ${hh}:${mi}`;
+    const fullTime = `${yyyy}-${mm}-${dd} ${hh}:${mi}:${ss}`;
+    const diffMs = nowMs - ms;
+    let relText = '';
+    if (diffMs >= -60000 && diffMs < 60000) {
+      relText = t('accounts.rel.justNow');
+    } else if (diffMs >= 60000 && diffMs < 3600000) {
+      relText = t('accounts.rel.minsAgo', { n: Math.floor(diffMs / 60000) });
+    } else if (diffMs >= 3600000 && diffMs < 86400000) {
+      relText = t('accounts.rel.hoursAgo', { n: Math.floor(diffMs / 3600000) });
+    } else if (diffMs >= 86400000 && diffMs < 30 * 86400000) {
+      relText = t('accounts.rel.daysAgo', { n: Math.floor(diffMs / 86400000) });
+    }
+    const text = relText
+      ? t('accounts.switchedOutAtRel', { time: shortTime, rel: relText })
+      : t('accounts.switchedOutAt', { time: shortTime });
+    return {
+      text,
+      title: t('accounts.switchedOutTitle', { time: fullTime })
+    };
+  }
+
   function syncLoginPageFallbackPill() {
     if (!accDom.loginPill) return;
     const available = isAccountSwitcherAvailable();
@@ -613,6 +656,16 @@
           sub.textContent = subParts.join(' · ') || p.id;
           left.appendChild(name);
           left.appendChild(sub);
+          if (!p.isActive) {
+            const switchedOut = formatAccountSwitchedOutMeta(p.lastSwitchedOutAt);
+            if (switchedOut) {
+              const timeEl = document.createElement('span');
+              timeEl.className = 'acc-settings-row-time';
+              timeEl.textContent = switchedOut.text;
+              timeEl.title = switchedOut.title;
+              left.appendChild(timeEl);
+            }
+          }
 
           const right = document.createElement('div');
           right.className = 'acc-settings-row-actions';
@@ -895,6 +948,16 @@
             sub.textContent = subParts.join(' · ') || p.email || p.id;
             meta.appendChild(name);
             meta.appendChild(sub);
+            if (!p.isActive) {
+              const switchedOut = formatAccountSwitchedOutMeta(p.lastSwitchedOutAt);
+              if (switchedOut) {
+                const timeEl = document.createElement('div');
+                timeEl.className = 'acc-time';
+                timeEl.textContent = switchedOut.text;
+                timeEl.title = switchedOut.title;
+                meta.appendChild(timeEl);
+              }
+            }
           }
 
           const actions = document.createElement('div');

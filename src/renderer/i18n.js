@@ -721,6 +721,13 @@
       'accounts.pill.unsaved': { 'zh-CN': '未保存', 'zh-TW': '未儲存', en: 'Unsaved' },
       'accounts.pill.current': { 'zh-CN': '当前', 'zh-TW': '目前', en: 'Active' },
       'accounts.vaultMissing': { 'zh-CN': '钥匙串快照缺失', 'zh-TW': '鑰匙圈快照遺失', en: 'Snapshot missing' },
+      'accounts.switchedOutAt': { 'zh-CN': '上次切出 {time}', 'zh-TW': '上次切出 {time}', en: 'Last out {time}' },
+      'accounts.switchedOutAtRel': { 'zh-CN': '上次切出 {time} · {rel}', 'zh-TW': '上次切出 {time} · {rel}', en: 'Last out {time} · {rel}' },
+      'accounts.switchedOutTitle': { 'zh-CN': '上次切出时间：{time}', 'zh-TW': '上次切出時間：{time}', en: 'Last switched out: {time}' },
+      'accounts.rel.justNow': { 'zh-CN': '刚刚', 'zh-TW': '剛剛', en: 'just now' },
+      'accounts.rel.minsAgo': { 'zh-CN': '{n}分钟前', 'zh-TW': '{n}分鐘前', en: '{n}m ago' },
+      'accounts.rel.hoursAgo': { 'zh-CN': '{n}小时前', 'zh-TW': '{n}小時前', en: '{n}h ago' },
+      'accounts.rel.daysAgo': { 'zh-CN': '{n}天前', 'zh-TW': '{n}天前', en: '{n}d ago' },
       'accounts.emptyHint': {
         'zh-CN': '尚未保存任何账号快照。点击上方「保存当前」备份当前登录态，再点「+ 添加新账号」即可在多号间一键冷切。',
         'zh-TW': '尚未儲存任何帳號快照。點擊上方「儲存目前」備份目前登入態，再點「+ 新增帳號」即可在多號間一鍵冷切。',

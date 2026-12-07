@@ -283,6 +283,13 @@ function sanitizeTierName(raw) {
   return raw.replace(/[\r\n\0]/g, ' ').trim().slice(0, 48);
 }
 
+function sanitizeIsoTimestamp(raw) {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 64) return '';
+  return Number.isFinite(Date.parse(trimmed)) ? trimmed : '';
+}
+
 function parseStoredTokenMetadata(rawSecret) {
   if (!rawSecret || typeof rawSecret !== 'string') return null;
   try {
@@ -438,6 +445,7 @@ function normalizeRegistryEntry(raw) {
     tierName: sanitizeTierName(raw.tierName || ''),
     savedAt: typeof raw.savedAt === 'string' && raw.savedAt ? raw.savedAt : new Date().toISOString(),
     lastUsedAt: typeof raw.lastUsedAt === 'string' && raw.lastUsedAt ? raw.lastUsedAt : '',
+    lastSwitchedOutAt: sanitizeIsoTimestamp(raw.lastSwitchedOutAt),
     tokenFingerprint: typeof raw.tokenFingerprint === 'string' ? raw.tokenFingerprint.slice(0, 16) : '',
     ...(onboardingUsername ? { onboardingUsername } : {}),
     ...(onboardingIsGcpTos ? { onboardingIsGcpTos } : {}),
@@ -560,6 +568,7 @@ function upsertProfileWithSecret(registry, kc, rawSecret, meta = {}) {
     tierName: tierName || existing?.tierName || '',
     savedAt: existing?.savedAt || now,
     lastUsedAt: now,
+    lastSwitchedOutAt: meta.lastSwitchedOutAt !== undefined ? meta.lastSwitchedOutAt : (existing?.lastSwitchedOutAt || ''),
     tokenFingerprint: fp,
     onboardingUsername,
     onboardingIsGcpTos,
@@ -1737,8 +1746,19 @@ function executeColdAccountJob(job, options = {}) {
           : null,
       });
 
-      // Update target metadata timestamps
+      // Update outgoing switch-out timestamp & target metadata timestamps after swap succeeds
       const now = new Date().toISOString();
+      if (previousProfile && previousProfile.id && previousProfile.id !== targetId) {
+        const prevIdx = registry.profiles.findIndex((p) => p.id === previousProfile.id);
+        if (prevIdx >= 0) {
+          registry.profiles[prevIdx] = {
+            ...registry.profiles[prevIdx],
+            lastUsedAt: now,
+            lastSwitchedOutAt: now,
+          };
+          previousProfile = registry.profiles[prevIdx];
+        }
+      }
       const idx = registry.profiles.findIndex((p) => p.id === targetId);
       if (idx >= 0) {
         registry.profiles[idx] = {
@@ -1796,6 +1816,20 @@ function executeColdAccountJob(job, options = {}) {
         : Boolean(kc.get(ACTIVE_KEYCHAIN_SERVICE, ACTIVE_KEYCHAIN_ACCOUNT));
       if (stillPresent) {
         return finalize({ ok: false, error: '清除当前活动钥匙串条目失败，请重试' });
+      }
+
+      if (backedUpProfile && backedUpProfile.id) {
+        const now = new Date().toISOString();
+        const idx = registry.profiles.findIndex((p) => p.id === backedUpProfile.id);
+        if (idx >= 0) {
+          registry.profiles[idx] = {
+            ...registry.profiles[idx],
+            lastUsedAt: now,
+            lastSwitchedOutAt: now,
+          };
+          backedUpProfile = registry.profiles[idx];
+          saveProfilesRegistry(registry, { stateDir });
+        }
       }
 
       const residueCleaned = cleanupAccountLocalResidue({ homeDir, userDataDir, geminiDir });
