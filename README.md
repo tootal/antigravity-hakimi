@@ -41,9 +41,11 @@
    - **全量简体中文界面**：通过 `app.asar` 预加载注入全量简体中文词库（`zh-CN.json`）与 DOM 翻译引擎（`i18n-runtime.js`），严格限定于本地 Electron DOM 界面渲染，不触碰聊天正文、代码块或外发请求，支持在面板中随时切回英文界面。
    - **Markdown `remark-gfm` 单波浪线修复**：在 `dist/preload.js` 注入本地回环主框架作用域的预加载钩子，将 `remark-gfm` 默认配置设为 `singleTilde: false`，防止数值范围或路径中的单 `~` 被误渲染为删除线，同时保留标准 `~~删除线~~`。
 
-7. **Remote SSH 远端无缝适配（Linux `x86-64` & `arm64`）**
-   - [`meter-ssh.js`](payload/dist/meter-ssh.js) 注入 `dist/remote/bootstrapScript.js` 与 `dist/remote/remoteManager.js`：通过 Remote SSH 连接 Linux 主机时，自动对远端 `~/.antigravity-hub-server/bin/<ver>-<arch>/language_server`（64 位 ELF `x86-64` / `arm64`，兼容 PIE `.rela.dyn`）执行自适应地区解锁并接管重启未修补服务（日志写远端 `hakimi-patch.log`，异常自动 fail-open，不污染引导 stdout）。
-   - SSH 窗口内同样生效简体中文界面、顶部 Context Meter 监控条与只读本机 Vault 的远端账号冷切换（自动重启远端服务并原地重连），复用窗口独立 Electron `session` 走内置 SSH SOCKS5 通道直连远端语言服务，与本机窗口严格隔离。
+7. **Remote SSH 远端无缝适配（Linux `x86-64` / `arm64` & macOS `Darwin`）**
+   - [`meter-ssh.js`](payload/dist/meter-ssh.js) 注入 `dist/remote/bootstrapScript.js` 与 `dist/remote/remoteManager.js`：
+     - 连接 **Linux 主机** 时，自动对远端 `~/.antigravity-hub-server/bin/<ver>-<arch>/language_server`（64 位 ELF `x86-64` / `arm64`，兼容 PIE `.rela.dyn`）执行自适应地区解锁并接管重启未修补服务（日志写远端 `hakimi-patch.log`，异常自动 fail-open，不污染引导 stdout）。
+     - 连接 **macOS（另一台 MacBook）** 时，自动放行 `Darwin (arm64 / x86-64)` 目标主机并适配 BSD 工具链：**优先无缝附着远端 Mac 上正在运行的桌面版 `哈基米.app`**（扫描 `~/.gemini/antigravity/daemon/hub_*.json`，经 BSD `ps` 与 `--noproxy '*'` `/healthz` 双重校验，自动补齐 `lspPort: 0` 与 `ui-bootstrap` 特性，并禁止远端误杀/强切桌面进程），未启动桌面版时自动兜底复用 `/Applications/哈基米.app/Contents/Resources/bin/language_server` 后台拉起。
+   - SSH 窗口内同样生效简体中文界面、顶部 Context Meter 监控条与只读本机 Vault 的远端账号冷切换（自动重启远端服务并原地重连），复用窗口独立 Electron `session` 走内置 SSH SOCKS5 通道直连远端语言服务，并与本机自定义代理（`hakimi-network.js`）及本机窗口严格隔离。
 
 8. **应用内实时预览换图标与一键健康诊断**
    - **应用内直接更换/还原图标**（「配置」页「应用图标（哈基米）」卡片）：支持点击选图或从 Finder 直接拖入本地图片（`PNG` / `JPG` / `WebP` / `HEIC` / `ICNS` 等），实时渲染 **当前 → 新图标** 预览并支持在线切换「自动添加 macOS 圆角留白遮罩 / 原图直出」；点击应用后先在隔离沙盒（APFS CoW 克隆）完成图标替换、ASAR 摘要更新与 `codesign --verify --strict` 校验，全部通过后再经脱离式冷替换进程原子替换并重启；支持一键恢复官方默认图标（依次只读提取本地官方包 / 单槽底包缓存 / 自动留存的默认图标快照），后续覆盖构建与自动升级会自动沿用自定义图标。Remote SSH 窗口自动隐藏并拦截。

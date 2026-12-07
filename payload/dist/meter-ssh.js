@@ -818,12 +818,43 @@ hakimi_agy_pid=
 
 hakimi_remote_agy_cli_running() {
   hakimi_agy_pid=
-  hakimi_proc_root="\${HAKIMI_TEST_PROC_ROOT:-/proc}"
-  for hakimi_p in "$hakimi_proc_root"/[0-9]*; do
-    [ -r "$hakimi_p/cmdline" ] || continue
-    hakimi_pid=\${hakimi_p##*/}
+  if [ -n "\${HAKIMI_TEST_PROC_ROOT:-}" ] || [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_proc_root="\${HAKIMI_TEST_PROC_ROOT:-/proc}"
+    for hakimi_p in "$hakimi_proc_root"/[0-9]*; do
+      [ -r "$hakimi_p/cmdline" ] || continue
+      hakimi_pid=\${hakimi_p##*/}
+      [ "$hakimi_pid" != "$$" ] || continue
+      hakimi_cmd=$({ tr '\\000' ' ' <"$hakimi_p/cmdline"; } 2>/dev/null) || continue
+      [ -n "$hakimi_cmd" ] || continue
+      hakimi_argv0=\${hakimi_cmd%% *}
+      case \${hakimi_argv0##*/} in
+        agy)
+          hakimi_agy_pid=$hakimi_pid
+          return 0
+          ;;
+      esac
+      case " $hakimi_cmd " in
+        *" --app_data_dir antigravity-cli "*|*" --app_data_dir=antigravity-cli "*)
+          hakimi_agy_pid=$hakimi_pid
+          return 0
+          ;;
+      esac
+    done
+    return 1
+  fi
+  # macOS BSD ps fallback when /proc is absent
+  hakimi_ps_out=$(ps -eo pid=,args= 2>/dev/null </dev/null) || return 1
+  hakimi_old_ifs=$IFS
+  IFS='
+'
+  for hakimi_line in $hakimi_ps_out; do
+    IFS=$hakimi_old_ifs
+    hakimi_trimmed=\${hakimi_line#"\${hakimi_line%%[! ]*}"}
+    hakimi_pid=\${hakimi_trimmed%% *}
+    case $hakimi_pid in ''|*[!0-9]*) continue ;; esac
     [ "$hakimi_pid" != "$$" ] || continue
-    hakimi_cmd=$({ tr '\\000' ' ' <"$hakimi_p/cmdline"; } 2>/dev/null) || continue
+    hakimi_cmd=\${hakimi_trimmed#"$hakimi_pid"}
+    hakimi_cmd=\${hakimi_cmd#"\${hakimi_cmd%%[! ]*}"}
     [ -n "$hakimi_cmd" ] || continue
     hakimi_argv0=\${hakimi_cmd%% *}
     case \${hakimi_argv0##*/} in
@@ -839,10 +870,18 @@ hakimi_remote_agy_cli_running() {
         ;;
     esac
   done
+  IFS=$hakimi_old_ifs
   return 1
 }
 
 hakimi_check_remote_agy_cli() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ] && command -v hakimi_darwin_read_hub_disc >/dev/null 2>&1; then
+    if hakimi_darwin_read_hub_disc; then
+      hakimi_tok_b64=''
+      unset hakimi_tok_b64
+      agy_fail UNKNOWN "HAKIMI_REMOTE_DARWIN_DESKTOP_NO_SWAP:$agy_dpid"
+    fi
+  fi
   if hakimi_remote_agy_cli_running; then
     hakimi_tok_b64=''
     unset hakimi_tok_b64
@@ -873,6 +912,9 @@ hakimi_write_remote_token() {
        mv -f "$hakimi_tok_tmp" "$hakimi_tok_file" 2>>"$hakimi_log"; then
       hakimi_xdg_cfg="\${XDG_CONFIG_HOME:-$HOME/.config}"
       rm -f "$hakimi_xdg_cfg/Antigravity/credential-user-scope" 2>/dev/null || true
+      if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+        rm -f "$HOME/Library/Application Support/Antigravity/credential-user-scope" 2>/dev/null || true
+      fi
       rm -f "$hakimi_gem_dir/cache/antigravity-keyring-unavailable" 2>/dev/null || true
       printf '[hakimi-account] swapped remote token (fp=%s)\\n' "$hakimi_tok_fp" >>"$hakimi_log" 2>&1
       hakimi_tok_b64=''
@@ -888,6 +930,10 @@ hakimi_write_remote_token() {
 
 agy_start() {
   hakimi_write_remote_token
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    hakimi_darwin_prefer_hub=0
+    hakimi_darwin_mode='ssh'
+  fi
   AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
   export AGY_CLI_FORCE_FILE_TOKEN_STORAGE
   hakimi_orig_agy_start
@@ -895,12 +941,417 @@ agy_start() {
 `;
 }
 
+function buildDarwinRemoteSupportShell(origFns = {}, options = {}) {
+  const hasSwap = Boolean(options && options.swap);
+  const blocks = [];
+
+  blocks.push(`
+# --- Hakimi Remote SSH macOS (Darwin) Target Support ---
+hakimi_is_darwin=0
+hakimi_darwin_mode=''
+hakimi_darwin_bin=''
+hakimi_darwin_hub_disc=''
+hakimi_darwin_prefer_hub=1
+
+hakimi_proc_cmdline() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    ps -p "$1" -o args= 2>/dev/null </dev/null
+    return $?
+  fi
+  tr '\\000' ' ' <"/proc/$1/cmdline" 2>/dev/null
+}
+
+hakimi_darwin_bin_ok() {
+  [ "\${agy_binchk:-1}" = 1 ] || return 0
+  [ -f "$1" ] && [ -x "$1" ] || return 1
+  hakimi_m=$(od -An -tu1 -N4 "$1" 2>/dev/null </dev/null) || return 1
+  set -- $hakimi_m
+  [ "$#" -eq 4 ] || return 1
+  case "$1.$2.$3.$4" in
+    207.250.237.254|254.237.250.207|202.254.186.190|190.186.254.202|202.254.186.191|191.186.254.202) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+hakimi_darwin_find_bin() {
+  hakimi_darwin_bin=''
+  if [ -n "\${agy_serverpath:-}" ]; then
+    hakimi_darwin_bin=$agy_serverpath
+    return 0
+  fi
+  if [ -n "\${HAKIMI_DARWIN_LS_CANDIDATES:-}" ]; then
+    hakimi_old_ifs=$IFS
+    IFS=':'
+    for hakimi_cand in $HAKIMI_DARWIN_LS_CANDIDATES; do
+      IFS=$hakimi_old_ifs
+      if [ -n "$hakimi_cand" ] && [ -f "$hakimi_cand" ] && [ -x "$hakimi_cand" ] && hakimi_darwin_bin_ok "$hakimi_cand"; then
+        hakimi_darwin_bin=$hakimi_cand
+        return 0
+      fi
+    done
+    IFS=$hakimi_old_ifs
+    return 1
+  fi
+  for hakimi_cand in \
+    "/Applications/哈基米.app/Contents/Resources/bin/language_server" \
+    "$HOME/Applications/哈基米.app/Contents/Resources/bin/language_server" \
+    "/Applications/Antigravity.app/Contents/Resources/bin/language_server" \
+    "$HOME/Applications/Antigravity.app/Contents/Resources/bin/language_server"; do
+    if [ -f "$hakimi_cand" ] && [ -x "$hakimi_cand" ] && hakimi_darwin_bin_ok "$hakimi_cand"; then
+      hakimi_darwin_bin=$hakimi_cand
+      return 0
+    fi
+  done
+  return 1
+}
+
+hakimi_darwin_is_hub_pid() {
+  case $1 in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  hakimi_hc=$(hakimi_proc_cmdline "$1") || { kill -0 "$1" 2>/dev/null && return 2; return 1; }
+  case " $hakimi_hc " in *language_server*) ;; *) return 1 ;; esac
+  case " $hakimi_hc " in
+    *" --app_data_dir \${agy_appdir} "*|*" --app_data_dir=\${agy_appdir} "*) ;;
+    *) return 1 ;;
+  esac
+  case " $hakimi_hc " in
+    *" --subclient_type hub "*|*" --subclient_type=hub "*) ;;
+    *) return 1 ;;
+  esac
+  case " $hakimi_hc " in
+    *" --app_data_dir antigravity-cli "*|*" --app_data_dir=antigravity-cli "*) return 1 ;;
+  esac
+  if [ -n "\${agy_wsid:-}" ]; then
+    case " $hakimi_hc " in
+      *" --workspace_id \${agy_wsid} "*|*" --workspace_id=\${agy_wsid} "*) return 1 ;;
+    esac
+  fi
+  return 0
+}
+
+hakimi_darwin_healthz_ok() {
+  if [ "\${HAKIMI_TEST_SKIP_HEALTHZ:-0}" = 1 ]; then
+    return 0
+  fi
+  case \${1:-} in ''|0|*[!0-9]*) return 1 ;; esac
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS --noproxy '*' --max-time 2 "http://127.0.0.1:$1/healthz" >/dev/null 2>&1 </dev/null
+    return $?
+  fi
+  if command -v nc >/dev/null 2>&1; then
+    nc -z -w 2 127.0.0.1 "$1" >/dev/null 2>&1 </dev/null
+    return $?
+  fi
+  return 0
+}
+
+hakimi_darwin_read_hub_disc() {
+  [ -d "\${agy_daemon:-}" ] || return 1
+  hakimi_best_mt=-1
+  hakimi_best_j=''
+  hakimi_best_p=''
+  hakimi_best_v=''
+  hakimi_best_t=''
+  hakimi_best_f=''
+  for hakimi_hf in "$agy_daemon"/hub_*.json; do
+    [ -f "$hakimi_hf" ] && [ -O "$hakimi_hf" ] || continue
+    hakimi_j=$({ tr -d '\\r\\n' <"$hakimi_hf"; } 2>/dev/null) || continue
+    hakimi_j=\${hakimi_j%"\${hakimi_j##*[! ]}"}
+    case $hakimi_j in '{'*'}') ;; *) continue ;; esac
+    case $hakimi_j in *'"csrfToken"'*) ;; *) continue ;; esac
+    agy_jnum "$hakimi_j" pid || continue
+    hakimi_jp=$agy_v
+    agy_jstr "$hakimi_j" lsVersion || continue
+    hakimi_jv=$agy_v
+    agy_jstr "$hakimi_j" csrfToken || agy_v=
+    hakimi_jt=$agy_v
+    agy_jnum "$hakimi_j" httpPort || agy_v=0
+    hakimi_hp=$agy_v
+    hakimi_darwin_is_hub_pid "$hakimi_jp" || continue
+    hakimi_darwin_healthz_ok "$hakimi_hp" || continue
+    case $hakimi_j in
+      *'"lspPort"'*) ;;
+      *) hakimi_j="\${hakimi_j%\\}},\\"lspPort\\":0}" ;;
+    esac
+    hakimi_mt=$(stat -f %m "$hakimi_hf" 2>/dev/null </dev/null) || hakimi_mt=0
+    case $hakimi_mt in ''|*[!0-9]*) hakimi_mt=0 ;; esac
+    if [ "$hakimi_mt" -ge "$hakimi_best_mt" ]; then
+      hakimi_best_mt=$hakimi_mt
+      hakimi_best_j=$hakimi_j
+      hakimi_best_p=$hakimi_jp
+      hakimi_best_v=$hakimi_jv
+      hakimi_best_t=$hakimi_jt
+      hakimi_best_f=$hakimi_hf
+    fi
+  done
+  [ -n "$hakimi_best_j" ] || return 1
+  agy_json=$hakimi_best_j
+  agy_dpid=$hakimi_best_p
+  agy_dver=$hakimi_best_v
+  agy_dtok=$hakimi_best_t
+  hakimi_darwin_mode='desktop'
+  hakimi_darwin_hub_disc=$hakimi_best_f
+  return 0
+}
+`);
+
+  if (origFns.agy_probe) {
+    blocks.push(`
+agy_probe() {
+  hakimi_probe_os=$(uname -s 2>/dev/null) || hakimi_probe_os=
+  if [ "$hakimi_probe_os" != Darwin ]; then
+    hakimi_orig_agy_probe
+    return $?
+  fi
+  agy_os=Darwin
+  hakimi_is_darwin=1
+  agy_march=$(uname -m 2>/dev/null) || agy_march=
+  agy_safe "\${agy_os:-unknown}"
+  agy_p_os=$agy_s
+  agy_safe "\${agy_march:-unknown}"
+  agy_p_arch=$agy_s
+  case $agy_march in
+    arm64|aarch64) agy_arch=arm64 ;;
+    x86_64|amd64) agy_arch=x64 ;;
+    *) agy_fail UNSUPPORTED_HOST "unsupported CPU architecture: $agy_p_arch (x86_64 or arm64 is required)" ;;
+  esac
+  command -v awk >/dev/null 2>&1 ||
+    agy_fail UNSUPPORTED_HOST 'awk is required'
+}
+`);
+  }
+
+  if (origFns.agy_paths) {
+    blocks.push(`
+agy_paths() {
+  hakimi_orig_agy_paths
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    if hakimi_darwin_find_bin; then
+      agy_bin=$hakimi_darwin_bin
+    fi
+  fi
+}
+`);
+  }
+
+  if (origFns.agy_read_disc) {
+    blocks.push(`
+agy_read_disc() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ] && [ "\${hakimi_darwin_prefer_hub:-1}" = 1 ]; then
+    if hakimi_darwin_read_hub_disc; then
+      return 0
+    fi
+    hakimi_darwin_mode='ssh'
+    hakimi_darwin_hub_disc=''
+  fi
+  hakimi_orig_agy_read_disc
+}
+`);
+  }
+
+  if (origFns.agy_is_ls_pid) {
+    blocks.push(`
+agy_is_ls_pid() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_is_ls_pid "$1"
+    return $?
+  fi
+  if [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+    hakimi_darwin_is_hub_pid "$1"
+    return $?
+  fi
+  case $1 in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  agy_c=$(hakimi_proc_cmdline "$1") ||
+    { kill -0 "$1" 2>/dev/null && return 2; return 1; }
+  case " $agy_c " in *" --workspace_id \${agy_wsid} "*|*" --workspace_id=\${agy_wsid} "*) ;; *) return 1 ;; esac
+  case " $agy_c " in *" --app_data_dir \${agy_appdir} "*|*" --app_data_dir=\${agy_appdir} "*) return 0 ;; esac
+  return 1
+}
+`);
+  }
+
+  if (origFns.agy_holder) {
+    blocks.push(`
+agy_holder() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_holder "$1"
+    return $?
+  fi
+  hakimi_hp_pid=$1
+  agy_pg=
+  agy_h=
+  hakimi_ps_h=$(ps -p "$hakimi_hp_pid" -o pgid=,lstart= 2>/dev/null </dev/null) || hakimi_ps_h=
+  if [ -n "$hakimi_ps_h" ]; then
+    set -- $hakimi_ps_h
+    agy_pg=\${1:-}
+    [ "$#" -gt 0 ] && shift
+    agy_h="$agy_host $hakimi_hp_pid $*"
+  else
+    agy_h="$agy_host $hakimi_hp_pid "
+  fi
+}
+`);
+  }
+
+  if (origFns.agy_record_age) {
+    blocks.push(`
+agy_record_age() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_record_age "$1"
+    return $?
+  fi
+  agy_hage=
+  agy_hmt=$(stat -f %m "$1" 2>/dev/null </dev/null) || return 1
+  agy_now=$(date +%s 2>/dev/null) || return 1
+  case $agy_hmt$agy_now in ''|*[!0-9]*) return 1 ;; esac
+  agy_a=$((agy_now - agy_hmt))
+  if [ "$agy_a" -ge 172800 ]; then
+    agy_hage=", recorded $((agy_a / 86400)) days ago"
+  elif [ "$agy_a" -ge 7200 ]; then
+    agy_hage=", recorded $((agy_a / 3600)) hours ago"
+  elif [ "$agy_a" -ge 0 ]; then
+    agy_hage=", recorded $((agy_a / 60)) minutes ago"
+  fi
+}
+`);
+  }
+
+  if (origFns.agy_spawn_keeper) {
+    blocks.push(`
+agy_spawn_keeper() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    return 0
+  fi
+  hakimi_orig_agy_spawn_keeper "$@"
+}
+`);
+  }
+
+  if (origFns.agy_token_via) {
+    blocks.push(`
+agy_token_via() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_token_via
+    return $?
+  fi
+  agy_tokvia=none
+  [ -n "$agy_tok" ] || return 0
+  agy_tokvia=argv
+  if LC_ALL=C grep -q -F ANTIGRAVITY_SERVER_CSRF_TOKEN "$agy_bin" </dev/null >/dev/null 2>&1; then
+    agy_tokvia=env
+  fi
+}
+`);
+  }
+
+  if (origFns.agy_attached) {
+    blocks.push(`
+agy_attached() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_attached
+    return $?
+  fi
+  agy_emit STATUS attached
+  hakimi_exe=$(ps -p "$agy_dpid" -o comm= 2>/dev/null </dev/null) || hakimi_exe=
+  [ -n "$hakimi_exe" ] || hakimi_exe=\${hakimi_darwin_bin:-$agy_bin}
+  if [ -n "$hakimi_exe" ] && [ -r "$hakimi_exe" ] &&
+     LC_ALL=C grep -q -F ANTIGRAVITY_SERVER_CSRF_TOKEN "$hakimi_exe" </dev/null >/dev/null 2>&1; then
+    agy_uiboot=1
+  elif [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+    agy_uiboot=1
+  fi
+  if [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+    agy_log=/dev/null
+    return 0
+  fi
+  agy_record_host "$agy_dpid"
+  case \${agy_dver:-} in
+    ''|*[!A-Za-z0-9._-]*) ;;
+    *) agy_log=$agy_datadir/ls-$agy_dver.log ;;
+  esac
+  agy_mark_log
+}
+`);
+  }
+
+  if (origFns.agy_attach_or_start) {
+    blocks.push(`
+agy_attach_or_start() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_attach_or_start
+    return $?
+  fi
+  agy_read_disc_settled
+  if agy_is_ls_pid "$agy_dpid"; then
+    if [ -z "$agy_rep_pid" ] || [ "$agy_dpid" != "$agy_rep_pid" ] ||
+       [ "$agy_dver" != "$agy_rep_ver" ]; then
+      agy_attached
+      return 0
+    fi
+    if [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+      agy_fail LS_START_FAILED "cannot remotely replace running macOS desktop app server (pid $agy_dpid); please update or restart 哈基米.app on the remote Mac"
+    fi
+    agy_prepare
+    agy_emit STATUS replacing
+    agy_stop "$agy_dpid" alone
+  else
+    agy_prepare
+  fi
+  agy_start
+}
+`);
+  }
+
+  if (origFns.agy_stream) {
+    blocks.push(`
+agy_stream() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ] && [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+    trap - HUP INT PIPE TERM
+    [ "$agy_hb" -ge "$agy_tick" ] || agy_tick=$agy_hb
+    agy_t=0
+    while sleep "$agy_tick"; do
+      agy_t=$((agy_t + agy_tick))
+      if [ "$agy_t" -lt "$agy_hb" ]; then
+        kill -0 "$agy_dpid" 2>/dev/null || break
+      else
+        agy_t=0
+        agy_is_ls_pid "$agy_dpid" || break
+        printf '\\n' 2>/dev/null || break
+      fi
+    done
+    agy_is_ls_pid "$agy_dpid"
+    [ $? = 1 ] || return 2
+    return 0
+  fi
+  hakimi_orig_agy_stream
+}
+`);
+  }
+
+  if (origFns.agy_start && !hasSwap) {
+    blocks.push(`
+agy_start() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    hakimi_darwin_prefer_hub=0
+    hakimi_darwin_mode='ssh'
+  fi
+  hakimi_orig_agy_start
+}
+`);
+  }
+
+  return blocks.join('\n');
+}
+
 function buildRemoteBootstrapHookShell(options = {}) {
   const spec = 'v2|region=1';
   const pyB64 = Buffer.from(getRemotePythonPatcherSource(), 'utf8').toString('base64');
   const swap = options && options.swap ? options.swap : null;
+  const origFns = options && options.origFns && typeof options.origFns === 'object' ? options.origFns : {};
   const swapCheckLine = swap ? '\n  hakimi_check_remote_agy_cli' : '';
   const swapBlock = swap ? buildRemoteAccountSwapHookShell(swap) : '';
+  const darwinBlock = buildDarwinRemoteSupportShell(origFns, { swap });
 
   // POSIX sh compatible (dash/bash/ash), strict `set -u` safe, ZERO writes to stdout!
   return `
@@ -929,6 +1380,7 @@ hakimi_skip_matches() {
 
 hakimi_patch_bin() {
   hakimi_target=$1
+  [ "\${hakimi_is_darwin:-0}" != 1 ] || return 0
   [ -z "\${agy_serverpath:-}" ] || return 0
   [ -f "$hakimi_target" ] || return 0
   if hakimi_stamp_matches "$hakimi_target"; then
@@ -960,6 +1412,7 @@ hakimi_patch_bin() {
 }
 
 hakimi_maybe_replace_unpatched() {
+  [ "\${hakimi_is_darwin:-0}" != 1 ] || return 0
   [ -z "\${agy_serverpath:-}" ] || return 0
   [ -z "\${agy_rep_pid:-}" ] || return 0
   [ "\${agy_attach_only:-0}" != 1 ] || return 0
@@ -980,7 +1433,9 @@ hakimi_maybe_replace_unpatched() {
 
 agy_check_paths() {
   set -- "$agy_root" "$agy_root/bin" "$agy_datadir" "$agy_daemon" "$agy_disc"
-  [ -n "$agy_serverpath" ] || set -- "$@" "$agy_bindir" "$agy_bin"
+  if [ "\${hakimi_is_darwin:-0}" != 1 ] && [ -z "$agy_serverpath" ]; then
+    set -- "$@" "$agy_bindir" "$agy_bin"
+  fi
   for agy_f do
     [ -e "$agy_f" ] || continue
     [ -O "$agy_f" ] ||
@@ -990,6 +1445,22 @@ agy_check_paths() {
 }
 
 agy_prepare() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    if [ -n "$agy_serverpath" ]; then
+      agy_bin=$agy_serverpath
+    elif [ -n "\${hakimi_darwin_bin:-}" ]; then
+      agy_bin=$hakimi_darwin_bin
+    elif hakimi_darwin_find_bin; then
+      agy_bin=$hakimi_darwin_bin
+    else
+      agy_fail INSTALL_FAILED "remote macOS language_server not found; install /Applications/哈基米.app on the target MacBook"
+    fi
+    [ -e "$agy_bin" ] ||
+      agy_fail INSTALL_FAILED "$agy_bin does not exist"
+    [ -f "$agy_bin" ] && [ -x "$agy_bin" ] && hakimi_darwin_bin_ok "$agy_bin" ||
+      agy_fail INSTALL_FAILED "$agy_bin is not an executable macOS Mach-O language_server"
+    return 0
+  fi
   if [ -n "$agy_serverpath" ]; then
     agy_check_server_path
   else
@@ -999,8 +1470,24 @@ agy_prepare() {
     hakimi_patch_bin "$agy_bin" || true
   fi
 }
+${darwinBlock}
 ${swapBlock}`;
 }
+
+const DARWIN_WRAPPABLE_FNS = [
+  'agy_probe',
+  'agy_paths',
+  'agy_read_disc',
+  'agy_is_ls_pid',
+  'agy_holder',
+  'agy_record_age',
+  'agy_spawn_keeper',
+  'agy_token_via',
+  'agy_attached',
+  'agy_attach_or_start',
+  'agy_stream',
+  'agy_start',
+];
 
 function decorateBootstrapScript(script, params = null) {
   if (typeof script !== 'string' || !script) return script;
@@ -1012,14 +1499,20 @@ function decorateBootstrapScript(script, params = null) {
   if (!swap && script.includes('hakimi_patch_bin()')) return script;
 
   let baseScript = script;
-  if (swap) {
-    if (!/\nagy_start\(\)\s*\{/.test(baseScript)) {
-      throw new Error('bootstrapScript 缺少 agy_start() 锚点，已中止远端账号切换');
-    }
-    baseScript = baseScript.replace(/\nagy_start\(\)\s*\{/, '\nhakimi_orig_agy_start() {');
+  if (swap && !/\nagy_start\(\)\s*\{/.test(baseScript)) {
+    throw new Error('bootstrapScript 缺少 agy_start() 锚点，已中止远端账号切换');
   }
 
-  const hookShell = buildRemoteBootstrapHookShell({ swap });
+  const origFns = {};
+  for (const fn of DARWIN_WRAPPABLE_FNS) {
+    const re = new RegExp(`\\n${fn}\\(\\)\\s*\\{`);
+    if (re.test(baseScript)) {
+      baseScript = baseScript.replace(re, `\nhakimi_orig_${fn}() {`);
+      origFns[fn] = true;
+    }
+  }
+
+  const hookShell = buildRemoteBootstrapHookShell({ swap, origFns });
   const anchor = '\nagy_main; exit $?';
   const idx = baseScript.lastIndexOf(anchor);
   if (idx >= 0) {
@@ -1204,6 +1697,14 @@ function getRemoteEntryForHost(hostId) {
 
 function parseRemoteAccountSwitchError(err) {
   const raw = String(err?.message || err || '').trim();
+  const darwinDesktopMatch = raw.match(/HAKIMI_REMOTE_DARWIN_DESKTOP_NO_SWAP:(\d+)/);
+  if (darwinDesktopMatch) {
+    return {
+      code: 'REMOTE_DARWIN_DESKTOP_NO_SWAP',
+      recoverableReattach: true,
+      message: `远端 Mac 正在运行桌面版 哈基米.app（PID: ${darwinDesktopMatch[1]}），不支持从远端强行切换其 macOS 钥匙串账号，请在远端 Mac 上直接切换`,
+    };
+  }
   const agyMatch = raw.match(/HAKIMI_REMOTE_AGY_CLI_RUNNING:(\d+)/);
   if (agyMatch) {
     return {
@@ -1237,7 +1738,12 @@ function parseRemoteAccountSwitchError(err) {
 
 function resolveRemoteSwitchErrorDetail(err, label) {
   const parsed = parseRemoteAccountSwitchError(err);
-  if (parsed.code === 'REMOTE_AGY_CLI_RUNNING' || parsed.code === 'REMOTE_SWAP_WRITE_FAILED' || parsed.code === 'CANCELLED') {
+  if (
+    parsed.code === 'REMOTE_DARWIN_DESKTOP_NO_SWAP' ||
+    parsed.code === 'REMOTE_AGY_CLI_RUNNING' ||
+    parsed.code === 'REMOTE_SWAP_WRITE_FAILED' ||
+    parsed.code === 'CANCELLED'
+  ) {
     return parsed.message;
   }
   try {

@@ -87,7 +87,7 @@ npm run unlock:cli
   - `meter-region-unlock.js`：自适应 Mach-O `__TEXT` + Go `.gopclntab`（`0xFFFFFFF1` / `0xFFFFFFF0`）符号解析器，定位 `authclient.ValidateAndOnboardAccount` 并修补 `"free-tier"` 分支。
   - `meter-cli-unlock.js`（与 `unlock/agy-cli/agy-patch.py`）：macOS ARM64 Mach-O 与 Linux ELF64（`x86-64` PIE & `arm64`）`agy` CLI 自适应地区解锁。
   - `meter-enhance.js`：仅限 `哈基米.app` 副本的后台 `language_server` 进程检测与重启辅助模块。
-  - `meter-ssh.js`：Remote SSH 远端 Linux ELF64（`x86-64` & `arm64`，含 PIE `.rela.dyn` `firstmoduledata` 解析）自适应地区解锁、`bootstrapScript.js` POSIX `sh` 装饰器、远端会话内存注册表及 Electron `session.fetch` 代理通道。
+  - `meter-ssh.js`：Remote SSH 远端 Linux ELF64（`x86-64` & `arm64`，含 PIE `.rela.dyn` `firstmoduledata` 解析）自适应地区解锁、macOS (`Darwin arm64 / x86-64`) 目标主机支持（优先无损附着远端运行中的桌面 `哈基米.app` `hub_*.json`、防误替换/防强切号保护及无桌面时的 Mach-O 兜底拉起）、`bootstrapScript.js` POSIX `sh` 装饰器、远端会话内存注册表及 Electron `session.fetch` 代理通道。
   - `meter-account-cold-helper.js`：零外部依赖的脱离式冷切账号工作进程与公共钥匙串原语（仅用 Node 内置模块），负责零存活退出屏障、`SingletonLock` 清理、钥匙串原子换盘、账号局部残留清理、已保存账号引导状态还原、钥匙串身份/档位解析（区分 `Google AI Ultra 5x` / `20x`，以凭据内嵌身份为准防跨号覆盖）与干净环境 `open -n` 拉起。
   - `meter-account-switcher.js`：macOS 钥匙串多账号冷切换编排器（仅元数据探测 Vault 存在性、`keychainLiveMismatch` 错配检测与活动账号档位同步、`agy` CLI 并发拦截、释放并拉起独立 helper、账号快照保存/改名/删除）。
   - `meter-main.js` / `meter-shell-runner.js` / `meter-file-actions.js` / `local-api.js` / `meter-collector.js` / `meter-core.js` / `meter-storage.js`：主进程 IPC（严格区分本机与 SSH 窗口，含本机 Shell 代码块流式执行/会话工作区 `cwd` 解析与独立终端脱离启动、本地文件路径解析/Finder 定位/macOS 应用探测与行号跳转打开/文件剪贴板复制，以及 `context-meter:quota-cycle-*` 本机周期配置/重置/校准路由）、本地 API、Token 历史（`TOKEN_HISTORY_CACHE_TTL_MS = 60000`、归档 `size+mtime` 缓存与 `quotaCycleSummary` 聚合）与模型额度采集、套餐解析（按 `userTier.id` 区分 `Google AI Ultra 5x` / `20x`）、纯 Token 统计分析与历史存储。
@@ -108,7 +108,7 @@ npm run unlock:cli
   - `model-visibility.test.js`：原生模型下拉框 Show/Hide 编辑态、当前模型锁定、悬停/点击捕获拦截、空分组与重复分隔线折叠、自定义模型与 Best-of-N 边界、`modelNext`/`modelPrev` 过滤、隐藏模型直达预设保留及 `uiPreferences.hiddenModels` 全局跨重启持久化测试。
   - `conversation-actions.test.js`：侧边栏会话快捷按钮（归档 / 置顶）纯 CSS 显示控制（`<html>` 属性 + 精确 `data-testid` 规则、零全局 `MutationObserver`/Fiber）、配置页独立开关与三语徽章联动、`uiPreferences` 持久化恢复及 `dispose` 清理测试。
   - `quota-cycle.test.js`：主配额窗口筛选（`weekly`/非 `5h`）、自然到期/`resetTime` 跳变/突发回满重置与时钟抖动抑制、本机活跃降幅自动归因并排除其他设备消耗、多账号与 Remote SSH 隔离、百分比校准与预警阈值、`meter-main` 本地/SSH IPC 守卫，以及渲染层默认关闭开关、左下角原生扁平占比行与极简复制测试。
-  - `ssh-remote.test.js`：Linux ELF64 Node + Python3 自适应地区解锁一致性、POSIX `sh -n` 校验、ASAR 往返注入与 SSH 远端采集器隔离测试。
+  - `ssh-remote.test.js`：Linux ELF64 Node + Python3 自适应地区解锁一致性、macOS (`Darwin`) 优先附着桌面 hub / `lspPort` 规范化 / 防替换与防切号 / Mach-O 兜底实跑、POSIX `sh -n` 校验、ASAR 往返注入与 SSH 远端采集器隔离测试。
 
 ---
 
@@ -141,4 +141,4 @@ npm run unlock:cli
    - 自动重启已运行 `.app` 时必须经过零存活退出屏障（主进程先行优雅 `SIGTERM` -> 全进程 `SIGTERM` -> 强制 `SIGKILL` + `cleanupStaleSingletonLock()`）后再用清理过环境变量的 `open -n "$APP"` 拉起，否则 `open` 会向濒死的旧 Electron 主进程发送 `activate` 导致空白黑屏窗口。
 5. **Remote SSH 远端引导与窗口隔离约束**
    - `meter-ssh.js` 注入 `dist/remote/bootstrapScript.js` 的 POSIX `sh` 代码必须在 `set -u` 下安全运行，且**严禁向 stdout 打印任何内容**（否则会破坏 Antigravity 的 `parseBootstrapLine` 通信协议）；远端补丁日志统一写入 `$agy_datadir/hakimi-patch.log`，失败必须 fail-open 并写 `.hakimi_skip` 防止无限重启循环。
-   - `meter-main.js` 与 `local-api.js` 必须通过 `windowBackends.remoteBackendOf` 严格区分本机窗口与 SSH 窗口：**禁止**让 SSH 窗口的 `127.0.0.1:<remotePort>` 写入 `local-api.setLastKnownOrigin()` 或被 `findOriginFromElectronWebContents()` 误选；`shouldInterceptWindowClose()` 必须对 SSH 窗口直接返回 `false`，避免关闭 SSH 窗口时被隐藏而无法触发 `disposeHost`。
+   - `meter-main.js` 与 `local-api.js` 必须通过 `windowBackends.remoteBackendOf` 严格区分本机窗口与 SSH 窗口：**禁止**让 SSH 窗口的 `127.0.0.1:<remotePort>` 写入 `local-api.setLastKnownOrigin()` 或被 `findOriginFromElectronWebContents()` 误选；`shouldInterceptWindowClose()` 必须对 SSH 窗口直接返回 `false`，避免关闭 SSH 窗口时被隐藏而无法触发 `disposeHost`；`hakimi-network.configureProxySession()` 与 `meter-main.js` 绑定阶段必须额外以 `isRemoteSession(ses)` / `isLocalAppWindow(win)` / `ses !== defaultSession` 守卫（因为 `installContextMeter` 在 `remoteManager` 调用 `registerRemoteWindow` 之前执行），严禁自定义代理覆盖 SSH 分区会话的 SOCKS5 通道。

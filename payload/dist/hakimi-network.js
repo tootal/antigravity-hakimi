@@ -67,8 +67,27 @@ function applyProxyEnvironment(config, env = process.env) {
   env.NO_PROXY = env.no_proxy = bypass;
 }
 
-function configureProxySession(ses) {
+function isIsolatedOrRemoteSession(ses, electronMod) {
+  if (!ses || typeof ses !== 'object') return false;
+  try {
+    const sec = require('./remote/remoteWindowSecurity');
+    if (sec && typeof sec.isRemoteSession === 'function' && sec.isRemoteSession(ses)) {
+      return true;
+    }
+  } catch {}
+  try {
+    const mod = electronMod !== undefined ? electronMod : require('electron');
+    const defaultSes = mod && mod.session && mod.session.defaultSession;
+    if (defaultSes && ses !== defaultSes) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
+function configureProxySession(ses, electronMod) {
   if (!active.enabled || !ses || typeof ses.setProxy !== 'function') return Promise.resolve();
+  if (isIsolatedOrRemoteSession(ses, electronMod)) return Promise.resolve();
   return Promise.resolve(ses.setProxy({
     mode: 'fixed_servers',
     proxyRules: active.url,
@@ -84,7 +103,7 @@ function initializeNetwork(electron) {
       const electronMod = electron === undefined ? require('electron') : electron;
       if (electronMod?.app && typeof electronMod.app.whenReady === 'function') {
         Promise.resolve(electronMod.app.whenReady())
-          .then(() => configureProxySession(electronMod?.session?.defaultSession))
+          .then(() => configureProxySession(electronMod?.session?.defaultSession, electronMod))
           .catch((err) => {
             try { console.warn('[HakimiNetwork] Failed to configure defaultSession proxy:', err?.message || err); } catch {}
           });

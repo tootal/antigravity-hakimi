@@ -1073,3 +1073,240 @@ test('ELF64 arm64 + embedded Python3 remote patcher support extracted checkFreeT
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('decorateBootstrapScript supports macOS (Darwin) target: priority live desktop hub attach, lspPort normalization, replace/swap protection, and headless Mach-O fallback', (t) => {
+  if (process.platform !== 'darwin') {
+    t.skip('macOS Darwin shell execution test requires macOS host');
+    return;
+  }
+
+  const fakeFullBootstrap = [
+    '#!/bin/sh',
+    'set -u',
+    'agy_marker="TESTMARK0123456789abcdef"',
+    'agy_version="2.38.0"',
+    'agy_appdir="antigravity"',
+    'agy_wsid="agy-hub-ssh"',
+    'agy_rootname=".antigravity-hub-server"',
+    'agy_discname="ls_test.json"',
+    'agy_serverpath=""',
+    'agy_rep_pid="${TEST_REP_PID:-}"',
+    'agy_rep_ver="${TEST_REP_VER:-}"',
+    'agy_attach_only="${TEST_ATTACH_ONLY:-0}"',
+    'agy_tok="tok-new-1234"',
+    'agy_url_x64="https://example.com/x64"',
+    'agy_url_arm64="https://example.com/arm64"',
+    'agy_binchk=1',
+    'agy_hb=5',
+    'agy_tick=1',
+    'agy_host="test-mac"',
+    'agy_json=""',
+    'agy_dpid=""',
+    'agy_dver=""',
+    'agy_dtok=""',
+    'agy_uiboot=""',
+    'agy_tokvia="none"',
+    'agy_hage=""',
+    'agy_emit() { printf "%s %s %s\\n" "$agy_marker" "$1" "$2"; }',
+    'agy_safe() { agy_s=$1; }',
+    'agy_fail() { printf "%s ERROR code=%s %s\\n" "$agy_marker" "$1" "$2"; exit 42; }',
+    'agy_jnum() { agy_v=; agy_k="\\"$2\\""; case $1 in *"$agy_k"*) ;; *) return 1 ;; esac; agy_v=${1#*"$agy_k"}; agy_v=${agy_v#"${agy_v%%[!: ]*}"}; agy_v=${agy_v%%[!0-9]*}; [ -n "$agy_v" ]; }',
+    'agy_jstr() { agy_v=; agy_k="\\"$2\\""; case $1 in *"$agy_k"*) ;; *) return 1 ;; esac; agy_v=${1#*"$agy_k"}; agy_v=${agy_v#"${agy_v%%[!: ]*}"}; case $agy_v in \'"\'*) ;; *) agy_v=; return 1 ;; esac; agy_v=${agy_v#?}; agy_v=${agy_v%%\'"\'*}; return 0; }',
+    'agy_probe() { agy_fail UNSUPPORTED_HOST "linux-only-orig"; }',
+    'agy_paths() { agy_root="$HOME/$agy_rootname"; agy_bindir="$agy_root/bin/$agy_version-$agy_arch"; agy_bin="$agy_bindir/language_server"; agy_datadir="$agy_root/data"; agy_log="$agy_datadir/ls-$agy_version.log"; agy_daemon="$HOME/.gemini/$agy_appdir/daemon"; agy_disc="$agy_daemon/$agy_discname"; }',
+    'agy_check_paths() { :; }',
+    'agy_prepare() { :; }',
+    'agy_read_disc() { agy_json=; agy_dpid=; agy_dver=; agy_dtok=; [ -f "$agy_disc" ] || return 1; agy_j=$(tr -d "\\r\\n" <"$agy_disc"); agy_jnum "$agy_j" pid || return 1; agy_dpid=$agy_v; agy_jstr "$agy_j" lsVersion || return 1; agy_dver=$agy_v; agy_jstr "$agy_j" csrfToken || agy_v=; agy_dtok=$agy_v; agy_json=$agy_j; return 0; }',
+    'agy_read_disc_settled() { agy_read_disc; }',
+    'agy_is_ls_pid() { return 1; }',
+    'agy_holder() { agy_pg=; agy_h=; }',
+    'agy_record_age() { agy_hage=; }',
+    'agy_record_host() { :; }',
+    'agy_spawn_keeper() { touch "$HOME/keeper_spawned"; }',
+    'agy_mark_log() { :; }',
+    'agy_token_via() { agy_tokvia=argv; }',
+    'agy_attached() { agy_emit STATUS orig_attached; }',
+    'agy_stop() { touch "$HOME/stopped_$1"; }',
+    'agy_start() { printf "STARTED|bin=%s|mode=%s|prefer=%s|tokvia=%s\\n" "$agy_bin" "${hakimi_darwin_mode:-}" "${hakimi_darwin_prefer_hub:-}" "$agy_tokvia" > "$HOME/started.txt"; agy_token_via; printf "TOKVIA=%s\\n" "$agy_tokvia" >> "$HOME/started.txt"; agy_json="{\\"pid\\":$$,\\"httpsPort\\":54443,\\"httpPort\\":54444,\\"lspPort\\":0,\\"lsVersion\\":\\"2.38.0\\",\\"csrfToken\\":\\"tok-new-1234\\"}"; agy_dpid=$$; agy_uiboot=1; }',
+    'agy_attach_or_start() { agy_start; }',
+    'agy_stream() { return 2; }',
+    'agy_run() {',
+    '  agy_emit STATUS checking',
+    '  agy_probe',
+    '  agy_paths',
+    '  agy_check_paths',
+    '  if [ -z "$agy_rep_pid" ] && agy_read_disc && agy_is_ls_pid "$agy_dpid"; then',
+    '    agy_attached',
+    '  else',
+    '    mkdir -p "$agy_root/bin" "$agy_datadir"',
+    '    agy_attach_or_start',
+    '  fi',
+    '  agy_emit FEATURES "${agy_uiboot:+ui-bootstrap}"',
+    '  agy_emit READY "$agy_json"',
+    '  printf "MODE=%s|HUB=%s\\n" "${hakimi_darwin_mode:-}" "${hakimi_darwin_hub_disc:-}" > "$HOME/result.txt"',
+    '}',
+    'agy_main() { agy_run; }',
+    'agy_main; exit $?',
+    '',
+  ].join('\n');
+
+  const decorated = sshMod.decorateBootstrapScript(fakeFullBootstrap);
+  assert.ok(decorated.includes('hakimi_darwin_read_hub_disc()'));
+  assert.ok(decorated.includes('hakimi_orig_agy_probe() {'));
+  assert.equal(sshMod.decorateBootstrapScript(decorated), decorated, 'Darwin decoration must be idempotent');
+
+  const shSyntax = spawnSync('/bin/sh', ['-n'], { input: decorated, encoding: 'utf8' });
+  assert.equal(shSyntax.status, 0, `Darwin decorated script sh -n failed: ${shSyntax.stderr}`);
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-darwin-ssh-'));
+  let fakeHubProc = null;
+  try {
+    const homeDir = path.join(tmp, 'home');
+    const daemonDir = path.join(homeDir, '.gemini', 'antigravity', 'daemon');
+    fs.mkdirSync(daemonDir, { recursive: true });
+
+    // Create a fake Mach-O 64-bit LE executable carrying ANTIGRAVITY_SERVER_CSRF_TOKEN marker
+    const fakeLsBin = path.join(tmp, 'language_server');
+    const machoHeader = Buffer.from([0xcf, 0xfa, 0xed, 0xfe]);
+    const markerPayload = Buffer.from('\0ANTIGRAVITY_SERVER_CSRF_TOKEN\0', 'utf8');
+    fs.writeFileSync(fakeLsBin, Buffer.concat([machoHeader, markerPayload]));
+    fs.chmodSync(fakeLsBin, 0o755);
+
+    // Also create a fake non-Mach-O ELF file to verify Mach-O validation rejects it
+    const fakeElfBin = path.join(tmp, 'not_macho');
+    fs.writeFileSync(fakeElfBin, Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]));
+    fs.chmodSync(fakeElfBin, 0o755);
+
+    // Spawn a harmless background sleep process via symlinked argv0 containing "language_server"
+    const binDir = path.join(tmp, 'fake-app');
+    fs.mkdirSync(binDir, { recursive: true });
+    const fakeRunner = path.join(binDir, 'language_server');
+    fs.writeFileSync(fakeRunner, '#!/bin/sh\nsleep 30\n');
+    fs.chmodSync(fakeRunner, 0o755);
+
+    const { spawn } = require('child_process');
+    fakeHubProc = spawn(
+      fakeRunner,
+      ['--standalone', '--subclient_type', 'hub', '--app_data_dir', 'antigravity'],
+      { stdio: 'ignore' }
+    );
+    const livePid = fakeHubProc.pid;
+
+    // Stale dead hub + stale reused PID (current test process PID does not have language_server args)
+    fs.writeFileSync(
+      path.join(daemonDir, 'hub_50001.json'),
+      JSON.stringify({ pid: 999999, httpsPort: 50000, httpPort: 50001, lsVersion: '2.34.0', csrfToken: 'stale-dead' })
+    );
+    fs.writeFileSync(
+      path.join(daemonDir, 'hub_50002.json'),
+      JSON.stringify({ pid: process.pid, httpsPort: 50003, httpPort: 50002, lsVersion: '2.35.0', csrfToken: 'stale-reused' })
+    );
+    // Live desktop hub WITHOUT lspPort (exact shape of real macOS desktop hub_*.json)
+    const liveHubPath = path.join(daemonDir, 'hub_52488.json');
+    fs.writeFileSync(
+      liveHubPath,
+      JSON.stringify({ pid: livePid, httpsPort: 52487, httpPort: 52488, lsVersion: '2.38.0', csrfToken: 'live-hub-tok' })
+    );
+
+    // 1. Priority attach to live desktop hub
+    const rAttach = spawnSync('/bin/sh', ['-s'], {
+      input: decorated,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: homeDir,
+        HAKIMI_TEST_SKIP_HEALTHZ: '1',
+        HAKIMI_DARWIN_LS_CANDIDATES: `${fakeElfBin}:${fakeLsBin}`,
+      },
+    });
+    assert.equal(rAttach.status, 0, `Darwin desktop attach failed: stderr=${rAttach.stderr} stdout=${rAttach.stdout}`);
+    assert.match(rAttach.stdout, /TESTMARK0123456789abcdef STATUS attached/);
+    assert.match(rAttach.stdout, /TESTMARK0123456789abcdef FEATURES ui-bootstrap/);
+    const readyLine = rAttach.stdout.split('\n').find((l) => l.includes(' READY '));
+    assert.ok(readyLine, 'should emit READY line');
+    const readyJson = JSON.parse(readyLine.split(' READY ')[1]);
+    assert.equal(readyJson.pid, livePid);
+    assert.equal(readyJson.httpsPort, 52487);
+    assert.equal(readyJson.httpPort, 52488);
+    assert.equal(readyJson.lspPort, 0, 'missing lspPort from desktop hub_*.json must be normalized to 0');
+    assert.equal(readyJson.lsVersion, '2.38.0');
+    assert.equal(fs.existsSync(path.join(homeDir, 'keeper_spawned')), false, 'must not spawn Linux /proc keeper on Darwin');
+    assert.match(fs.readFileSync(path.join(homeDir, 'result.txt'), 'utf8'), /MODE=desktop\|HUB=.*hub_52488\.json/);
+
+    // 2. Replace protection: must NEVER kill live macOS desktop hub when agy_rep_pid matches it
+    const rReplace = spawnSync('/bin/sh', ['-s'], {
+      input: decorated,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: homeDir,
+        HAKIMI_TEST_SKIP_HEALTHZ: '1',
+        HAKIMI_DARWIN_LS_CANDIDATES: fakeLsBin,
+        TEST_REP_PID: String(livePid),
+        TEST_REP_VER: '2.38.0',
+      },
+    });
+    assert.equal(rReplace.status, 42, 'replacing live macOS desktop hub must fail safely');
+    assert.match(rReplace.stdout, /ERROR code=LS_START_FAILED .*cannot remotely replace running macOS desktop app server/);
+    assert.equal(fs.existsSync(path.join(homeDir, `stopped_${livePid}`)), false, 'desktop hub must NEVER be stopped');
+
+    // 3. Swap protection: remote account swap must refuse while live macOS desktop hub is running
+    const secretB64 = Buffer.from(JSON.stringify({ token: { refresh_token: 'rt-darwin-guard' } }), 'utf8').toString('base64');
+    const swapStaged = sshMod.stagePendingRemoteAccountSwap({
+      hostId: 'darwin-host-1',
+      label: 'company-mac',
+      tokenJsonB64: secretB64,
+      tokenFingerprint: 'aabbccdd1122',
+    });
+    const decoratedSwap = sshMod.decorateBootstrapScript(fakeFullBootstrap, {
+      displace: { kind: 'replace', server: { version: '2.38.0', pid: livePid }, hakimiSwapId: swapStaged.swapId },
+    });
+    const rSwapBlocked = spawnSync('/bin/sh', ['-s'], {
+      input: decoratedSwap,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: homeDir,
+        HAKIMI_TEST_SKIP_HEALTHZ: '1',
+        HAKIMI_DARWIN_LS_CANDIDATES: fakeLsBin,
+        TEST_REP_PID: String(livePid),
+        TEST_REP_VER: '2.38.0',
+      },
+    });
+    assert.equal(rSwapBlocked.status, 42);
+    assert.match(rSwapBlocked.stdout, new RegExp(`HAKIMI_REMOTE_DARWIN_DESKTOP_NO_SWAP:${livePid}`));
+    assert.equal(fs.existsSync(path.join(homeDir, `stopped_${livePid}`)), false);
+
+    const parsedErr = sshMod.parseRemoteAccountSwitchError(
+      new Error(`UNKNOWN: HAKIMI_REMOTE_DARWIN_DESKTOP_NO_SWAP:${livePid}`)
+    );
+    assert.equal(parsedErr.code, 'REMOTE_DARWIN_DESKTOP_NO_SWAP');
+    assert.equal(parsedErr.recoverableReattach, true);
+    assert.match(parsedErr.message, /桌面版 哈基米\.app/);
+
+    // 4. Headless Mach-O fallback when no live desktop hub is running
+    fakeHubProc.kill('SIGKILL');
+    fakeHubProc = null;
+    fs.rmSync(liveHubPath, { force: true });
+
+    const rFallback = spawnSync('/bin/sh', ['-s'], {
+      input: decorated,
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH || '/usr/bin:/bin',
+        HOME: homeDir,
+        HAKIMI_TEST_SKIP_HEALTHZ: '1',
+        HAKIMI_DARWIN_LS_CANDIDATES: `${fakeElfBin}:${fakeLsBin}`,
+      },
+    });
+    assert.equal(rFallback.status, 0, `Darwin headless fallback failed: stderr=${rFallback.stderr} stdout=${rFallback.stdout}`);
+    const startedTxt = fs.readFileSync(path.join(homeDir, 'started.txt'), 'utf8');
+    assert.match(startedTxt, new RegExp(`STARTED\\|bin=${fakeLsBin.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\|mode=ssh\\|prefer=0`));
+    assert.match(startedTxt, /TOKVIA=env/);
+  } finally {
+    if (fakeHubProc) {
+      try { fakeHubProc.kill('SIGKILL'); } catch {}
+    }
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
