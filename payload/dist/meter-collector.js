@@ -454,11 +454,11 @@ function hasSpeedMetrics(rec) {
 
 function getCallSortTimestamp(rec) {
   if (!rec) return 0;
-  if (Number.isFinite(Number(rec.timestamp)) && Number(rec.timestamp) > 0) return Number(rec.timestamp);
   if (rec.created_at) {
     const t = Date.parse(rec.created_at);
     if (Number.isFinite(t) && t > 0) return t;
   }
+  if (Number.isFinite(Number(rec.timestamp)) && Number(rec.timestamp) > 0) return Number(rec.timestamp);
   if (rec.date) {
     const t = Date.parse(rec.date);
     if (Number.isFinite(t) && t > 0) return t;
@@ -555,11 +555,22 @@ function recordModelCalls(newCalls = [], options = {}) {
     if (!isStaleRollback && (stateProgressed || usageProgressed || speedProgressed || modelExactProgressed || accountEmailProgressed)) {
       const preservedEmail = existing.accountEmail || (existing.remoteHostId ? undefined : (incomingEmail || undefined));
       const preservedRemote = existing.remoteHostId || callRemoteHostId;
+      const existingCreatedMs = existing.created_at ? Date.parse(existing.created_at) : NaN;
+      const existingTs = Number.isFinite(Number(existing.timestamp)) && Number(existing.timestamp) > 0 ? Number(existing.timestamp) : null;
+      const incomingCreatedMs = call.created_at ? Date.parse(call.created_at) : NaN;
+      const incomingTs = Number.isFinite(Number(call.timestamp)) && Number(call.timestamp) > 0 ? Number(call.timestamp) : null;
+      const preservedTimestamp =
+        (Number.isFinite(existingCreatedMs) && existingCreatedMs > 0 ? existingCreatedMs : null) ||
+        existingTs ||
+        (Number.isFinite(incomingCreatedMs) && incomingCreatedMs > 0 ? incomingCreatedMs : null) ||
+        incomingTs ||
+        undefined;
       const mergedRec = {
         ...existing,
         ...call,
         created_at: existing.created_at || call.created_at,
         date: existing.date || call.date,
+        timestamp: preservedTimestamp,
         updatedAt: Date.now()
       };
       if (preservedEmail) mergedRec.accountEmail = preservedEmail;
@@ -1400,10 +1411,12 @@ async function collectTokenHistoryAsync(options = {}) {
           if (tot > 0 && dateKey) {
             const eventId = event.callId || event.responseId || event.chatModel?.usage?.responseId || `${job.path}#${event.step_index ?? i}`;
             const modelKey = normalizeModelId(model);
+            const brainConvMatch = String(job.path || '').match(/[\\/]brain[\\/]([^\\/]+)[\\/]/);
+            const transcriptCascadeId = event.cascadeId || (brainConvMatch && brainConvMatch[1]) || path.basename(job.path, '.jsonl');
             const reqObj = {
               callId: eventId,
               source: job.source,
-              cascadeId: event.cascadeId || path.basename(job.path, '.jsonl'),
+              cascadeId: transcriptCascadeId,
               model,
               modelKey,
               inputTokens: inp,

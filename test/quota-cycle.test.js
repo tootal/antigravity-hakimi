@@ -11,6 +11,7 @@ const {
   DEFAULT_QUOTA_SHARE_WEIGHTS,
   pickPrimaryCycleBucket,
   computeWeightedTokens,
+  deduplicateCycleCalls,
   loadQuotaCycleStore,
   saveQuotaCycleStore,
   reconcileAccountQuotaCycles,
@@ -22,6 +23,7 @@ const {
 
 const {
   recordModelCalls,
+  loadPricingLedger,
   collectTokenHistoryAsync,
   saveQuotaCycleConfig,
   resetQuotaCycleManual,
@@ -864,4 +866,393 @@ test('renderer displays quota cycle card, bottom-left local share alert, report 
   assert.equal(api.getModelQuotaStateForTest().localShareVisible, false);
 
   api.dispose();
+});
+
+test('mid-cycle initial observation aligns calibration numerator with post-anchor drop', () => {
+  const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+  const email = 'midcycle@example.com';
+  const resetIso = '2026-12-08T06:00:00Z';
+  const cycleStartInferred = Date.parse('2026-12-01T06:00:00Z');
+  const tInit = Date.parse('2026-12-03T09:00:00Z');
+  const tLater = Date.parse('2026-12-04T06:00:00Z');
+
+  // Pre-anchor calls (before first observation when quota was already at 0.896)
+  const calls = [
+    {
+      callId: 'pre_anchor_1',
+      accountEmail: email,
+      model: 'Gemini 4 Neon (XHigh)',
+      inputTokens: 200_000_000,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      created_at: '2026-12-02T10:00:00Z',
+      timestamp: Date.parse('2026-12-02T10:00:00Z'),
+    },
+  ];
+
+  // Initial observation mid-cycle: startedAt backdated to 12-01, anchorAt pinned to tInit (12-03)
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.896, resetTime: resetIso }] },
+  ], { now: tInit, calls });
+
+  const persisted = store.accounts[email].groups['gemini-models'];
+  assert.equal(persisted.startedAt, cycleStartInferred);
+  assert.equal(persisted.anchorAt, tInit);
+
+  // Teammate drops quota 0.896 -> 0.866 with zero post-anchor local calls -> must NOT offer calibration
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.866, resetTime: resetIso }] },
+  ], { now: tInit + 3600_000, calls });
+
+  let sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.866, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: tInit + 3600_000,
+  });
+  assert.equal(sum.groups[0].weightedTokens, 200_000_000);
+  assert.equal(sum.groups[0].canCalibrate, false);
+  assert.equal(sum.groups[0].suggestedReferenceWeightedTokens, null);
+
+  // Now local user runs 20M weighted tokens after anchorAt and quota drops 0.866 -> 0.846 (observedAccountDrop = 0.05)
+  calls.push({
+    callId: 'post_anchor_1',
+    accountEmail: email,
+    model: 'Gemini 4 Neon (XHigh)',
+    inputTokens: 20_000_000,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    created_at: '2026-12-04T05:00:00Z',
+    timestamp: Date.parse('2026-12-04T05:00:00Z'),
+  });
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.846, resetTime: resetIso }] },
+  ], { now: tLater, calls });
+
+  sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.846, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: tLater,
+  });
+  assert.equal(sum.groups[0].weightedTokens, 220_000_000);
+  assert.equal(sum.groups[0].canCalibrate, true);
+  // Post-anchor tokens 20M / observedAccountDrop 0.05 = 400M (never 220M / 0.05 = 4.4B)
+  assert.equal(sum.groups[0].suggestedReferenceWeightedTokens, 400_000_000);
+
+  // Legacy store without explicit anchorAt recovers anchor time from cycleId
+  delete store.accounts[email].groups['gemini-models'].anchorAt;
+  const legacySum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.846, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: tLater,
+  });
+  assert.equal(legacySum.groups[0].suggestedReferenceWeightedTokens, 400_000_000);
+});
+
+test('recordModelCalls preserves original timestamp on merge and quota cycle prefers created_at', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-ts-preserve-'));
+  try {
+    const email = 'ts-user@example.com';
+    const oldIso = '2026-11-30T04:20:52.934Z';
+    const oldMs = Date.parse(oldIso);
+    const nowIso = '2026-12-07T03:42:47.959Z';
+    const nowMs = Date.parse(nowIso);
+
+    // 1. Original historical call written without accountEmail
+    recordModelCalls([
+      {
+        callId: 'resp_hist_1',
+        source: 'desktop',
+        cascadeId: 'conv-old',
+        model: 'Gemini 4 Neon (XHigh)',
+        inputTokens: 100_000,
+        outputTokens: 5_000,
+        cacheReadTokens: 0,
+        status: 'final',
+        date: '2026-11-30',
+        created_at: oldIso,
+        timestamp: oldMs,
+      },
+    ], { agDir: tmpDir });
+
+    // 2. Reopening the old conversation reports the same callId with Date.now() and newly known accountEmail
+    recordModelCalls([
+      {
+        callId: 'resp_hist_1',
+        source: 'desktop',
+        cascadeId: 'conv-old',
+        model: 'Gemini 4 Neon (XHigh)',
+        modelExactId: 'model_placeholder_m535',
+        inputTokens: 100_000,
+        outputTokens: 5_000,
+        cacheReadTokens: 0,
+        status: 'final',
+        date: '2026-12-07',
+        created_at: nowIso,
+        timestamp: nowMs,
+      },
+    ], { agDir: tmpDir, accountEmail: email });
+
+    const ledger = loadPricingLedger(tmpDir);
+    const saved = ledger.calls.resp_hist_1;
+    assert.equal(saved.created_at, oldIso);
+    assert.equal(saved.date, '2026-11-30');
+    assert.equal(saved.timestamp, oldMs);
+    assert.equal(saved.accountEmail, email);
+
+    // 3. Even if an older ledger record already had a corrupted future timestamp, created_at excludes it from current cycle
+    const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+    const curStart = Date.parse('2026-12-05T22:00:00Z');
+    const resetIso = '2026-12-13T03:00:00Z';
+    reconcileAccountQuotaCycles(store, email, [
+      { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+    ], { now: curStart });
+
+    const sum = buildQuotaCycleSummary({
+      accountEmail: email,
+      quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.95, resetTime: resetIso }] }],
+      calls: [
+        {
+          callId: 'corrupted_legacy_1',
+          accountEmail: email,
+          model: 'Gemini 4 Neon (XHigh)',
+          inputTokens: 5_000_000,
+          outputTokens: 1_000_000,
+          cacheReadTokens: 0,
+          created_at: oldIso,
+          timestamp: nowMs,
+        },
+      ],
+      store,
+      now: nowMs,
+    });
+    assert.equal(sum.groups[0].callsCount, 0);
+    assert.equal(sum.groups[0].weightedTokens, 0);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('deduplicateCycleCalls pairs desktop live and transcript records 1-to-1 and preserves true timestamps', async () => {
+  const email = 'dedup@example.com';
+  const convA = 'e543c4e4-babc-45c1-8d3e-89bf7f6d3aed';
+  const convOld = 'old-conv-1111-2222-3333-444444444444';
+  const curStart = Date.parse('2026-12-05T22:00:00Z');
+  const resetIso = '2026-12-13T03:00:00Z';
+
+  const calls = [
+    // Paired current-cycle call: live has responseId + display label + email, transcript has server time and legacy cascadeId='transcript'
+    {
+      callId: 'live_resp_1',
+      source: 'desktop',
+      cascadeId: convA,
+      accountEmail: email,
+      model: 'Gemini 4 Neon (XHigh)',
+      modelLabel: 'Gemini 4 Neon (XHigh)',
+      modelExactId: 'model_placeholder_m535',
+      inputTokens: 400_000,
+      outputTokens: 100_000,
+      cacheReadTokens: 1_000_000,
+      created_at: '2026-12-07T03:22:02.008Z',
+      timestamp: Date.parse('2026-12-07T03:22:02.008Z'),
+    },
+    {
+      callId: `/Users/demo/.gemini/antigravity/brain/${convA}/.system_generated/logs/transcript.jsonl#317`,
+      source: 'desktop',
+      cascadeId: 'transcript',
+      model: 'gemini-4-neon-xhigh',
+      inputTokens: 400_000,
+      outputTokens: 100_000,
+      cacheReadTokens: 1_000_000,
+      created_at: '2026-12-07T03:11:09Z',
+      timestamp: Date.parse('2026-12-07T03:11:09Z'),
+    },
+    // Unmatched subagent transcript call (no live counterpart) -> MUST be kept
+    {
+      callId: '/Users/demo/.gemini/antigravity/brain/subagent-uuid/.system_generated/logs/transcript.jsonl#1',
+      source: 'desktop',
+      cascadeId: 'transcript',
+      accountEmail: email,
+      model: 'gemini-4-neon-xhigh',
+      inputTokens: 200_000,
+      outputTokens: 50_000,
+      cacheReadTokens: 0,
+      created_at: '2026-12-07T04:00:00Z',
+      timestamp: Date.parse('2026-12-07T04:00:00Z'),
+    },
+    // Unmatched brand-new live call (not yet flushed to transcript) -> MUST be kept
+    {
+      callId: 'live_resp_unflushed',
+      source: 'desktop',
+      cascadeId: convA,
+      accountEmail: email,
+      model: 'Gemini 4 Neon (XHigh)',
+      inputTokens: 100_000,
+      outputTokens: 25_000,
+      cacheReadTokens: 0,
+      created_at: '2026-12-07T05:00:00Z',
+      timestamp: Date.parse('2026-12-07T05:00:00Z'),
+    },
+    // Old conversation opened for the first time today: live got today's timestamp, transcript has true old timestamp -> neither leaks into current cycle
+    {
+      callId: 'live_resp_reopened_old',
+      source: 'desktop',
+      cascadeId: convOld,
+      accountEmail: email,
+      model: 'Gemini 4 Neon (XHigh)',
+      inputTokens: 5_000_000,
+      outputTokens: 500_000,
+      cacheReadTokens: 0,
+      created_at: '2026-12-07T06:00:00Z',
+      timestamp: Date.parse('2026-12-07T06:00:00Z'),
+    },
+    {
+      callId: `/Users/demo/.gemini/antigravity/brain/${convOld}/.system_generated/logs/transcript.jsonl#2`,
+      source: 'desktop',
+      cascadeId: 'transcript',
+      accountEmail: email,
+      model: 'gemini-4-neon-xhigh',
+      inputTokens: 5_000_000,
+      outputTokens: 500_000,
+      cacheReadTokens: 0,
+      created_at: '2026-12-02T10:00:00Z',
+      timestamp: Date.parse('2026-12-02T10:00:00Z'),
+    },
+  ];
+
+  const deduped = deduplicateCycleCalls(calls);
+  assert.equal(deduped.length, 4);
+  const mergedCur = deduped.find((c) => c.callId.includes(`${convA}/.system_generated`));
+  assert.ok(mergedCur);
+  assert.equal(mergedCur.accountEmail, email);
+  assert.equal(mergedCur.modelLabel, 'Gemini 4 Neon (XHigh)');
+  assert.equal(mergedCur.created_at, '2026-12-07T03:11:09Z');
+
+  const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: curStart });
+
+  const sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.95, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: Date.parse('2026-12-07T06:30:00Z'),
+  });
+  // Expected: paired (400k + 400k + 100k = 900k) + subagent (200k + 200k = 400k) + unflushed (100k + 100k = 200k) = 1.5M across 3 calls
+  assert.equal(sum.groups[0].callsCount, 3);
+  assert.equal(sum.groups[0].weightedTokens, 1_500_000);
+
+  // Verify collector transcript scan extracts real conversation UUID into cascadeId
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-transcript-cid-'));
+  try {
+    const trLogDir = path.join(tmpDir, 'brain', convA, '.system_generated', 'logs');
+    fs.mkdirSync(trLogDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(trLogDir, 'transcript.jsonl'),
+      `${JSON.stringify({
+        step_index: 5,
+        created_at: '2026-12-07T03:11:09Z',
+        model: 'gemini-4-neon-xhigh',
+        input_tokens: 1200,
+        output_tokens: 300,
+        cache_read_tokens: 0,
+      })}\n`,
+      'utf8'
+    );
+    await collectTokenHistoryAsync({
+      agDir: tmpDir,
+      agCliDir: path.join(tmpDir, 'cli'),
+      force: true,
+      now: Date.parse('2026-12-07T06:00:00Z'),
+      userStatus: { userStatus: { email, userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' } } },
+      quotaSummary: { response: { groups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.95, resetTime: resetIso }] }] } },
+    });
+    const ledger = loadPricingLedger(tmpDir);
+    const rec = Object.values(ledger.calls || {})[0];
+    assert.ok(rec);
+    assert.equal(rec.cascadeId, convA);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('observedLocalDrop clamps on minor quota rebound and re-baselines inflated legacy settled watermark', () => {
+  const email = 'rebound@example.com';
+  const resetIso = '2026-12-13T03:00:00Z';
+  const t0 = Date.parse('2026-12-06T00:00:00Z');
+  const calls = [
+    {
+      callId: 'c1',
+      accountEmail: email,
+      model: 'Gemini 4 Neon (XHigh)',
+      inputTokens: 10_000_000,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      created_at: '2026-12-07T01:00:00Z',
+      timestamp: Date.parse('2026-12-07T01:00:00Z'),
+    },
+  ];
+
+  const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: t0, calls: [] });
+
+  // Local drop down to 0.949 (5.1%)
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.949, resetTime: resetIso }] },
+  ], { now: t0 + 3600_000, calls });
+  assert.equal(store.accounts[email].groups['gemini-models'].observedLocalDrop, 0.051);
+
+  // Minor backend rebound 0.949 -> 0.9513 (< 10% threshold, no reset): observedLocalDrop must clamp to 0.0487
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9513, resetTime: resetIso }] },
+  ], { now: t0 + 7200_000, calls });
+  assert.equal(store.accounts[email].groups['gemini-models'].observedLocalDrop, 0.0487);
+
+  // Summary also clamps even if persisted observedLocalDrop was un-clamped from an older version
+  store.accounts[email].groups['gemini-models'].observedLocalDrop = 0.051;
+  const clampedSum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9513, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: t0 + 7200_000,
+  });
+  assert.equal(clampedSum.groups[0].observedLocalDrop, 0.0487);
+  assert.equal(clampedSum.groups[0].localPct, 4.9);
+
+  // Legacy v1 store with inflated lastSettledWeightedTokens (pre-dedupe) must re-baseline so future local drops still count
+  delete store.accounts[email].groups['gemini-models'].accountingVersion;
+  store.accounts[email].groups['gemini-models'].lastSettledWeightedTokens = 85_000_000;
+  store.accounts[email].groups['gemini-models'].observedLocalDrop = 0.0487;
+
+  // Idle tick upgrades accountingVersion and lowers stale watermark to actual deduped 10M
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9513, resetTime: resetIso }] },
+  ], { now: t0 + 9000_000, calls });
+  assert.equal(store.accounts[email].groups['gemini-models'].lastSettledWeightedTokens, 10_000_000);
+
+  // Next real local call (+2M -> 12M) + drop 0.9513 -> 0.9413 (-1%) is properly attributed!
+  calls.push({
+    callId: 'c2',
+    accountEmail: email,
+    model: 'Gemini 4 Neon (XHigh)',
+    inputTokens: 2_000_000,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    created_at: '2026-12-07T03:00:00Z',
+    timestamp: Date.parse('2026-12-07T03:00:00Z'),
+  });
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9413, resetTime: resetIso }] },
+  ], { now: t0 + 10800_000, calls });
+  assert.equal(store.accounts[email].groups['gemini-models'].observedLocalDrop, 0.0587);
 });

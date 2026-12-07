@@ -9,6 +9,7 @@ const { findMatchedQuotaGroup, groupModelProduct, formatResetTimeZh } = require(
 
 const QUOTA_CYCLE_FILE_NAME = 'quota_cycles_v1.json';
 const QUOTA_CYCLE_SCHEMA_VERSION = '1.0.0';
+const QUOTA_CYCLE_ACCOUNTING_VERSION = 2;
 const RESET_TIME_SHIFT_TOLERANCE_MS = 10 * 60 * 1000;
 const REBOUND_FRACTION_THRESHOLD = 0.10;
 const FULL_REBOUND_MIN_PREV_FRACTION = 0.95;
@@ -17,6 +18,9 @@ const CALIBRATION_MIN_ACCOUNT_DROP = 0.02;
 const WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_PREVIOUS_CYCLES = 5;
+const TRANSCRIPT_CALL_ID_RE = /transcript\.jsonl#/i;
+const TRANSCRIPT_CONV_ID_RE = /[\\/]brain[\\/]([^\\/]+)[\\/]/;
+const LIVE_BEFORE_TRANSCRIPT_SKEW_MS = 5 * 60 * 1000;
 
 const DEFAULT_QUOTA_SHARE_WEIGHTS = Object.freeze({
   input: 1,
@@ -233,6 +237,150 @@ function archivePreviousCycle(prev, endedAtMs, nextReason) {
   return [archived, ...prevList].slice(0, MAX_PREVIOUS_CYCLES);
 }
 
+function isTranscriptCall(call) {
+  return Boolean(call && typeof call.callId === 'string' && TRANSCRIPT_CALL_ID_RE.test(call.callId));
+}
+
+function extractCallConversationId(call) {
+  if (!call || typeof call !== 'object') return '';
+  if (isTranscriptCall(call)) {
+    const m = String(call.callId).match(TRANSCRIPT_CONV_ID_RE);
+    if (m && m[1]) return m[1];
+  }
+  const raw = typeof call.cascadeId === 'string' ? call.cascadeId.trim() : '';
+  if (raw && raw.toLowerCase() !== 'transcript') return raw;
+  return '';
+}
+
+function resolveCycleAnchorAt(persisted, startedAt) {
+  if (!persisted || typeof persisted !== 'object') return startedAt;
+  const rawAnchor = Number(persisted.anchorAt);
+  if (Number.isFinite(rawAnchor) && rawAnchor > 0) {
+    return Math.max(startedAt, rawAnchor);
+  }
+  if (
+    isValidFraction(persisted.cycleStartRemainingFraction) &&
+    persisted.cycleStartRemainingFraction < FULL_REBOUND_TARGET_FRACTION &&
+    typeof persisted.cycleId === 'string'
+  ) {
+    const m = persisted.cycleId.match(/^cyc_(\d+)_/);
+    if (m) {
+      const createdMs = Number(m[1]);
+      if (Number.isFinite(createdMs) && createdMs > startedAt) {
+        return createdMs;
+      }
+    }
+  }
+  return startedAt;
+}
+
+/**
+ * Deduplicate local calls recorded by both desktop live polling (responseId) and
+ * background transcript.jsonl scanning (path#step_index). Keeps the transcript
+ * entry's true server-side timestamp while preserving richer metadata from the
+ * matched live entry.
+ */
+function deduplicateCycleCalls(calls) {
+  if (!Array.isArray(calls) || calls.length < 2) return Array.isArray(calls) ? calls : [];
+
+  const trBuckets = new Map();
+  const trEntriesByIndex = new Map();
+  for (let i = 0; i < calls.length; i++) {
+    const call = calls[i];
+    if (!call || typeof call !== 'object' || call.remoteHostId) continue;
+    if (!isTranscriptCall(call)) continue;
+    const convId = extractCallConversationId(call);
+    if (!convId) continue;
+    const inp = Math.max(0, Number(call.inputTokens ?? call.input_tokens ?? 0) || 0);
+    const out = Math.max(0, Number(call.outputTokens ?? call.output_tokens ?? 0) || 0);
+    const cache = Math.max(0, Number(call.cacheReadTokens ?? call.cacheTokens ?? call.cache_read_tokens ?? 0) || 0);
+    if (inp + out + cache <= 0) continue;
+    const srcKey = call.source === 'cli' ? 'cli' : 'desktop';
+    const sig = `${srcKey}|${convId}|${inp}|${out}|${cache}`;
+    const entry = {
+      index: i,
+      call,
+      convId,
+      ts: null,
+      email: normalizeEmailKey(call.accountEmail || call.email || ''),
+      matchedLive: null,
+    };
+    if (!trBuckets.has(sig)) trBuckets.set(sig, []);
+    trBuckets.get(sig).push(entry);
+    trEntriesByIndex.set(i, entry);
+  }
+
+  if (trBuckets.size === 0) return calls;
+
+  const droppedLiveIndices = new Set();
+  for (let i = 0; i < calls.length; i++) {
+    const call = calls[i];
+    if (!call || typeof call !== 'object' || call.remoteHostId) continue;
+    if (isTranscriptCall(call)) continue;
+    const convId = extractCallConversationId(call);
+    if (!convId) continue;
+    const inp = Math.max(0, Number(call.inputTokens ?? call.input_tokens ?? 0) || 0);
+    const out = Math.max(0, Number(call.outputTokens ?? call.output_tokens ?? 0) || 0);
+    const cache = Math.max(0, Number(call.cacheReadTokens ?? call.cacheTokens ?? call.cache_read_tokens ?? 0) || 0);
+    if (inp + out + cache <= 0) continue;
+    const srcKey = call.source === 'cli' ? 'cli' : 'desktop';
+    const list = trBuckets.get(`${srcKey}|${convId}|${inp}|${out}|${cache}`);
+    if (!list) continue;
+
+    const liveTs = getCallTimestampMs(call);
+    const liveEmail = normalizeEmailKey(call.accountEmail || call.email || '');
+    let best = null;
+    let bestAbs = Infinity;
+    for (const cand of list) {
+      if (cand.matchedLive) continue;
+      if (liveEmail && cand.email && liveEmail !== cand.email) continue;
+      if (cand.ts === null) cand.ts = getCallTimestampMs(cand.call);
+      if (liveTs > 0 && cand.ts > 0 && liveTs < cand.ts - LIVE_BEFORE_TRANSCRIPT_SKEW_MS) continue;
+      const absDiff = liveTs > 0 && cand.ts > 0 ? Math.abs(liveTs - cand.ts) : 0;
+      if (absDiff < bestAbs) {
+        bestAbs = absDiff;
+        best = cand;
+      }
+    }
+    if (best) {
+      best.matchedLive = call;
+      droppedLiveIndices.add(i);
+    }
+  }
+
+  if (droppedLiveIndices.size === 0) return calls;
+
+  const out = [];
+  for (let i = 0; i < calls.length; i++) {
+    if (droppedLiveIndices.has(i)) continue;
+    const trEntry = trEntriesByIndex.get(i);
+    if (trEntry && trEntry.matchedLive) {
+      const trCall = trEntry.call;
+      const liveCall = trEntry.matchedLive;
+      const merged = {
+        ...trCall,
+        cascadeId: trEntry.convId || liveCall.cascadeId || trCall.cascadeId,
+      };
+      if (!merged.accountEmail && !merged.email) {
+        const inheritedEmail = liveCall.accountEmail || liveCall.email;
+        if (inheritedEmail) merged.accountEmail = inheritedEmail;
+      }
+      if (!merged.model && liveCall.model) merged.model = liveCall.model;
+      if (!merged.modelKey && liveCall.modelKey) merged.modelKey = liveCall.modelKey;
+      if (!merged.modelLabel && liveCall.modelLabel) merged.modelLabel = liveCall.modelLabel;
+      if (!merged.modelExactId && liveCall.modelExactId) merged.modelExactId = liveCall.modelExactId;
+      if (!merged.effort && liveCall.effort) merged.effort = liveCall.effort;
+      if (!(Number(merged.thinkingTokens) > 0) && Number(liveCall.thinkingTokens) > 0) {
+        merged.thinkingTokens = liveCall.thinkingTokens;
+      }
+      out.push(merged);
+    } else {
+      out.push(calls[i]);
+    }
+  }
+  return out;
+}
+
 function sumGroupWeightedTokensForCycle(calls, email, groupKey, rawGroups, startedAt, allowUnassignedLegacy, weights) {
   if (!Array.isArray(calls) || !calls.length) return 0;
   let totalWeighted = 0;
@@ -290,6 +438,12 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
   }
   const weights = sanitizeWeights(accountEntry.config?.weights);
   const activeRawGroups = quotaGroups.filter((g) => Boolean(pickPrimaryCycleBucket(g)));
+  let cachedDedupedCalls = null;
+  const getDedupedCalls = () => {
+    if (!calls) return null;
+    if (!cachedDedupedCalls) cachedDedupedCalls = deduplicateCycleCalls(calls);
+    return cachedDedupedCalls;
+  };
 
   for (const group of quotaGroups) {
     if (!group || typeof group !== 'object') continue;
@@ -312,9 +466,10 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
         if (inferred <= now) startedAt = inferred;
       }
       const allowLegacy = !multiAccountDetected;
+      const anchorAt = startedAt < now && remainingFraction < FULL_REBOUND_TARGET_FRACTION ? now : startedAt;
       const initialSettled =
         calls && remainingFraction < FULL_REBOUND_TARGET_FRACTION
-          ? sumGroupWeightedTokensForCycle(calls, email, groupKey, activeRawGroups, startedAt, allowLegacy, weights)
+          ? sumGroupWeightedTokensForCycle(getDedupedCalls(), email, groupKey, activeRawGroups, startedAt, allowLegacy, weights)
           : 0;
       accountEntry.groups[groupKey] = {
         groupKey,
@@ -323,11 +478,13 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
         cycleId: generateCycleId(now),
         startedAt,
         startedAtIso: new Date(startedAt).toISOString(),
+        anchorAt,
         resetReason: 'initial',
         allowUnassignedLegacy: allowLegacy,
         cycleStartRemainingFraction: remainingFraction,
         observedLocalDrop: 0,
         lastSettledWeightedTokens: initialSettled,
+        accountingVersion: QUOTA_CYCLE_ACCOUNTING_VERSION,
         lastResetTime: resetTime,
         lastResetMs: resetMs,
         lastRemainingFraction: remainingFraction,
@@ -374,6 +531,11 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
     }
 
     if (resetReason) {
+      const anchorAt = nextStartedAt < now && remainingFraction < FULL_REBOUND_TARGET_FRACTION ? now : nextStartedAt;
+      const initialSettled =
+        calls && nextStartedAt < now && remainingFraction < FULL_REBOUND_TARGET_FRACTION
+          ? sumGroupWeightedTokensForCycle(getDedupedCalls(), email, groupKey, activeRawGroups, nextStartedAt, false, weights)
+          : 0;
       accountEntry.groups[groupKey] = {
         groupKey,
         displayName,
@@ -381,11 +543,13 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
         cycleId: generateCycleId(now),
         startedAt: nextStartedAt,
         startedAtIso: new Date(nextStartedAt).toISOString(),
+        anchorAt,
         resetReason,
         allowUnassignedLegacy: false,
         cycleStartRemainingFraction: remainingFraction,
         observedLocalDrop: 0,
-        lastSettledWeightedTokens: 0,
+        lastSettledWeightedTokens: initialSettled,
+        accountingVersion: QUOTA_CYCLE_ACCOUNTING_VERSION,
         lastResetTime: resetTime,
         lastResetMs: resetMs,
         lastRemainingFraction: remainingFraction,
@@ -400,8 +564,13 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
         prev.cycleStartRemainingFraction != null
           ? prev.cycleStartRemainingFraction
           : remainingFraction;
+      const maxPossible =
+        isValidFraction(nextStartFrac) && isValidFraction(remainingFraction)
+          ? Math.max(0, nextStartFrac - remainingFraction)
+          : null;
       let nextObservedLocalDrop = Math.max(0, Number(prev.observedLocalDrop) || 0);
       let nextSettledWeighted = Math.max(0, Number(prev.lastSettledWeightedTokens) || 0);
+      let nextAccountingVersion = Number(prev.accountingVersion) || 1;
 
       if (
         calls &&
@@ -410,7 +579,7 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
       ) {
         const drop = prev.lastRemainingFraction - remainingFraction;
         const currentWeighted = sumGroupWeightedTokensForCycle(
-          calls,
+          getDedupedCalls(),
           email,
           groupKey,
           activeRawGroups,
@@ -419,10 +588,31 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
           weights
         );
         if (currentWeighted > nextSettledWeighted) {
-          const maxPossible = Math.max(0, (isValidFraction(nextStartFrac) ? nextStartFrac : 1) - remainingFraction);
-          nextObservedLocalDrop = Number(Math.min(maxPossible, nextObservedLocalDrop + drop).toFixed(4));
+          const cap = maxPossible != null ? maxPossible : Math.max(0, 1 - remainingFraction);
+          nextObservedLocalDrop = Number(Math.min(cap, nextObservedLocalDrop + drop).toFixed(4));
+          nextSettledWeighted = currentWeighted;
+        } else if (currentWeighted < nextSettledWeighted) {
           nextSettledWeighted = currentWeighted;
         }
+        nextAccountingVersion = QUOTA_CYCLE_ACCOUNTING_VERSION;
+      } else if (calls && nextSettledWeighted > 0 && nextAccountingVersion !== QUOTA_CYCLE_ACCOUNTING_VERSION) {
+        const currentWeighted = sumGroupWeightedTokensForCycle(
+          getDedupedCalls(),
+          email,
+          groupKey,
+          activeRawGroups,
+          prev.startedAt || now,
+          Boolean(prev.allowUnassignedLegacy),
+          weights
+        );
+        if (currentWeighted < nextSettledWeighted) {
+          nextSettledWeighted = currentWeighted;
+        }
+        nextAccountingVersion = QUOTA_CYCLE_ACCOUNTING_VERSION;
+      }
+
+      if (maxPossible != null && nextObservedLocalDrop > maxPossible) {
+        nextObservedLocalDrop = Number(maxPossible.toFixed(4));
       }
 
       const anchorChanged =
@@ -433,7 +623,8 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
         prev.lastRemainingFraction !== remainingFraction ||
         prev.cycleStartRemainingFraction !== nextStartFrac ||
         (Number(prev.observedLocalDrop) || 0) !== nextObservedLocalDrop ||
-        (Number(prev.lastSettledWeightedTokens) || 0) !== nextSettledWeighted;
+        (Number(prev.lastSettledWeightedTokens) || 0) !== nextSettledWeighted ||
+        (Number(prev.accountingVersion) || 1) !== nextAccountingVersion;
 
       if (anchorChanged) {
         accountEntry.groups[groupKey] = {
@@ -443,6 +634,7 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
           cycleStartRemainingFraction: nextStartFrac,
           observedLocalDrop: nextObservedLocalDrop,
           lastSettledWeightedTokens: nextSettledWeighted,
+          accountingVersion: nextAccountingVersion,
           lastResetTime: resetTime,
           lastResetMs: resetMs,
           lastRemainingFraction: remainingFraction,
@@ -458,12 +650,12 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
 
 function getCallTimestampMs(call) {
   if (!call || typeof call !== 'object') return 0;
-  if (Number.isFinite(Number(call.timestamp)) && Number(call.timestamp) > 0) {
-    return Number(call.timestamp);
-  }
   if (call.created_at) {
     const ms = Date.parse(call.created_at);
     if (Number.isFinite(ms) && ms > 0) return ms;
+  }
+  if (Number.isFinite(Number(call.timestamp)) && Number(call.timestamp) > 0) {
+    return Number(call.timestamp);
   }
   if (call.date) {
     const ms = Date.parse(call.date);
@@ -558,6 +750,7 @@ function buildQuotaCycleSummary(options = {}) {
   for (const info of orderedLiveGroups) {
     const persisted = accountEntry.groups?.[info.groupKey] || null;
     const startedAt = persisted?.startedAt || now;
+    const anchorAt = resolveCycleAnchorAt(persisted, startedAt);
     const groupCfg = config.groups?.[info.groupKey] || {
       referenceWeightedTokens: null,
       warnThresholdPct: DEFAULT_WARN_THRESHOLD_PCT,
@@ -566,6 +759,7 @@ function buildQuotaCycleSummary(options = {}) {
       info,
       persisted,
       startedAt,
+      anchorAt,
       groupCfg,
       inputTokens: 0,
       outputTokens: 0,
@@ -573,6 +767,7 @@ function buildQuotaCycleSummary(options = {}) {
       cacheReadTokens: 0,
       totalTokens: 0,
       weightedTokens: 0,
+      calibrationWeightedTokens: 0,
       callsCount: 0,
       bySource: {
         desktop: { weightedTokens: 0, totalTokens: 0, callsCount: 0 },
@@ -583,8 +778,9 @@ function buildQuotaCycleSummary(options = {}) {
   }
 
   const matchGroupsList = orderedLiveGroups.map((g) => g.rawGroup);
+  const dedupedCalls = deduplicateCycleCalls(calls);
 
-  for (const call of calls) {
+  for (const call of dedupedCalls) {
     if (!call || typeof call !== 'object') continue;
     if (call.remoteHostId) continue;
     const ts = getCallTimestampMs(call);
@@ -629,6 +825,9 @@ function buildQuotaCycleSummary(options = {}) {
     acc.cacheReadTokens += cache;
     acc.totalTokens += tot;
     acc.weightedTokens += wTok;
+    if (ts >= acc.anchorAt) {
+      acc.calibrationWeightedTokens += wTok;
+    }
     acc.callsCount += 1;
 
     const srcKey = call.source === 'cli' ? 'cli' : 'desktop';
@@ -681,12 +880,12 @@ function buildQuotaCycleSummary(options = {}) {
         ? Number(Math.max(0, startFrac - remainingFraction).toFixed(4))
         : null;
     const canCalibrate = Boolean(
-      acc.weightedTokens > 0 &&
+      acc.calibrationWeightedTokens > 0 &&
       observedAccountDrop != null &&
       observedAccountDrop >= CALIBRATION_MIN_ACCOUNT_DROP
     );
     const suggestedReferenceWeightedTokens = canCalibrate
-      ? Math.round(acc.weightedTokens / observedAccountDrop)
+      ? Math.round(acc.calibrationWeightedTokens / observedAccountDrop)
       : null;
 
     const refTokens = acc.groupCfg.referenceWeightedTokens;
@@ -695,7 +894,11 @@ function buildQuotaCycleSummary(options = {}) {
       refTokens && refTokens > 0
         ? Number(((acc.weightedTokens / refTokens) * 100).toFixed(1))
         : null;
-    const observedLocalDrop = Math.max(0, Number(acc.persisted?.observedLocalDrop) || 0);
+    const rawObservedLocalDrop = Math.max(0, Number(acc.persisted?.observedLocalDrop) || 0);
+    const observedLocalDrop =
+      observedAccountDrop != null
+        ? Number(Math.min(rawObservedLocalDrop, observedAccountDrop).toFixed(4))
+        : rawObservedLocalDrop;
     const observedLocalPct = Number((observedLocalDrop * 100).toFixed(1));
     const pctSource = estimatedPct != null ? 'calibrated' : 'observed';
     const localPct = estimatedPct != null ? estimatedPct : observedLocalPct;
@@ -892,9 +1095,11 @@ function manualResetAccountQuotaCycle(store, accountEmail, options = {}) {
         cycleId: generateCycleId(now),
         startedAt: now,
         startedAtIso: new Date(now).toISOString(),
+        anchorAt: now,
         resetReason: 'initial',
         allowUnassignedLegacy: false,
         cycleStartRemainingFraction: picked.bucket.remainingFraction,
+        accountingVersion: QUOTA_CYCLE_ACCOUNTING_VERSION,
         lastResetTime: picked.bucket.resetTime || null,
         lastResetMs: parseIsoMs(picked.bucket.resetTime),
         lastRemainingFraction: picked.bucket.remainingFraction,
@@ -932,11 +1137,13 @@ function manualResetAccountQuotaCycle(store, accountEmail, options = {}) {
       cycleId: generateCycleId(now),
       startedAt: now,
       startedAtIso: new Date(now).toISOString(),
+      anchorAt: now,
       resetReason: 'manual_reset',
       allowUnassignedLegacy: false,
       cycleStartRemainingFraction: isValidFraction(curFrac) ? curFrac : null,
       observedLocalDrop: 0,
       lastSettledWeightedTokens: 0,
+      accountingVersion: QUOTA_CYCLE_ACCOUNTING_VERSION,
       lastResetTime: curResetTime,
       lastResetMs: curResetMs,
       lastRemainingFraction: isValidFraction(curFrac) ? curFrac : null,
@@ -966,6 +1173,7 @@ module.exports = {
   sanitizeWeights,
   sanitizeAccountConfig,
   computeWeightedTokens,
+  deduplicateCycleCalls,
   loadQuotaCycleStore,
   saveQuotaCycleStore,
   reconcileAccountQuotaCycles,
