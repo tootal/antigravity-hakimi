@@ -857,6 +857,26 @@ async function ensureMeterInjected(win, options = {}) {
 
 exports.ensureMeterInjected = ensureMeterInjected;
 
+function shouldConfigureWindowProxySession(win, wc, deps = {}) {
+  const ses = wc?.session;
+  if (!ses || typeof ses.setProxy !== 'function') return false;
+  const getRemote = typeof deps.getRemoteBackendForWindow === 'function'
+    ? deps.getRemoteBackendForWindow
+    : getRemoteBackendForWindow;
+  if (getRemote(win)) return false;
+  let defaultSession = deps.defaultSession;
+  if (defaultSession === undefined) {
+    try {
+      defaultSession = require('electron')?.session?.defaultSession ?? null;
+    } catch {
+      defaultSession = null;
+    }
+  }
+  // 仅对本机 defaultSession 生效：Remote SSH 窗口使用独立 partition，
+  // 且 browser-window-created 早于 registerRemoteWindow 触发，避免覆盖其 SOCKS5 隧道代理。
+  return Boolean(defaultSession && ses === defaultSession);
+}
+
 exports.installContextMeter = function (win) {
   registerIpcOnce();
   if (!win || win.isDestroyed?.()) return;
@@ -944,7 +964,7 @@ exports.installContextMeter = function (win) {
   const bindToWc = (wc) => {
     if (!wc || boundWebContents.has(wc)) return;
     boundWebContents.add(wc);
-    if (!getRemoteBackendForWindow(win) && wc.session) {
+    if (shouldConfigureWindowProxySession(win, wc)) {
       Promise.resolve(require('./hakimi-network').configureProxySession(wc.session)).catch(() => {});
     }
     wc.on('did-finish-load', () => {
@@ -1779,6 +1799,7 @@ exports.handleQuotaCycleCalibrate = handleQuotaCycleCalibrate;
 exports.setAppQuitting = setAppQuitting;
 exports.getAppQuitting = getAppQuitting;
 exports.shouldInterceptWindowClose = shouldInterceptWindowClose;
+exports.shouldConfigureWindowProxySession = shouldConfigureWindowProxySession;
 exports.isHostRunInBackgroundEnabled = isHostRunInBackgroundEnabled;
 exports.getWindowWebContents = getWindowWebContents;
 exports.getMeterSource = getMeterSource;

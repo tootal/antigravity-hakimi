@@ -279,3 +279,48 @@ test('settings card degrades gracefully when host bridge lacks networkSettings A
   assert.equal(elements['network-settings-badge'].textContent, 'mod.readFail');
   assert.equal(elements['network-result'].textContent, 'msg.noHostBridge');
 });
+
+test('window proxy configuration only targets local defaultSession and never overwrites SSH partition sessions', () => {
+  const { shouldConfigureWindowProxySession } = require('../payload/dist/meter-main');
+  const defaultSession = { setProxy: async () => {} };
+  const sshPartitionSession = { setProxy: async () => {} };
+  const localWin = { id: 1 };
+  const sshWin = { id: 2 };
+
+  // Local window on defaultSession receives proxy configuration
+  assert.equal(
+    shouldConfigureWindowProxySession(localWin, { session: defaultSession }, {
+      defaultSession,
+      getRemoteBackendForWindow: () => null
+    }),
+    true
+  );
+
+  // Remote SSH window before registerRemoteWindow runs: getRemoteBackendForWindow is still null,
+  // but its isolated partition session differs from defaultSession and must not be overwritten.
+  assert.equal(
+    shouldConfigureWindowProxySession(sshWin, { session: sshPartitionSession }, {
+      defaultSession,
+      getRemoteBackendForWindow: () => null
+    }),
+    false
+  );
+
+  // Registered Remote SSH window is always skipped
+  assert.equal(
+    shouldConfigureWindowProxySession(sshWin, { session: defaultSession }, {
+      defaultSession,
+      getRemoteBackendForWindow: () => ({ kind: 'ssh', hostId: 'devbox' })
+    }),
+    false
+  );
+
+  // Missing defaultSession fails closed without touching unknown sessions
+  assert.equal(
+    shouldConfigureWindowProxySession(localWin, { session: sshPartitionSession }, {
+      defaultSession: null,
+      getRemoteBackendForWindow: () => null
+    }),
+    false
+  );
+});
