@@ -1620,6 +1620,9 @@
     .hakimi-upgrade-diag-body{font-size:10px;line-height:1.45;color:var(--ag-text-secondary);white-space:pre-wrap;word-break:break-word;user-select:text;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
 
     .acc-settings-list{display:flex;flex-direction:column;gap:4px;margin:0}
+    .acc-settings-agy-toggle{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;line-height:1.35;color:var(--ag-text-primary);cursor:pointer;user-select:none}
+    .acc-settings-agy-toggle[hidden]{display:none!important}
+    .acc-settings-agy-toggle input[type="checkbox"]{margin:0;cursor:pointer;flex-shrink:0}
     .acc-settings-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 7px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard)}
     .acc-settings-row-info{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
     .acc-settings-row-info strong{font-size:11px;color:var(--ag-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

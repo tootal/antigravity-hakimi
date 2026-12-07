@@ -726,15 +726,35 @@
         'zh-TW': '尚未儲存任何帳號快照。點擊上方「儲存目前」備份目前登入態，再點「+ 新增帳號」即可在多號間一鍵冷切。',
         en: 'No snapshots saved yet. Click "Save current" to back up this session, then "+ Add account" to enable cold switching.'
       },
+      'accounts.agyAutoToggle': {
+        'zh-CN': '切号时自动挂起守护进程并重拉后台 agy',
+        'zh-TW': '切號時自動掛起守護行程並重拉背景 agy',
+        en: 'Auto-pause daemons & restart background agy on switch'
+      },
+      'accounts.agyAutoReadyBanner': {
+        'zh-CN': '检测到后台 agy 运行中（PID：{pids}）。已开启自动接管：冷切换时会自动挂起守护进程、结束旧 agy，换完凭据后恢复守护进程以新号重拉（终端手开的 agy 会安全退出）。',
+        'zh-TW': '偵測到背景 agy 執行中（PID：{pids}）。已開啟自動接管：冷切換時會自動掛起守護行程、結束舊 agy，換完憑證後恢復守護行程以新號重拉（終端手開的 agy 會安全結束）。',
+        en: 'Background agy detected (PID: {pids}). Auto-handoff enabled: pauses daemons, stops old agy, swaps Keychain, then resumes daemons on the new account (manual terminal agy exits cleanly).'
+      },
+      'accounts.agyAutoReadyShort': {
+        'zh-CN': '已开启切号自动重启 agy（PID：{pids}）',
+        'zh-TW': '已開啟切號自動重啟 agy（PID：{pids}）',
+        en: 'Auto-restart agy enabled (PID: {pids})'
+      },
       'accounts.agyBlockedBanner': {
-        'zh-CN': '检测到终端正在运行 agy CLI（PID: {pids}）。为避免并发抢写钥匙串，请先退出 agy 后点右上角刷新再切号。',
-        'zh-TW': '偵測到終端正在執行 agy CLI（PID: {pids}）。為避免並行搶寫鑰匙圈，請先結束 agy 後點右上角重新整理再切號。',
-        en: 'agy CLI is currently running (PID: {pids}). Exit agy and refresh before switching to avoid Keychain contention.'
+        'zh-CN': '检测到终端正在运行 agy CLI（PID：{pids}）。请勾选上方自动接管，或先手动退出 agy 后点右上角刷新再切号。',
+        'zh-TW': '偵測到終端正在執行 agy CLI（PID：{pids}）。請勾選上方自動接管，或先手動結束 agy 後點右上角重新整理再切號。',
+        en: 'agy CLI is currently running (PID: {pids}). Enable auto-handoff above, or exit agy and refresh before switching.'
       },
       'accounts.agyBlockedShort': {
-        'zh-CN': '检测到 agy CLI 运行中（PID: {pids}），请先退出后再切号',
-        'zh-TW': '偵測到 agy CLI 執行中（PID: {pids}），請先結束後再切號',
-        en: 'agy CLI running (PID: {pids}); exit it before switching'
+        'zh-CN': '检测到 agy CLI 运行中（PID：{pids}），请开启自动接管或先退出后再切号',
+        'zh-TW': '偵測到 agy CLI 執行中（PID：{pids}），請開啟自動接管或先結束後再切號',
+        en: 'agy CLI running (PID: {pids}); enable auto-handoff or exit it before switching'
+      },
+      'accounts.msg.switchedWithAgy': {
+        'zh-CN': '已无串号冷切换至：{name}（已自动清理 {stopped} 个旧 agy 并恢复 {resumed} 个守护进程）',
+        'zh-TW': '已無串號冷切換至：{name}（已自動清理 {stopped} 個舊 agy 並恢復 {resumed} 個守護行程）',
+        en: 'Cold-switched to: {name} (stopped {stopped} old agy, resumed {resumed} daemons)'
       },
       'accounts.msg.saved': { 'zh-CN': '已备份当前账号快照：{name}', 'zh-TW': '已備份目前帳號快照：{name}', en: 'Saved snapshot: {name}' },
       'accounts.msg.coldSwitching': { 'zh-CN': '正在安全关闭并冷切换至「{name}」，客户端将在数秒后自动重开…', 'zh-TW': '正在安全關閉並冷切換至「{name}」，用戶端將於數秒後自動重開…', en: 'Safely closing to cold-switch to "{name}"; relaunching shortly…' },

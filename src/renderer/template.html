@@ -390,6 +390,10 @@
           <div id="accounts-settings-body" class="ctx-settings-card-body" hidden>
             <div class="ctx-settings-card-desc" data-i18n="accounts.settingsDesc">仅在 macOS 系统钥匙串内搬运登录快照（零明文落盘），切号时通过外部接力进程全冷停重启以防串号，并保留共享历史对话；添加新账号前自动备份当前账号且不吊销原 Token。</div>
             <div id="accounts-settings-summary" class="ctx-client-lang-note">—</div>
+            <label id="accounts-settings-agy-toggle-wrap" class="acc-settings-agy-toggle">
+              <input id="chk-accounts-settings-auto-agy" type="checkbox" checked />
+              <span id="accounts-settings-agy-toggle-label" data-i18n="accounts.agyAutoToggle">切号时自动挂起守护进程并重拉后台 agy</span>
+            </label>
             <div id="accounts-settings-list" class="acc-settings-list"></div>
             <div class="ctx-settings-card-actions">
               <button id="btn-accounts-settings-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>

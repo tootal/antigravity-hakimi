@@ -2046,6 +2046,7 @@ test('renderer account switcher supports Remote SSH read-only local Vault select
   assert.equal(snap1.addBtnHidden, true, 'SSH must hide Add Account button');
   assert.equal(snap1.settingsSaveBtnHidden, true, 'SSH Settings card must hide Save button');
   assert.equal(snap1.settingsAddBtnHidden, true, 'SSH Settings card must hide Add button');
+  assert.equal(snap1.settingsAutoAgyHidden, true, 'SSH Settings card must hide autoManageAgy toggle');
   assert.equal(snap1.rowCount, 2);
   assert.equal(snap1.miniActionBtnCount, 0, 'SSH must hide rename and delete buttons on rows');
   assert.equal(snap1.statusHidden, false);
@@ -2303,6 +2304,538 @@ test('settings card + 添加新账号 shows inline confirmation inside card and 
   assert.equal(api.getAccountsUiSnapshotForTest().settingsAddConfirmHidden, true);
   assert.equal(resultBox.style.display, 'block');
   assert.match(resultText.textContent, /备份当前账号|重启/);
+
+  api.dispose();
+});
+
+test('autoManageAgy freezes detached/direct supervisors zombie-free, cleans CLI oauth file, and always SIGCONTs on completion or error', () => {
+  withTempDir((tmp) => {
+    const homeDir = path.join(tmp, 'home');
+    const geminiDir = path.join(homeDir, '.gemini');
+    const agDir = path.join(geminiDir, 'antigravity');
+    const agCliDir = path.join(geminiDir, 'antigravity-cli');
+    const userDataDir = path.join(homeDir, 'Library', 'Application Support', 'Antigravity');
+    const stateDir = path.join(tmp, 'state');
+
+    fs.mkdirSync(agDir, { recursive: true });
+    fs.mkdirSync(path.join(agCliDir, 'cache'), { recursive: true });
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    const cliTokPath = path.join(agCliDir, 'antigravity-oauth-token');
+    const appTokPath = path.join(agDir, 'antigravity-oauth-token');
+    const cliMarkerPath = path.join(agCliDir, 'cache', 'antigravity-keyring-unavailable');
+    fs.writeFileSync(cliTokPath, '{"stale":true}');
+    fs.writeFileSync(appTokPath, '{"stale":true}');
+    fs.writeFileSync(cliMarkerPath, '1');
+
+    const secretA = encodeGoKeyringSecret({ id_token_email: 'a@work.com', refresh_token: 'RT_A' });
+    const secretB = encodeGoKeyringSecret({ id_token_email: 'b@home.com', refresh_token: 'RT_B' });
+    const kc = makeMockKeychain({
+      'gemini::antigravity': secretA,
+      'antigravity-hakimi-accounts::b@home.com': secretB,
+    });
+    switcher.saveProfilesRegistry(
+      { profiles: [{ id: 'b@home.com', email: 'b@home.com', tokenFingerprint: switcher.computeTokenFingerprint(secretB) }] },
+      { stateDir }
+    );
+
+    let stagedJob = null;
+    const preRes = switcher.startColdSwitchAccount(
+      { targetId: 'b@home.com', currentEmail: 'a@work.com', autoManageAgy: true },
+      {
+        platform: 'darwin',
+        stateDir,
+        homeDir,
+        geminiDir,
+        userDataDir,
+        keychain: kc,
+        appBundlePath: '/Applications/哈基米.app',
+        detectAgyCliImpl: () => [{ pid: 5001, command: '/usr/local/bin/agy' }],
+        spawnImpl: (_bin, args) => {
+          stagedJob = JSON.parse(fs.readFileSync(args[2], 'utf8'));
+          return { pid: 8888, unref() {} };
+        },
+      }
+    );
+    assert.equal(preRes.ok, true);
+    assert.equal(stagedJob.autoManageAgy, true);
+
+    const aliveAgy = new Set([5001, 5002]);
+    const signals = [];
+    const buildTree = () => [
+      { pid: 1001, ppid: 1, command: '/Applications/哈基米.app/Contents/MacOS/Antigravity' },
+      { pid: 2001, ppid: 1, command: '/opt/botmux/bin/botmux __daemon' },
+      { pid: 2002, ppid: 1, command: 'node /opt/famlr/repo/dist/cli/main.js --home /tmp/famlr daemon start --foreground' },
+      { pid: 3001, ppid: 900, command: 'node /opt/persona/antigravity/companion.mjs --agy-bin /usr/local/bin/agy' },
+      { pid: 4001, ppid: 800, command: '-zsh' },
+      { pid: 4002, ppid: 800, command: 'claude -p hello' },
+      ...(aliveAgy.has(5001) ? [{ pid: 5001, ppid: 3001, command: '/usr/local/bin/agy acp' }] : []),
+      ...(aliveAgy.has(5002) ? [{ pid: 5002, ppid: 4001, command: 'agy --model pro' }] : []),
+    ];
+
+    const execRes = coldHelper.executeColdAccountJob(stagedJob, {
+      keychain: kc,
+      skipStop: true,
+      relaunch: false,
+      pollIntervalMs: 5,
+      sleepImpl: () => {},
+      detectAgyCliImpl: () => [...aliveAgy].map((pid) => ({ pid, command: 'agy' })),
+      listProcessTreeImpl: buildTree,
+      killImpl: (pid, sig) => {
+        signals.push(`${pid}:${sig}`);
+        if (sig === 'SIGTERM' && aliveAgy.has(pid)) {
+          if (pid === 5001) {
+            assert.equal(signals.includes('3001:SIGSTOP'), false, 'direct parent must still be awake to reap child');
+          }
+          aliveAgy.delete(pid);
+        }
+      },
+    });
+
+    assert.equal(execRes.ok, true);
+    assert.equal(kc.get('gemini', 'antigravity'), secretB);
+    assert.equal(fs.existsSync(cliTokPath), false);
+    assert.equal(fs.existsSync(appTokPath), false);
+    assert.equal(fs.existsSync(cliMarkerPath), false);
+    assert.equal(fs.existsSync(coldHelper.getColdPausedPath({ stateDir })), false);
+
+    const idxDetachedStop = signals.indexOf('2001:SIGSTOP');
+    const idxFamlrStop = signals.indexOf('2002:SIGSTOP');
+    const idxAgyTerm = signals.indexOf('5001:SIGTERM');
+    const idxDirectStop = signals.indexOf('3001:SIGSTOP');
+    const idxDirectCont = signals.indexOf('3001:SIGCONT');
+    assert.ok(idxDetachedStop >= 0 && idxFamlrStop >= 0);
+    assert.ok(idxDetachedStop < idxAgyTerm);
+    assert.ok(idxAgyTerm < idxDirectStop);
+    assert.ok(idxDirectStop < idxDirectCont);
+    assert.ok(signals.includes('2001:SIGCONT') && signals.includes('2002:SIGCONT'));
+    for (const untouched of [1001, 4001, 4002]) {
+      assert.equal(signals.some((s) => s.startsWith(`${untouched}:`)), false);
+    }
+    assert.equal(execRes.agyManaged.stoppedAgyCount, 2);
+    assert.equal(execRes.agyManaged.resumedSupervisorCount, 3);
+
+    const errSignals = [];
+    const failKc = {
+      has() { throw new Error('钥匙串锁定模拟故障'); },
+      get() { throw new Error('钥匙串锁定模拟故障'); },
+      set() { throw new Error('钥匙串锁定模拟故障'); },
+      delete() { throw new Error('钥匙串锁定模拟故障'); },
+    };
+    const failRes = coldHelper.executeColdAccountJob(
+      { action: 'prepare-add', autoManageAgy: true, stateDir, homeDir, geminiDir, userDataDir },
+      {
+        keychain: failKc,
+        skipStop: true,
+        relaunch: false,
+        sleepImpl: () => {},
+        detectAgyCliImpl: () => [],
+        listProcessTreeImpl: () => [{ pid: 2001, ppid: 1, command: '/opt/botmux/bin/botmux __daemon' }],
+        killImpl: (pid, sig) => { errSignals.push(`${pid}:${sig}`); },
+      }
+    );
+    assert.equal(failRes.ok, false);
+    assert.deepEqual(errSignals, ['2001:SIGSTOP', '2001:SIGCONT']);
+
+    fs.writeFileSync(
+      coldHelper.getColdPausedPath({ stateDir }),
+      JSON.stringify({
+        version: '1.0.0',
+        supervisors: [
+          { pid: 2001, commandHead: '/opt/botmux/bin/botmux __daemon' },
+          { pid: 2999, commandHead: 'node /opt/persona/antigravity/companion.mjs' },
+        ],
+      })
+    );
+    const healSignals = [];
+    const healRes = coldHelper.recoverStalePausedSupervisors({
+      stateDir,
+      listProcessTreeImpl: () => [
+        { pid: 2001, ppid: 1, command: '/opt/botmux/bin/botmux __daemon' },
+        { pid: 2999, ppid: 1, command: '/usr/bin/vim unrelated-file.txt' },
+      ],
+      killImpl: (pid, sig) => { healSignals.push(`${pid}:${sig}`); },
+    });
+    assert.equal(healRes.recovered, true);
+    assert.deepEqual(healSignals, ['2001:SIGCONT']);
+    assert.equal(fs.existsSync(coldHelper.getColdPausedPath({ stateDir })), false);
+  });
+});
+
+test('cleanupAccountLocalResidue eagerly removes all CLI/app fallback tokens and keyring markers without short-circuiting', () => {
+  withTempDir((tmp) => {
+    const homeDir = path.join(tmp, 'home');
+    const geminiDir = path.join(homeDir, '.gemini');
+    const userDataDir = path.join(homeDir, 'Library', 'Application Support', 'Antigravity');
+    const files = [
+      path.join(geminiDir, 'jetski-standalone-oauth-token'),
+      path.join(geminiDir, 'antigravity', 'antigravity-oauth-token'),
+      path.join(geminiDir, 'antigravity-cli', 'antigravity-oauth-token'),
+      path.join(geminiDir, 'antigravity-cli', 'jetski-standalone-oauth-token'),
+      path.join(geminiDir, 'cache', 'antigravity-keyring-unavailable'),
+      path.join(geminiDir, 'antigravity', 'cache', 'antigravity-keyring-unavailable'),
+      path.join(geminiDir, 'antigravity-cli', 'cache', 'antigravity-keyring-unavailable'),
+    ];
+    fs.mkdirSync(userDataDir, { recursive: true });
+    for (const f of files) {
+      fs.mkdirSync(path.dirname(f), { recursive: true });
+      fs.writeFileSync(f, 'stale');
+    }
+
+    const res = coldHelper.cleanupAccountLocalResidue({ homeDir, geminiDir, userDataDir });
+    assert.equal(res.removedFallbackToken, true);
+    assert.equal(res.removedAppFallbackToken, true);
+    assert.equal(res.removedCliFallbackToken, true);
+    assert.equal(res.removedKeyringMarker, true);
+    for (const f of files) {
+      assert.equal(fs.existsSync(f), false, `expected residue file removed: ${f}`);
+    }
+  });
+});
+
+test('detectAgySupervisorProcesses avoids shells, editors, search tools, and spaced macOS .app IDE bundles', () => {
+  const rows = [
+    { pid: 101, ppid: 1, command: 'zsh -c "node /opt/persona/antigravity/companion.mjs --agy-bin /usr/local/bin/agy"' },
+    { pid: 102, ppid: 1, command: 'vim /opt/persona/antigravity/companion.mjs' },
+    { pid: 103, ppid: 1, command: 'rg --agy-bin /usr/local/bin/agy' },
+    { pid: 104, ppid: 1, command: 'zsh -c "famlr daemon start"' },
+    { pid: 105, ppid: 1, command: '/Applications/Visual Studio Code.app/Contents/MacOS/Electron --type=renderer' },
+    { pid: 106, ppid: 1, command: '/Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin) --type=utility' },
+    { pid: 107, ppid: 1, command: '/Applications/Antigravity.app/Contents/Resources/bin/language_server_macos_arm --workspace /tmp' },
+    { pid: 201, ppid: 1, command: 'node /opt/persona/antigravity/companion.mjs --agy-bin /usr/local/bin/agy' },
+    { pid: 202, ppid: 1, command: '/opt/botmux/bin/botmux __daemon' },
+    { pid: 203, ppid: 1, command: 'node /opt/famlr/dist/cli.js daemon start' },
+    { pid: 204, ppid: 1, command: '/Applications/Orca Agents.app/Contents/MacOS/Orca Agents /opt/orca/daemon-entry.js' },
+    { pid: 301, ppid: 105, command: '/usr/local/bin/agy acp' },
+    { pid: 302, ppid: 106, command: '/usr/local/bin/agy acp' },
+    { pid: 303, ppid: 107, command: '/usr/local/bin/agy acp' },
+  ];
+
+  const found = coldHelper.detectAgySupervisorProcesses(rows, [301, 302, 303]);
+  const pids = found.all.map((x) => x.pid).sort((a, b) => a - b);
+  assert.deepEqual(pids, [201, 202, 203, 204]);
+});
+
+test('quiesceAgyAndSupervisors resumes paused supervisors on mid-quiesce throw, waits for defunct reap, and handles tight respawn loops', () => {
+  withTempDir((tmp) => {
+    const homeDir = path.join(tmp, 'home');
+    const geminiDir = path.join(homeDir, '.gemini');
+    const userDataDir = path.join(homeDir, 'Library', 'Application Support', 'Antigravity');
+    const stateDir = path.join(tmp, 'state');
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    // 1. Mid-quiesce throw after SIGSTOPping detached supervisor must still SIGCONT and clear ledger
+    let detectCalls = 0;
+    const crashSignals = [];
+    const crashRes = coldHelper.executeColdAccountJob(
+      { action: 'prepare-add', autoManageAgy: true, stateDir, homeDir, geminiDir, userDataDir },
+      {
+        keychain: makeMockKeychain({}),
+        skipStop: true,
+        relaunch: false,
+        pollIntervalMs: 5,
+        sleepImpl: () => {},
+        detectAgyCliImpl: () => {
+          detectCalls += 1;
+          if (detectCalls === 1) return [{ pid: 5001, command: 'agy' }];
+          throw new Error('simulated ps crash mid-quiesce');
+        },
+        listProcessTreeImpl: () => [
+          { pid: 2001, ppid: 1, command: '/opt/botmux/bin/botmux __daemon' },
+          { pid: 5001, ppid: 1, command: '/usr/local/bin/agy acp' },
+        ],
+        killImpl: (pid, sig) => { crashSignals.push(`${pid}:${sig}`); },
+      }
+    );
+    assert.equal(crashRes.ok, false);
+    assert.ok(crashSignals.includes('2001:SIGSTOP'));
+    assert.ok(crashSignals.includes('2001:SIGCONT'));
+    assert.equal(fs.existsSync(coldHelper.getColdPausedPath({ stateDir })), false);
+
+    // 2. Direct parent waits while exiting child is <defunct>, then pauses once reaped
+    let phase = 'alive';
+    const zombieSignals = [];
+    const zRes = coldHelper.quiesceAgyAndSupervisors({
+      stateDir,
+      pollIntervalMs: 5,
+      agyTermMs: 50,
+      sleepImpl: () => {
+        if (phase === 'defunct') phase = 'reaped';
+      },
+      detectAgyCliImpl: () => (phase === 'alive' ? [{ pid: 5101, command: 'agy' }] : []),
+      listProcessTreeImpl: () => [
+        { pid: 3101, ppid: 900, command: 'node /opt/persona/antigravity/companion.mjs' },
+        ...(phase === 'alive' ? [{ pid: 5101, ppid: 3101, command: '/usr/local/bin/agy acp' }] : []),
+        ...(phase === 'defunct' ? [{ pid: 5101, ppid: 3101, command: '<defunct>' }] : []),
+      ],
+      killImpl: (pid, sig) => {
+        zombieSignals.push(`${pid}:${sig}`);
+        if (pid === 5101 && sig === 'SIGTERM') phase = 'defunct';
+        if (pid === 3101 && sig === 'SIGSTOP') {
+          assert.equal(phase, 'reaped', 'direct parent must not be SIGSTOPped while child is still <defunct>');
+        }
+      },
+    });
+    assert.equal(zRes.ok, true);
+    assert.ok(zombieSignals.includes('3101:SIGSTOP'));
+
+    // 3. Direct parent that respawns agy immediately is frozen at fallback and post-pause cleanup clears remaining agy
+    let parentPaused = false;
+    let currentAgyPid = 6001;
+    let agyAlive = true;
+    const tightSignals = [];
+    const tightRes = coldHelper.quiesceAgyAndSupervisors({
+      stateDir,
+      pollIntervalMs: 5,
+      agyTermMs: 15,
+      agyKillWaitMs: 15,
+      sleepImpl: () => {},
+      detectAgyCliImpl: () => (agyAlive ? [{ pid: currentAgyPid, command: 'agy' }] : []),
+      listProcessTreeImpl: () => [
+        { pid: 3201, ppid: 900, command: 'node /opt/custom/tight-supervisor.js' },
+        ...(agyAlive ? [{ pid: currentAgyPid, ppid: 3201, command: '/usr/local/bin/agy acp' }] : []),
+      ],
+      killImpl: (pid, sig) => {
+        tightSignals.push(`${pid}:${sig}`);
+        if (pid === 3201 && sig === 'SIGSTOP') {
+          parentPaused = true;
+        }
+        if (pid === currentAgyPid && (sig === 'SIGTERM' || sig === 'SIGKILL')) {
+          if (parentPaused) {
+            agyAlive = false;
+          } else {
+            currentAgyPid += 1;
+          }
+        }
+      },
+    });
+    assert.equal(tightRes.ok, true);
+    assert.equal(parentPaused, true);
+    assert.equal(agyAlive, false);
+    assert.ok(tightSignals.includes('3201:SIGSTOP'));
+  });
+});
+
+test('renderer settings card and popover autoManageAgy checkboxes stay synced, persist to localStorage, and toggle agy blocking', async () => {
+  const vm = require('vm');
+  const byId = new Map();
+  const makeNode = (tag, id = '') => {
+    const attrs = new Map();
+    const listeners = new Map();
+    const children = [];
+    const node = {
+      nodeType: 1,
+      tagName: String(tag || 'DIV').toUpperCase(),
+      id,
+      hidden:
+        id === 'panel' ||
+        id === 'panel-tokens' ||
+        id === 'overflow-menu' ||
+        id === 'color-picker-popover' ||
+        id === 'accounts-popover' ||
+        id === 'acc-status' ||
+        id === 'acc-agy-warn' ||
+        id === 'accounts-settings-add-confirm',
+      disabled: false,
+      checked: id === 'acc-chk-auto-agy' || id === 'chk-accounts-settings-auto-agy',
+      textContent: '',
+      value: '',
+      className: '',
+      style: {
+        setProperty(k, v) { this[k] = v; },
+        removeProperty(k) { delete this[k]; },
+        getPropertyValue(k) { return this[k] || ''; },
+      },
+      children,
+      childNodes: children,
+      parentElement: null,
+      get isConnected() { return true; },
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      hasAttribute(k) { return attrs.has(k); },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      removeEventListener() {},
+      dispatch(type, ev = {}) {
+        for (const fn of listeners.get(type) || []) fn(ev);
+      },
+      appendChild(child) {
+        child.parentElement = node;
+        children.push(child);
+        return child;
+      },
+      replaceChildren(...items) {
+        children.length = 0;
+        for (const it of items) {
+          if (it && typeof it === 'object') {
+            it.parentElement = node;
+            children.push(it);
+          }
+        }
+      },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      closest() { return null; },
+      contains(target) { return target === node || children.includes(target); },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40 }; },
+      scrollIntoView() {},
+      remove() {},
+      attachShadow() {
+        let html = '';
+        return {
+          get innerHTML() { return html; },
+          set innerHTML(val) {
+            html = String(val || '');
+            for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+              if (!byId.has(m[1])) byId.set(m[1], makeNode('DIV', m[1]));
+            }
+          },
+          getElementById(k) { return byId.get(k) || null; },
+          querySelector() { return null; },
+          querySelectorAll() { return []; },
+        };
+      },
+    };
+    return node;
+  };
+
+  const body = makeNode('BODY', 'body');
+  const fakeDoc = {
+    hidden: false,
+    body,
+    documentElement: body,
+    head: makeNode('HEAD', 'head'),
+    createElement: (tag) => makeNode(tag),
+    createElementNS: (_ns, tag) => makeNode(tag),
+    getElementById: (id) => byId.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  const storageMap = new Map();
+  const switchCalls = [];
+  const sandbox = {
+    location: { protocol: 'https:', hostname: '127.0.0.1', pathname: '/' },
+    document: fakeDoc,
+    navigator: { platform: 'MacIntel' },
+    localStorage: {
+      getItem: (k) => (storageMap.has(k) ? storageMap.get(k) : null),
+      setItem: (k, v) => { storageMap.set(k, String(v)); },
+    },
+    innerWidth: 1280,
+    innerHeight: 800,
+    outerWidth: 1280,
+    addEventListener() {},
+    removeEventListener() {},
+    setInterval() { return 1; },
+    clearInterval() {},
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    AbortController,
+    Date,
+    Math,
+    Map,
+    Set,
+    Array,
+    Object,
+    String,
+    Number,
+    Boolean,
+    RegExp,
+    Promise,
+    JSON,
+    console,
+    contextMeterAPI: {
+      getSettings: async () => ({ ok: true, uiPreferences: {} }),
+      getTokenHistory: async () => ({
+        ok: true,
+        data: {
+          updatedAt: '2026-12-07 10:00:00',
+          firstUseDate: '2026-11-20',
+          summary: { grandTotalTokens: 1000, todayTokens: 1000, monthTokens: 1000, yearTokens: 1000, totalConversations: 1, activeDaysCount: 1 },
+          dailyMap: {},
+          dailyMapBySource: { all: {}, desktop: {}, cli: {} },
+          planStatus: { status: 'identified', email: 'alice@gmail.com', tierName: 'Google AI Pro' },
+          rawPlanStatus: { status: 'identified', email: 'alice@gmail.com', tierName: 'Google AI Pro' },
+          cascadeModelConfigs: [],
+          speedRecords: [],
+        },
+      }),
+      getAccountsStatus: async () => ({
+        ok: true,
+        supported: true,
+        hasActiveToken: true,
+        activeEmail: 'alice@gmail.com',
+        activeTierName: 'Google AI Pro',
+        activeProfileId: 'alice@gmail.com',
+        currentUnsaved: false,
+        agyCliRunning: true,
+        agyCliPids: [5001],
+        profiles: [
+          { id: 'alice@gmail.com', email: 'alice@gmail.com', label: 'Alice', isActive: true, vaultPresent: true },
+          { id: 'bob@gmail.com', email: 'bob@gmail.com', label: 'Bob', isActive: false, vaultPresent: true },
+        ],
+      }),
+      switchAccount: async (payload) => {
+        switchCalls.push(payload);
+        return { ok: true, supported: true, coldSwitching: true, targetProfile: { id: payload.targetId, email: payload.targetId, label: 'Bob' } };
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
+  vm.runInNewContext(`${coreSrc}\n${rendererSrc}`, sandbox, { filename: 'meter-renderer-auto-agy-test.js' });
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  const api = sandbox.__AGContextMeter;
+  const settingsChk = byId.get('chk-accounts-settings-auto-agy');
+  const popoverChk = byId.get('acc-chk-auto-agy');
+  const settingsAddBtn = byId.get('btn-accounts-settings-add');
+  const summaryEl = byId.get('accounts-settings-summary');
+
+  const snapInit = api.getAccountsUiSnapshotForTest();
+  assert.equal(snapInit.autoManageAgy, true);
+  assert.equal(snapInit.settingsAutoAgyHidden, false);
+  assert.equal(snapInit.settingsAutoAgyChecked, true);
+  assert.equal(snapInit.agyWarnVisible, true);
+  assert.equal(settingsAddBtn.disabled, false);
+
+  // Uncheck from Settings card -> persists 'false', syncs popover checkbox, and blocks switching/add
+  settingsChk.checked = false;
+  settingsChk.dispatch('change', { target: settingsChk });
+  assert.equal(storageMap.get('ag-acc-auto-manage-agy'), 'false');
+  assert.equal(popoverChk.checked, false);
+  assert.equal(settingsAddBtn.disabled, true);
+  assert.match(summaryEl.textContent, /开启自动接管/);
+
+  // Re-check from Settings card -> persists 'true', syncs popover checkbox, and passes autoManageAgy: true on switch
+  settingsChk.checked = true;
+  settingsChk.dispatch('change', { target: settingsChk });
+  assert.equal(storageMap.get('ag-acc-auto-manage-agy'), 'true');
+  assert.equal(popoverChk.checked, true);
+  assert.equal(settingsAddBtn.disabled, false);
+
+  // Switch via popover confirmation
+  const listEl = byId.get('acc-list');
+  listEl.children[1].dispatch('click');
+  byId.get('acc-btn-switch-go').dispatch('click');
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal(switchCalls.length, 1);
+  assert.equal(switchCalls[0].targetId, 'bob@gmail.com');
+  assert.equal(switchCalls[0].autoManageAgy, true);
 
   api.dispose();
 });

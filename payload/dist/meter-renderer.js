@@ -1678,6 +1678,9 @@
     .hakimi-upgrade-diag-body{font-size:10px;line-height:1.45;color:var(--ag-text-secondary);white-space:pre-wrap;word-break:break-word;user-select:text;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace}
 
     .acc-settings-list{display:flex;flex-direction:column;gap:4px;margin:0}
+    .acc-settings-agy-toggle{display:inline-flex;align-items:center;gap:6px;font-size:10.5px;line-height:1.35;color:var(--ag-text-primary);cursor:pointer;user-select:none}
+    .acc-settings-agy-toggle[hidden]{display:none!important}
+    .acc-settings-agy-toggle input[type="checkbox"]{margin:0;cursor:pointer;flex-shrink:0}
     .acc-settings-row{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 7px;border-radius:6px;background:var(--ag-bg-subcard);border:1px solid var(--ag-border-subcard)}
     .acc-settings-row-info{display:flex;flex-direction:column;gap:1px;min-width:0;flex:1}
     .acc-settings-row-info strong{font-size:11px;color:var(--ag-text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2190,6 +2193,10 @@
           <div id="accounts-settings-body" class="ctx-settings-card-body" hidden>
             <div class="ctx-settings-card-desc" data-i18n="accounts.settingsDesc">仅在 macOS 系统钥匙串内搬运登录快照（零明文落盘），切号时通过外部接力进程全冷停重启以防串号，并保留共享历史对话；添加新账号前自动备份当前账号且不吊销原 Token。</div>
             <div id="accounts-settings-summary" class="ctx-client-lang-note">—</div>
+            <label id="accounts-settings-agy-toggle-wrap" class="acc-settings-agy-toggle">
+              <input id="chk-accounts-settings-auto-agy" type="checkbox" checked />
+              <span id="accounts-settings-agy-toggle-label" data-i18n="accounts.agyAutoToggle">切号时自动挂起守护进程并重拉后台 agy</span>
+            </label>
             <div id="accounts-settings-list" class="acc-settings-list"></div>
             <div class="ctx-settings-card-actions">
               <button id="btn-accounts-settings-save" class="unlock-btn unlock-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>
@@ -3556,15 +3563,35 @@
         'zh-TW': '尚未儲存任何帳號快照。點擊上方「儲存目前」備份目前登入態，再點「+ 新增帳號」即可在多號間一鍵冷切。',
         en: 'No snapshots saved yet. Click "Save current" to back up this session, then "+ Add account" to enable cold switching.'
       },
+      'accounts.agyAutoToggle': {
+        'zh-CN': '切号时自动挂起守护进程并重拉后台 agy',
+        'zh-TW': '切號時自動掛起守護行程並重拉背景 agy',
+        en: 'Auto-pause daemons & restart background agy on switch'
+      },
+      'accounts.agyAutoReadyBanner': {
+        'zh-CN': '检测到后台 agy 运行中（PID：{pids}）。已开启自动接管：冷切换时会自动挂起守护进程、结束旧 agy，换完凭据后恢复守护进程以新号重拉（终端手开的 agy 会安全退出）。',
+        'zh-TW': '偵測到背景 agy 執行中（PID：{pids}）。已開啟自動接管：冷切換時會自動掛起守護行程、結束舊 agy，換完憑證後恢復守護行程以新號重拉（終端手開的 agy 會安全結束）。',
+        en: 'Background agy detected (PID: {pids}). Auto-handoff enabled: pauses daemons, stops old agy, swaps Keychain, then resumes daemons on the new account (manual terminal agy exits cleanly).'
+      },
+      'accounts.agyAutoReadyShort': {
+        'zh-CN': '已开启切号自动重启 agy（PID：{pids}）',
+        'zh-TW': '已開啟切號自動重啟 agy（PID：{pids}）',
+        en: 'Auto-restart agy enabled (PID: {pids})'
+      },
       'accounts.agyBlockedBanner': {
-        'zh-CN': '检测到终端正在运行 agy CLI（PID: {pids}）。为避免并发抢写钥匙串，请先退出 agy 后点右上角刷新再切号。',
-        'zh-TW': '偵測到終端正在執行 agy CLI（PID: {pids}）。為避免並行搶寫鑰匙圈，請先結束 agy 後點右上角重新整理再切號。',
-        en: 'agy CLI is currently running (PID: {pids}). Exit agy and refresh before switching to avoid Keychain contention.'
+        'zh-CN': '检测到终端正在运行 agy CLI（PID：{pids}）。请勾选上方自动接管，或先手动退出 agy 后点右上角刷新再切号。',
+        'zh-TW': '偵測到終端正在執行 agy CLI（PID：{pids}）。請勾選上方自動接管，或先手動結束 agy 後點右上角重新整理再切號。',
+        en: 'agy CLI is currently running (PID: {pids}). Enable auto-handoff above, or exit agy and refresh before switching.'
       },
       'accounts.agyBlockedShort': {
-        'zh-CN': '检测到 agy CLI 运行中（PID: {pids}），请先退出后再切号',
-        'zh-TW': '偵測到 agy CLI 執行中（PID: {pids}），請先結束後再切號',
-        en: 'agy CLI running (PID: {pids}); exit it before switching'
+        'zh-CN': '检测到 agy CLI 运行中（PID：{pids}），请开启自动接管或先退出后再切号',
+        'zh-TW': '偵測到 agy CLI 執行中（PID：{pids}），請開啟自動接管或先結束後再切號',
+        en: 'agy CLI running (PID: {pids}); enable auto-handoff or exit it before switching'
+      },
+      'accounts.msg.switchedWithAgy': {
+        'zh-CN': '已无串号冷切换至：{name}（已自动清理 {stopped} 个旧 agy 并恢复 {resumed} 个守护进程）',
+        'zh-TW': '已無串號冷切換至：{name}（已自動清理 {stopped} 個舊 agy 並恢復 {resumed} 個守護行程）',
+        en: 'Cold-switched to: {name} (stopped {stopped} old agy, resumed {resumed} daemons)'
       },
       'accounts.msg.saved': { 'zh-CN': '已备份当前账号快照：{name}', 'zh-TW': '已備份目前帳號快照：{name}', en: 'Saved snapshot: {name}' },
       'accounts.msg.coldSwitching': { 'zh-CN': '正在安全关闭并冷切换至「{name}」，客户端将在数秒后自动重开…', 'zh-TW': '正在安全關閉並冷切換至「{name}」，用戶端將於數秒後自動重開…', en: 'Safely closing to cold-switch to "{name}"; relaunching shortly…' },
@@ -10163,11 +10190,22 @@
     .acc-pill.is-warn{background:var(--ag-acc-warn-bg);color:var(--ag-acc-warn)}
     .acc-pill.is-accent{background:var(--ag-acc-accent-bg);color:var(--ag-acc-accent)}
     .acc-agy-warn{
+      display:flex;flex-direction:column;gap:5px;
       padding:7px 9px;border-radius:7px;font-size:10.5px;line-height:1.4;
       background:var(--ag-acc-warn-bg);color:var(--ag-acc-warn);
       border:1px solid rgba(245,158,11,0.28);
     }
+    .acc-agy-warn.is-auto{
+      background:var(--ag-acc-accent-bg);color:var(--ag-acc-text);
+      border-color:rgba(167,139,250,0.28);
+    }
     .acc-agy-warn[hidden]{display:none!important}
+    .acc-agy-toggle{
+      display:inline-flex;align-items:center;gap:6px;cursor:pointer;
+      font-size:10.5px;font-weight:600;color:inherit;
+    }
+    .acc-agy-toggle input{margin:0;accent-color:var(--ag-acc-accent);cursor:pointer}
+    .acc-agy-warn-text{font-size:10px;line-height:1.4;opacity:0.92}
     .acc-section-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
     .acc-section-title{font-size:10.5px;font-weight:600;color:var(--ag-acc-sub)}
     .acc-list{display:flex;flex-direction:column;gap:5px}
@@ -10283,7 +10321,13 @@
         <button id="acc-btn-save-current" class="acc-btn acc-btn-primary" type="button" data-i18n="accounts.saveCurrent">保存当前</button>
       </div>
 
-      <div id="acc-agy-warn" class="acc-agy-warn" hidden></div>
+      <div id="acc-agy-warn" class="acc-agy-warn is-auto" hidden>
+        <label class="acc-agy-toggle">
+          <input id="acc-chk-auto-agy" type="checkbox" checked>
+          <span id="acc-agy-toggle-label" data-i18n="accounts.agyAutoToggle">切号时自动挂起守护进程并重拉后台 agy</span>
+        </label>
+        <div id="acc-agy-warn-text" class="acc-agy-warn-text"></div>
+      </div>
 
       <div class="acc-section-head">
         <span id="acc-saved-heading" class="acc-section-title" data-i18n="accounts.savedHeading">已保存账号（系统钥匙串）</span>
@@ -10332,6 +10376,9 @@
     currentTier: accEl('acc-current-tier'),
     saveCurrentBtn: accEl('acc-btn-save-current'),
     agyWarn: accEl('acc-agy-warn'),
+    autoAgyChk: accEl('acc-chk-auto-agy'),
+    agyToggleLabel: accEl('acc-agy-toggle-label'),
+    agyWarnText: accEl('acc-agy-warn-text'),
     savedHeading: accEl('acc-saved-heading'),
     savedCount: accEl('acc-saved-count'),
     list: accEl('acc-list'),
@@ -10361,6 +10408,12 @@
   let accountsAnchorEl = null;
   let accountsConsumedLastResultAt = '';
   let accountsShowingMismatchWarn = false;
+  let accountsAutoManageAgy = true;
+  try {
+    const savedAutoPref = typeof localStorage !== 'undefined' ? localStorage.getItem('ag-acc-auto-manage-agy') : null;
+    if (savedAutoPref === 'false') accountsAutoManageAgy = false;
+  } catch {}
+  if (accDom.autoAgyChk) accDom.autoAgyChk.checked = accountsAutoManageAgy;
 
   function getAccountRemoteMeta() {
     const winMeta = typeof getRemoteSshMeta === 'function' ? getRemoteSshMeta() : null;
@@ -10512,6 +10565,9 @@
     const descEl = card.querySelector('.ctx-settings-card-desc');
     const badge = el('accounts-settings-badge');
     const summaryEl = el('accounts-settings-summary');
+    const agyToggleWrap = el('accounts-settings-agy-toggle-wrap');
+    const agyToggleChk = el('chk-accounts-settings-auto-agy');
+    const agyToggleLabel = el('accounts-settings-agy-toggle-label');
     const listEl = el('accounts-settings-list');
     const saveBtn = el('btn-accounts-settings-save');
     const addBtn = el('btn-accounts-settings-add');
@@ -10536,7 +10592,9 @@
     const activeEmail = st
       ? (st.hasActiveToken ? (st.activeEmail || hint.currentEmail || '') : '')
       : (hint.currentEmail || '');
-    const agyBlocked = Boolean(!isRemote && st?.agyCliRunning);
+    const agyRunning = Boolean(!isRemote && st?.agyCliRunning);
+    const agyBlocked = agyRunning && !accountsAutoManageAgy;
+    const pidsStr = (st?.agyCliPids || []).join(', ');
     const remoteSwitchBusy = Boolean(isRemote && st?.remoteSwitchInFlight);
 
     if (badge) {
@@ -10547,17 +10605,33 @@
       if (!st) {
         summaryEl.textContent = t('accounts.loading');
       } else if (agyBlocked) {
-        summaryEl.textContent = t('accounts.agyBlockedShort', { pids: (st.agyCliPids || []).join(', ') });
+        summaryEl.textContent = t('accounts.agyBlockedShort', { pids: pidsStr });
       } else if (isRemote && st.remoteStatusKnown === false && !st.hasActiveToken) {
         summaryEl.textContent = t('accounts.ssh.statusUnknown');
       } else if (!st.hasActiveToken) {
-        summaryEl.textContent = isRemote ? t('accounts.ssh.notSignedInSummary') : t('accounts.notSignedInSummary');
+        const baseNotSigned = isRemote ? t('accounts.ssh.notSignedInSummary') : t('accounts.notSignedInSummary');
+        summaryEl.textContent = agyRunning
+          ? `${baseNotSigned} · ${t('accounts.agyAutoReadyShort', { pids: pidsStr })}`
+          : baseNotSigned;
       } else {
         const stateTag = st.currentUnsaved
           ? (isRemote ? t('accounts.ssh.pill.unsavedLocal') : t('accounts.pill.unsaved'))
           : t('accounts.pill.saved');
-        summaryEl.textContent = `${activeEmail || t('accounts.unknownEmail')} (${stateTag})`;
+        const baseSummary = `${activeEmail || t('accounts.unknownEmail')} (${stateTag})`;
+        summaryEl.textContent = agyRunning
+          ? `${baseSummary} · ${t('accounts.agyAutoReadyShort', { pids: pidsStr })}`
+          : baseSummary;
       }
+    }
+    if (agyToggleWrap) {
+      agyToggleWrap.hidden = isRemote;
+    }
+    if (agyToggleChk) {
+      agyToggleChk.checked = accountsAutoManageAgy;
+      agyToggleChk.disabled = isRemote || accountsBusy;
+    }
+    if (agyToggleLabel) {
+      agyToggleLabel.textContent = t('accounts.agyAutoToggle');
     }
     if (saveBtn) {
       saveBtn.hidden = isRemote;
@@ -10713,7 +10787,8 @@
     const activeTier = st?.keychainLiveMismatch
       ? (st?.activeTierName || '')
       : (st?.activeTierName || (st?.hasActiveToken !== false ? hint.currentTierName : '') || '');
-    const agyBlocked = Boolean(!isRemote && st?.agyCliRunning);
+    const agyRunning = Boolean(!isRemote && st?.agyCliRunning);
+    const agyBlocked = agyRunning && !accountsAutoManageAgy;
     const remoteSwitchBusy = Boolean(isRemote && st?.remoteSwitchInFlight);
 
     if (accDom.title) {
@@ -10770,11 +10845,20 @@
       accDom.saveCurrentBtn.className = st?.currentUnsaved ? 'acc-btn acc-btn-primary' : 'acc-btn';
     }
     if (accDom.agyWarn) {
-      accDom.agyWarn.hidden = !agyBlocked;
-      if (agyBlocked) {
-        accDom.agyWarn.textContent = t('accounts.agyBlockedBanner', {
-          pids: (st.agyCliPids || []).join(', ')
-        });
+      accDom.agyWarn.hidden = !agyRunning;
+      accDom.agyWarn.className = `acc-agy-warn${accountsAutoManageAgy ? ' is-auto' : ''}`;
+      if (accDom.autoAgyChk) {
+        accDom.autoAgyChk.checked = accountsAutoManageAgy;
+        accDom.autoAgyChk.disabled = accountsBusy;
+      }
+      if (accDom.agyToggleLabel) {
+        accDom.agyToggleLabel.textContent = t('accounts.agyAutoToggle');
+      }
+      if (agyRunning && accDom.agyWarnText) {
+        const pids = (st.agyCliPids || []).join(', ');
+        accDom.agyWarnText.textContent = accountsAutoManageAgy
+          ? t('accounts.agyAutoReadyBanner', { pids })
+          : t('accounts.agyBlockedBanner', { pids });
       }
     }
     if (accDom.savedCount) {
@@ -11111,9 +11195,19 @@
       }
     } else if (lastRes.ok === true && lastRes.action === 'switch' && lastRes.switchedTo) {
       const name = formatAccountPrimaryName(lastRes.switchedTo);
+      const agyStats = lastRes.agyManaged;
+      const hadManagedAgy = Boolean(
+        agyStats && (Number(agyStats.stoppedAgyCount) > 0 || Number(agyStats.resumedSupervisorCount) > 0)
+      );
       const msg = lastRes.autoSavedPrevious
         ? t('accounts.msg.switchedAutoSaved', { name })
-        : t('accounts.msg.switched', { name });
+        : hadManagedAgy
+          ? t('accounts.msg.switchedWithAgy', {
+              name,
+              stopped: Number(agyStats.stoppedAgyCount) || 0,
+              resumed: Number(agyStats.resumedSupervisorCount) || 0
+            })
+          : t('accounts.msg.switched', { name });
       showAccountsStatus(msg, 'ok');
       if (typeof showModelSwitchToast === 'function') {
         showModelSwitchToast(t('accounts.toast.switched', { name }));
@@ -11206,6 +11300,7 @@
       const hint = getLiveAccountIdentityHint();
       const res = await invokeAccountsApi('switch', {
         targetId,
+        autoManageAgy: !getAccountRemoteMeta() && Boolean(accountsAutoManageAgy),
         currentEmail: hint.currentEmail,
         currentTierName: hint.currentTierName
       });
@@ -11243,6 +11338,7 @@
     try {
       const hint = getLiveAccountIdentityHint();
       const res = await invokeAccountsApi('prepare-add', {
+        autoManageAgy: Boolean(accountsAutoManageAgy),
         currentEmail: hint.currentEmail,
         currentTierName: hint.currentTierName
       });
@@ -11351,6 +11447,21 @@
     e?.stopPropagation?.();
     void handleSaveCurrentAccountAction();
   });
+  function setAccountsAutoManageAgy(next) {
+    accountsAutoManageAgy = Boolean(next);
+    try {
+      if (typeof localStorage !== 'undefined') {
+        localStorage.setItem('ag-acc-auto-manage-agy', accountsAutoManageAgy ? 'true' : 'false');
+      }
+    } catch {}
+    renderAccountsUI();
+  }
+  accDom.autoAgyChk?.addEventListener('change', (e) => {
+    setAccountsAutoManageAgy(e?.target ? e.target.checked : accDom.autoAgyChk?.checked);
+  });
+  el('chk-accounts-settings-auto-agy')?.addEventListener('change', (e) => {
+    setAccountsAutoManageAgy(e?.target ? e.target.checked : el('chk-accounts-settings-auto-agy')?.checked);
+  });
   accDom.switchCancelBtn?.addEventListener('click', (e) => {
     e?.stopPropagation?.();
     accountsPendingSwitchId = null;
@@ -11386,7 +11497,7 @@
     void handleSaveCurrentAccountAction();
   });
   el('btn-accounts-settings-add')?.addEventListener('click', () => {
-    if (getAccountRemoteMeta() || accountsBusy || accountsState?.agyCliRunning) return;
+    if (getAccountRemoteMeta() || accountsBusy || (accountsState?.agyCliRunning && !accountsAutoManageAgy)) return;
     accountsSettingsAddConfirmOpen = !accountsSettingsAddConfirmOpen;
     accountsPendingSwitchId = null;
     accountsPendingDeleteId = null;
@@ -11413,6 +11524,8 @@
     const settingsSaveBtn = el('btn-accounts-settings-save');
     const settingsAddBtn = el('btn-accounts-settings-add');
     const settingsAddConfirm = el('accounts-settings-add-confirm');
+    const settingsAutoAgyWrap = el('accounts-settings-agy-toggle-wrap');
+    const settingsAutoAgyChk = el('chk-accounts-settings-auto-agy');
     return {
       available: isAccountSwitcherAvailable(),
       isRemote: Boolean(remoteMeta),
@@ -11426,6 +11539,8 @@
       addBtnHidden: Boolean(accDom.addBtn?.hidden),
       settingsSaveBtnHidden: Boolean(settingsSaveBtn?.hidden),
       settingsAddBtnHidden: Boolean(settingsAddBtn?.hidden),
+      settingsAutoAgyHidden: Boolean(settingsAutoAgyWrap?.hidden),
+      settingsAutoAgyChecked: Boolean(settingsAutoAgyChk?.checked),
       settingsAddConfirmOpen: accountsSettingsAddConfirmOpen,
       settingsAddConfirmHidden: Boolean(settingsAddConfirm?.hidden),
       rowCount: listRows.length || 0,
@@ -11438,6 +11553,7 @@
       state: accountsState,
       currentEmailText: accDom.currentEmail?.textContent || '',
       savedCountText: accDom.savedCount?.textContent || '',
+      autoManageAgy: accountsAutoManageAgy,
       agyWarnVisible: Boolean(accDom.agyWarn && !accDom.agyWarn.hidden),
       statusHidden: Boolean(accDom.statusBox?.hidden),
       statusText: accDom.statusText?.textContent || ''
