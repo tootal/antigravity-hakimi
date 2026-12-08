@@ -4055,7 +4055,7 @@
       'qc.btn.resetAll': { 'zh-CN': '重新计时', 'zh-TW': '重新計時', en: 'Reset' },
       'qc.btn.resetConfirm': { 'zh-CN': '确认重置?', 'zh-TW': '確認重置?', en: 'Confirm?' },
       'qc.btn.calibrate': { 'zh-CN': '一键校准', 'zh-TW': '一鍵校準', en: 'Calibrate' },
-      'qc.btn.calibrateTip': { 'zh-CN': '本轮若由你独立使用，点击按当前降幅 ({drop}%) 锁定精准比例', 'zh-TW': '本輪若由你獨立使用，點擊依目前降幅 ({drop}%) 鎖定精準比例', en: 'Lock ratio using the observed {drop}% drop (for solo usage)' },
+      'qc.btn.calibrateTip': { 'zh-CN': '按当前观测到的本机降幅 ({drop}%) 锁定精准比例', 'zh-TW': '依目前觀測到的本機降幅 ({drop}%) 鎖定精準比例', en: 'Lock ratio using the observed local {drop}% drop' },
       'qc.btn.clearCal': { 'zh-CN': '自动', 'zh-TW': '自動', en: 'Auto' },
       'qc.btn.clearCalTip': { 'zh-CN': '切回自动观测模式', 'zh-TW': '切回自動觀測模式', en: 'Switch back to automatic tracking' },
       'qc.btn.resetGroupTip': { 'zh-CN': '重新开始该配额池本轮计时', 'zh-TW': '重新開始該配額池本輪計時', en: 'Restart local cycle counter for this pool' },
@@ -9850,12 +9850,13 @@
       const rightActions = document.createElement('div');
       rightActions.className = 'qc-group-right';
 
-      if (g.canCalibrate && g.observedAccountDrop && g.pctSource !== 'calibrated') {
+      const calDrop = g.calibrationDrop != null ? g.calibrationDrop : g.observedAccountDrop;
+      if (g.canCalibrate && calDrop && g.pctSource !== 'calibrated') {
         const calBtn = document.createElement('button');
         calBtn.className = 'qc-mini-btn';
         calBtn.type = 'button';
         calBtn.textContent = `⚡ ${t('qc.btn.calibrate')}`;
-        calBtn.title = t('qc.btn.calibrateTip', { drop: Math.round(g.observedAccountDrop * 100) });
+        calBtn.title = t('qc.btn.calibrateTip', { drop: Math.round(calDrop * 100) });
         calBtn.addEventListener('click', () => { void triggerQuotaCycleCalibrate(g.groupKey); });
         rightActions.appendChild(calBtn);
       }

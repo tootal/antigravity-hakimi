@@ -4,11 +4,13 @@ const os = require('os');
 const path = require('path');
 let ipcMain = null;
 let app = null;
+let powerMonitor = null;
 try {
   const electron = require('electron');
   if (electron && typeof electron === 'object') {
     ipcMain = electron.ipcMain;
     app = electron.app;
+    powerMonitor = electron.powerMonitor;
   }
 } catch {}
 const {
@@ -16,6 +18,7 @@ const {
   collectTokenHistoryAsync,
   recordModelCalls,
   markConversationTurnCompleted,
+  scheduleQuotaBaselineRefresh,
   invalidateLocalAccountCaches,
   invalidateRemoteAccountCaches,
   flushPricingLedger,
@@ -969,6 +972,9 @@ exports.installContextMeter = function (win) {
     }
     wc.on('did-finish-load', () => {
       void ensureMeterInjected(win, { force: true });
+      if (!getRemoteBackendForWindow(win)) {
+        triggerLocalQuotaBaselineRefresh();
+      }
     });
     wc.on('dom-ready', () => {
       void ensureMeterInjected(win, { force: false });
@@ -1020,6 +1026,15 @@ exports.installContextMeter = function (win) {
     });
   }
 };
+
+function triggerLocalQuotaBaselineRefresh() {
+  if (isAppQuitting) return;
+  try {
+    if (scheduleQuotaBaselineRefresh('local')) {
+      void collectTokenHistoryAsync({ force: false }).catch(() => {});
+    }
+  } catch {}
+}
 
 try {
   if (app && typeof app.on === 'function') {
@@ -1076,8 +1091,30 @@ try {
           exports.installContextMeter(w);
           void ensureMeterInjected(w, { force: true });
         }
+        triggerLocalQuotaBaselineRefresh();
       } catch {}
     });
+    app.on('browser-window-focus', (_event, win) => {
+      try {
+        if (!win || !getRemoteBackendForWindow(win)) {
+          triggerLocalQuotaBaselineRefresh();
+        }
+      } catch {}
+    });
+    const bindPowerMonitor = () => {
+      try {
+        const pm = powerMonitor || require('electron')?.powerMonitor;
+        if (pm && typeof pm.on === 'function') {
+          pm.on('resume', triggerLocalQuotaBaselineRefresh);
+          pm.on('unlock-screen', triggerLocalQuotaBaselineRefresh);
+        }
+      } catch {}
+    };
+    if (typeof app.isReady === 'function' && app.isReady()) {
+      bindPowerMonitor();
+    } else if (typeof app.whenReady === 'function') {
+      app.whenReady().then(bindPowerMonitor).catch(() => {});
+    }
     app.on('second-instance', () => {
       try {
         const utils = require('./utils');

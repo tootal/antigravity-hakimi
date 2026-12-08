@@ -985,6 +985,10 @@ function markConversationTurnCompleted(hostKey = 'local', now = Date.now()) {
   return true;
 }
 
+function scheduleQuotaBaselineRefresh(hostKey = 'local', now = Date.now()) {
+  return markConversationTurnCompleted(hostKey, now);
+}
+
 function consumePendingQuotaForceRefresh(hostKey = 'local', now = Date.now()) {
   const key = normalizeQuotaHostKey(hostKey);
   if (!pendingQuotaForceRefreshHosts.has(key)) return false;
@@ -1135,7 +1139,7 @@ async function fetchUserStatusFromHost(options = {}) {
     const { connect } = require('./local-api');
     const api = await connect();
     const parsed = await fetchLiveUserStatus(api.call, !options.agDir ? cachedHostUserStatus : null, { forceRefreshQuota: shouldForceQuota });
-    if (shouldForceQuota) {
+    if (shouldForceQuota && Array.isArray(parsed?.modelQuotaGroups) && parsed.modelQuotaGroups.length > 0) {
       setBoundedMap(lastQuotaForceRefreshAtByHost, 'local', now, MAX_REMOTE_HOST_STATUS_CACHE);
     }
     if (parsed && !options.agDir) {
@@ -1909,7 +1913,7 @@ function calibrateQuotaCycleGroup(payload = {}, options = {}) {
     nextRefTokens = Math.round(group.weightedTokens / (pctNum / 100));
   } else {
     if (!group.canCalibrate || !group.suggestedReferenceWeightedTokens) {
-      return { ok: false, error: '本轮需先独立消耗至少 2% 额度且有本机消耗记录后才可一键校准' };
+      return { ok: false, error: '本轮需先累计至少 2% 本机观测降幅且有本机消耗记录后才可一键校准' };
     }
     nextRefTokens = group.suggestedReferenceWeightedTokens;
   }
@@ -1943,6 +1947,7 @@ function calibrateQuotaCycleGroup(payload = {}, options = {}) {
     groupKey: group.groupKey,
     referenceWeightedTokens: nextRefTokens,
     observedAccountDrop: group.observedAccountDrop,
+    calibrationDrop: group.calibrationDrop,
     summary: nextSummary
   };
 }
@@ -1959,6 +1964,7 @@ module.exports = {
   formatLocalDateKey,
   recordModelCalls,
   markConversationTurnCompleted,
+  scheduleQuotaBaselineRefresh,
   invalidateLocalAccountCaches,
   invalidateRemoteAccountCaches,
   QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS,

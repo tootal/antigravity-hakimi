@@ -9,12 +9,23 @@ const { findMatchedQuotaGroup, groupModelProduct, formatResetTimeZh } = require(
 
 const QUOTA_CYCLE_FILE_NAME = 'quota_cycles_v1.json';
 const QUOTA_CYCLE_SCHEMA_VERSION = '1.0.0';
-const QUOTA_CYCLE_ACCOUNTING_VERSION = 2;
+const QUOTA_CYCLE_ACCOUNTING_VERSION = 3;
 const RESET_TIME_SHIFT_TOLERANCE_MS = 10 * 60 * 1000;
 const REBOUND_FRACTION_THRESHOLD = 0.10;
 const FULL_REBOUND_MIN_PREV_FRACTION = 0.95;
 const FULL_REBOUND_TARGET_FRACTION = 0.995;
 const CALIBRATION_MIN_ACCOUNT_DROP = 0.02;
+const MIN_DROP_TO_SETTLE = 1e-6;
+const MIN_RATE_SAMPLE_DROP = 0.0002;
+const MIN_RATE_SAMPLES = 3;
+const MAX_DROP_SAMPLES = 48;
+const RATE_QUANTILE = 0.70;
+const OUTLIER_SPIKE_RATIO = 2.0;
+const CONTAMINATION_RATIO_TOLERANCE = 1.25;
+const LEGACY_BLOCK_RATIO_TOLERANCE = 1.15;
+const LAG_CARRY_WINDOW_MS = 15 * 60 * 1000;
+const DOMINANT_MODEL_SHARE_THRESHOLD = 0.75;
+const MODEL_EFFORT_SUFFIX_RE = /[-_](?:extra[-_]?high|x[-_]?high|low|medium|high|extra|minimal|max)$/i;
 const WEEKLY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 const DAILY_WINDOW_MS = 24 * 60 * 60 * 1000;
 const MAX_PREVIOUS_CYCLES = 5;
@@ -381,9 +392,24 @@ function deduplicateCycleCalls(calls) {
   return out;
 }
 
-function sumGroupWeightedTokensForCycle(calls, email, groupKey, rawGroups, startedAt, allowUnassignedLegacy, weights) {
-  if (!Array.isArray(calls) || !calls.length) return 0;
+function normalizeRateModelKey(call) {
+  if (!call || typeof call !== 'object') return null;
+  const prod = groupModelProduct({
+    modelId: call.modelExactId || call.modelKey || call.model,
+    label: call.modelLabel || call.model || call.modelExactId || '',
+    effort: call.effort,
+  });
+  const raw = String(prod?.productKey || call.modelKey || call.model || '').trim().toLowerCase();
+  if (!raw || raw.endsWith(':unknown') || raw === 'unknown') return null;
+  return raw.replace(MODEL_EFFORT_SUFFIX_RE, '');
+}
+
+function collectGroupWeightedStatsForCycle(calls, email, groupKey, rawGroups, startedAt, allowUnassignedLegacy, weights) {
+  if (!Array.isArray(calls) || !calls.length) {
+    return { weightedTokens: 0, byModel: {} };
+  }
   let totalWeighted = 0;
+  const byModel = {};
   for (const call of calls) {
     if (!call || typeof call !== 'object' || call.remoteHostId) continue;
     const ts = getCallTimestampMs(call);
@@ -399,9 +425,206 @@ function sumGroupWeightedTokensForCycle(calls, email, groupKey, rawGroups, start
     const out = Math.max(0, Number(call.outputTokens ?? call.output_tokens ?? 0) || 0);
     const cache = Math.max(0, Number(call.cacheReadTokens ?? call.cacheTokens ?? call.cache_read_tokens ?? 0) || 0);
     if (inp + out + cache <= 0) continue;
-    totalWeighted += computeWeightedTokens(inp, out, cache, weights);
+    const w = computeWeightedTokens(inp, out, cache, weights);
+    totalWeighted += w;
+    const mk = normalizeRateModelKey(call);
+    if (mk) {
+      byModel[mk] = (byModel[mk] || 0) + w;
+    }
   }
-  return totalWeighted;
+  return { weightedTokens: totalWeighted, byModel };
+}
+
+function resolveDeltaDominantModelKey(currentByModel, prevByModel) {
+  const cur = currentByModel && typeof currentByModel === 'object' ? currentByModel : {};
+  const hasPrev = prevByModel && typeof prevByModel === 'object' && Object.keys(prevByModel).length > 0;
+  const keys = Object.keys(cur);
+  if (!keys.length) return null;
+  if (!hasPrev) {
+    return keys.length === 1 ? keys[0] : null;
+  }
+  let totalDelta = 0;
+  let bestKey = null;
+  let bestDelta = 0;
+  for (const mk of keys) {
+    const delta = Math.max(0, (Number(cur[mk]) || 0) - (Number(prevByModel[mk]) || 0));
+    if (delta <= 0) continue;
+    totalDelta += delta;
+    if (delta > bestDelta) {
+      bestDelta = delta;
+      bestKey = mk;
+    }
+  }
+  if (totalDelta > 0 && bestKey && bestDelta / totalDelta >= DOMINANT_MODEL_SHARE_THRESHOLD) {
+    return bestKey;
+  }
+  return null;
+}
+
+function sanitizeDropSamples(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const s of raw) {
+    if (!s || typeof s !== 'object') continue;
+    const w = Math.round(Number(s.w) || 0);
+    const d = Number(s.d);
+    const ts = Number(s.ts) || 0;
+    if (!(w > 0) || !Number.isFinite(d) || !(d > 0)) continue;
+    const entry = { w, d: Number(d.toFixed(6)), ts };
+    if (typeof s.modelKey === 'string' && s.modelKey.trim()) {
+      entry.modelKey = s.modelKey.trim();
+    }
+    out.push(entry);
+  }
+  return out;
+}
+
+function computeWeightedQuantileRate(validSamples, quantile = RATE_QUANTILE) {
+  if (!Array.isArray(validSamples) || validSamples.length < MIN_RATE_SAMPLES) return null;
+  const sorted = validSamples
+    .map((s) => ({ w: s.w, d: s.d, r: s.w / s.d }))
+    .filter((s) => Number.isFinite(s.r) && s.r > 0)
+    .sort((a, b) => a.r - b.r);
+  if (sorted.length < MIN_RATE_SAMPLES) return null;
+
+  let pool = sorted;
+  const top = pool[pool.length - 1];
+  const second = pool[pool.length - 2];
+  if (top.r > second.r * OUTLIER_SPIKE_RATIO) {
+    pool = pool.slice(0, -1);
+  }
+  if (pool.length < 2) return null;
+
+  const totalW = pool.reduce((sum, s) => sum + s.w, 0);
+  if (!(totalW > 0)) return null;
+  const targetW = totalW * quantile;
+  let accW = 0;
+  for (const s of pool) {
+    accW += s.w;
+    if (accW >= targetW) return s.r;
+  }
+  return pool[pool.length - 1].r;
+}
+
+function estimatePoolReferenceFromSamples(samples, preferredModelKey = null) {
+  if (!Array.isArray(samples) || samples.length < MIN_RATE_SAMPLES) return null;
+  const valid = samples.filter(
+    (s) => s && Number(s.w) > 0 && Number(s.d) >= MIN_RATE_SAMPLE_DROP
+  );
+  if (valid.length < MIN_RATE_SAMPLES) return null;
+
+  if (preferredModelKey) {
+    const sameModel = valid.filter((s) => s.modelKey && s.modelKey === preferredModelKey);
+    const hasOtherModel = valid.some((s) => s.modelKey && s.modelKey !== preferredModelKey);
+    if (sameModel.length >= MIN_RATE_SAMPLES) {
+      return computeWeightedQuantileRate(sameModel);
+    }
+    if (hasOtherModel) {
+      return null;
+    }
+  }
+  return computeWeightedQuantileRate(valid);
+}
+
+function computeAttributedLocalDrop(samples, options = {}) {
+  const archivedDrop = Math.max(0, Number(options.archivedObservedLocalDrop) || 0);
+  const legacyDrop = Math.max(0, Number(options.legacyObservedLocalDrop) || 0);
+  const legacyW = Math.max(0, Number(options.legacySettledWeightedTokens) || 0);
+  const maxPossible = options.maxPossible != null ? Math.max(0, Number(options.maxPossible) || 0) : null;
+
+  const list = Array.isArray(samples) ? samples : [];
+  const validRateSamples = list.filter(
+    (s) => s && Number(s.w) > 0 && Number(s.d) >= MIN_RATE_SAMPLE_DROP
+  );
+  const distinctModels = new Set(
+    validRateSamples.filter((s) => s.modelKey).map((s) => s.modelKey)
+  );
+  const multiModel = distinctModels.size > 1;
+  const groupRate = estimatePoolReferenceFromSamples(list, null);
+  const modelRates = new Map();
+  for (const mk of distinctModels) {
+    const r = estimatePoolReferenceFromSamples(list, mk);
+    if (r) modelRates.set(mk, r);
+  }
+  const conservativeMinRate =
+    modelRates.size > 0 ? Math.min(...modelRates.values()) : groupRate;
+
+  let total = archivedDrop;
+  if (legacyDrop > 0) {
+    let creditedLegacy = legacyDrop;
+    const refForLegacy = multiModel ? conservativeMinRate : groupRate;
+    if (refForLegacy && legacyW > 0) {
+      const legacyRate = legacyW / legacyDrop;
+      if (legacyRate < refForLegacy / LEGACY_BLOCK_RATIO_TOLERANCE) {
+        creditedLegacy = Math.min(legacyDrop, legacyW / refForLegacy);
+      }
+    }
+    total += creditedLegacy;
+  }
+
+  let carryDrop = 0;
+  let prevTs = null;
+  let firstSampleCredited = null;
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
+    if (!s || !(Number(s.d) > 0) || !(Number(s.w) > 0)) continue;
+    const d = Number(s.d);
+    const w = Number(s.w);
+    const ts = Number(s.ts) || 0;
+    if (prevTs != null && ts > 0 && ts - prevTs > LAG_CARRY_WINDOW_MS) {
+      carryDrop = 0;
+    }
+
+    let refRate = null;
+    if (!multiModel) {
+      refRate = groupRate;
+    } else if (s.modelKey) {
+      refRate = modelRates.get(s.modelKey) || null;
+    } else {
+      refRate = conservativeMinRate;
+    }
+
+    let credited = d;
+    if (refRate && refRate > 0) {
+      const expectedDrop = w / refRate;
+      const budgetDrop = expectedDrop + carryDrop;
+      if (d > budgetDrop * CONTAMINATION_RATIO_TOLERANCE) {
+        credited = Math.min(d, budgetDrop);
+        carryDrop = 0;
+      } else {
+        credited = d;
+        carryDrop = Math.max(0, budgetDrop - d);
+      }
+    } else {
+      carryDrop = 0;
+    }
+
+    if (firstSampleCredited === null) {
+      firstSampleCredited = credited;
+    }
+    total += credited;
+    if (ts > 0) prevTs = ts;
+  }
+
+  if (maxPossible != null) {
+    total = Math.min(maxPossible, total);
+  }
+  return {
+    observedLocalDrop: Number(Math.max(0, total).toFixed(4)),
+    firstSampleCredited: firstSampleCredited != null ? firstSampleCredited : 0,
+  };
+}
+
+function shallowEqualNumberMap(a, b) {
+  const objA = a && typeof a === 'object' ? a : {};
+  const objB = b && typeof b === 'object' ? b : {};
+  const keysA = Object.keys(objA);
+  const keysB = Object.keys(objB);
+  if (keysA.length !== keysB.length) return false;
+  for (const k of keysA) {
+    if (objA[k] !== objB[k]) return false;
+  }
+  return true;
 }
 
 /**
@@ -467,10 +690,10 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
       }
       const allowLegacy = !multiAccountDetected;
       const anchorAt = startedAt < now && remainingFraction < FULL_REBOUND_TARGET_FRACTION ? now : startedAt;
-      const initialSettled =
+      const initialStats =
         calls && remainingFraction < FULL_REBOUND_TARGET_FRACTION
-          ? sumGroupWeightedTokensForCycle(getDedupedCalls(), email, groupKey, activeRawGroups, startedAt, allowLegacy, weights)
-          : 0;
+          ? collectGroupWeightedStatsForCycle(getDedupedCalls(), email, groupKey, activeRawGroups, startedAt, allowLegacy, weights)
+          : { weightedTokens: 0, byModel: {} };
       accountEntry.groups[groupKey] = {
         groupKey,
         displayName,
@@ -483,7 +706,14 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
         allowUnassignedLegacy: allowLegacy,
         cycleStartRemainingFraction: remainingFraction,
         observedLocalDrop: 0,
-        lastSettledWeightedTokens: initialSettled,
+        archivedObservedLocalDrop: 0,
+        legacyObservedLocalDrop: 0,
+        legacySettledWeightedTokens: 0,
+        dropSamples: [],
+        localDropTracked: Boolean(calls),
+        anchorSettledWeightedTokens: initialStats.weightedTokens,
+        lastSettledWeightedTokens: initialStats.weightedTokens,
+        lastSettledModelWeights: initialStats.byModel,
         accountingVersion: QUOTA_CYCLE_ACCOUNTING_VERSION,
         lastResetTime: resetTime,
         lastResetMs: resetMs,
@@ -532,10 +762,10 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
 
     if (resetReason) {
       const anchorAt = nextStartedAt < now && remainingFraction < FULL_REBOUND_TARGET_FRACTION ? now : nextStartedAt;
-      const initialSettled =
+      const initialStats =
         calls && nextStartedAt < now && remainingFraction < FULL_REBOUND_TARGET_FRACTION
-          ? sumGroupWeightedTokensForCycle(getDedupedCalls(), email, groupKey, activeRawGroups, nextStartedAt, false, weights)
-          : 0;
+          ? collectGroupWeightedStatsForCycle(getDedupedCalls(), email, groupKey, activeRawGroups, nextStartedAt, false, weights)
+          : { weightedTokens: 0, byModel: {} };
       accountEntry.groups[groupKey] = {
         groupKey,
         displayName,
@@ -548,7 +778,14 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
         allowUnassignedLegacy: false,
         cycleStartRemainingFraction: remainingFraction,
         observedLocalDrop: 0,
-        lastSettledWeightedTokens: initialSettled,
+        archivedObservedLocalDrop: 0,
+        legacyObservedLocalDrop: 0,
+        legacySettledWeightedTokens: 0,
+        dropSamples: [],
+        localDropTracked: Boolean(calls),
+        anchorSettledWeightedTokens: initialStats.weightedTokens,
+        lastSettledWeightedTokens: initialStats.weightedTokens,
+        lastSettledModelWeights: initialStats.byModel,
         accountingVersion: QUOTA_CYCLE_ACCOUNTING_VERSION,
         lastResetTime: resetTime,
         lastResetMs: resetMs,
@@ -570,48 +807,113 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
           : null;
       let nextObservedLocalDrop = Math.max(0, Number(prev.observedLocalDrop) || 0);
       let nextSettledWeighted = Math.max(0, Number(prev.lastSettledWeightedTokens) || 0);
+      let nextAnchorSettledWeighted =
+        Number.isFinite(Number(prev.anchorSettledWeightedTokens))
+          ? Math.max(0, Number(prev.anchorSettledWeightedTokens))
+          : null;
+      let nextSettledModelWeights =
+        prev.lastSettledModelWeights && typeof prev.lastSettledModelWeights === 'object'
+          ? { ...prev.lastSettledModelWeights }
+          : {};
+      let nextDropSamples = sanitizeDropSamples(prev.dropSamples);
+      let nextArchivedDrop = Math.max(0, Number(prev.archivedObservedLocalDrop) || 0);
+      let nextLegacyDrop = Math.max(0, Number(prev.legacyObservedLocalDrop) || 0);
+      let nextLegacyWeighted = Math.max(0, Number(prev.legacySettledWeightedTokens) || 0);
+      let nextLocalDropTracked = Boolean(prev.localDropTracked) || Boolean(calls);
       let nextAccountingVersion = Number(prev.accountingVersion) || 1;
+      let samplesMutated = false;
 
-      if (
-        calls &&
-        isValidFraction(prev.lastRemainingFraction) &&
-        remainingFraction < prev.lastRemainingFraction - 0.0001
-      ) {
-        const drop = prev.lastRemainingFraction - remainingFraction;
-        const currentWeighted = sumGroupWeightedTokensForCycle(
-          getDedupedCalls(),
-          email,
-          groupKey,
-          activeRawGroups,
-          prev.startedAt || now,
-          Boolean(prev.allowUnassignedLegacy),
-          weights
-        );
-        if (currentWeighted > nextSettledWeighted) {
-          const cap = maxPossible != null ? maxPossible : Math.max(0, 1 - remainingFraction);
-          nextObservedLocalDrop = Number(Math.min(cap, nextObservedLocalDrop + drop).toFixed(4));
-          nextSettledWeighted = currentWeighted;
-        } else if (currentWeighted < nextSettledWeighted) {
-          nextSettledWeighted = currentWeighted;
-        }
-        nextAccountingVersion = QUOTA_CYCLE_ACCOUNTING_VERSION;
-      } else if (calls && nextSettledWeighted > 0 && nextAccountingVersion !== QUOTA_CYCLE_ACCOUNTING_VERSION) {
-        const currentWeighted = sumGroupWeightedTokensForCycle(
-          getDedupedCalls(),
-          email,
-          groupKey,
-          activeRawGroups,
-          prev.startedAt || now,
-          Boolean(prev.allowUnassignedLegacy),
-          weights
-        );
-        if (currentWeighted < nextSettledWeighted) {
-          nextSettledWeighted = currentWeighted;
+      if (calls && nextAccountingVersion < QUOTA_CYCLE_ACCOUNTING_VERSION) {
+        if (nextDropSamples.length === 0 && nextLegacyDrop === 0 && nextObservedLocalDrop > 0) {
+          nextLegacyDrop = nextObservedLocalDrop;
+          nextLegacyWeighted = nextSettledWeighted;
         }
         nextAccountingVersion = QUOTA_CYCLE_ACCOUNTING_VERSION;
       }
 
-      if (maxPossible != null && nextObservedLocalDrop > maxPossible) {
+      const cap = maxPossible != null ? maxPossible : Math.max(0, 1 - remainingFraction);
+      if (
+        calls &&
+        isValidFraction(prev.lastRemainingFraction) &&
+        remainingFraction < prev.lastRemainingFraction - MIN_DROP_TO_SETTLE
+      ) {
+        const drop = prev.lastRemainingFraction - remainingFraction;
+        const currentStats = collectGroupWeightedStatsForCycle(
+          getDedupedCalls(),
+          email,
+          groupKey,
+          activeRawGroups,
+          prev.startedAt || now,
+          Boolean(prev.allowUnassignedLegacy),
+          weights
+        );
+        const currentWeighted = currentStats.weightedTokens;
+        if (currentWeighted > nextSettledWeighted) {
+          const deltaW = currentWeighted - nextSettledWeighted;
+          const modelKey = resolveDeltaDominantModelKey(currentStats.byModel, nextSettledModelWeights);
+          const sample = {
+            w: Math.round(deltaW),
+            d: Number(drop.toFixed(6)),
+            ts: now,
+          };
+          if (modelKey) sample.modelKey = modelKey;
+          nextDropSamples.push(sample);
+          while (nextDropSamples.length > MAX_DROP_SAMPLES) {
+            const evalRes = computeAttributedLocalDrop(nextDropSamples, {
+              archivedObservedLocalDrop: nextArchivedDrop,
+              legacyObservedLocalDrop: nextLegacyDrop,
+              legacySettledWeightedTokens: nextLegacyWeighted,
+            });
+            nextArchivedDrop = Number((nextArchivedDrop + evalRes.firstSampleCredited).toFixed(6));
+            nextDropSamples.shift();
+          }
+          samplesMutated = true;
+          nextSettledWeighted = currentWeighted;
+          nextSettledModelWeights = currentStats.byModel;
+        } else if (currentWeighted < nextSettledWeighted) {
+          nextSettledWeighted = currentWeighted;
+          nextSettledModelWeights = currentStats.byModel;
+          if (nextLegacyWeighted > currentWeighted) nextLegacyWeighted = currentWeighted;
+          if (nextAnchorSettledWeighted != null && nextAnchorSettledWeighted > currentWeighted) {
+            nextAnchorSettledWeighted = currentWeighted;
+          }
+        }
+      } else if (
+        calls &&
+        (Number(prev.accountingVersion) || 1) < QUOTA_CYCLE_ACCOUNTING_VERSION
+      ) {
+        const currentStats = collectGroupWeightedStatsForCycle(
+          getDedupedCalls(),
+          email,
+          groupKey,
+          activeRawGroups,
+          prev.startedAt || now,
+          Boolean(prev.allowUnassignedLegacy),
+          weights
+        );
+        if (nextSettledWeighted > 0 && currentStats.weightedTokens < nextSettledWeighted) {
+          nextSettledWeighted = currentStats.weightedTokens;
+          if (nextLegacyWeighted > currentStats.weightedTokens) {
+            nextLegacyWeighted = currentStats.weightedTokens;
+          }
+          if (nextAnchorSettledWeighted != null && nextAnchorSettledWeighted > currentStats.weightedTokens) {
+            nextAnchorSettledWeighted = currentStats.weightedTokens;
+          }
+        }
+        if (Object.keys(nextSettledModelWeights).length === 0 && Object.keys(currentStats.byModel).length > 0) {
+          nextSettledModelWeights = currentStats.byModel;
+        }
+      }
+
+      if (nextDropSamples.length > 0 || nextArchivedDrop > 0 || nextLegacyDrop > 0) {
+        const computed = computeAttributedLocalDrop(nextDropSamples, {
+          archivedObservedLocalDrop: nextArchivedDrop,
+          legacyObservedLocalDrop: nextLegacyDrop,
+          legacySettledWeightedTokens: nextLegacyWeighted,
+          maxPossible: cap,
+        });
+        nextObservedLocalDrop = computed.observedLocalDrop;
+      } else if (maxPossible != null && nextObservedLocalDrop > maxPossible) {
         nextObservedLocalDrop = Number(maxPossible.toFixed(4));
       }
 
@@ -623,23 +925,39 @@ function reconcileAccountQuotaCycles(store, accountEmail, quotaGroups, options =
         prev.lastRemainingFraction !== remainingFraction ||
         prev.cycleStartRemainingFraction !== nextStartFrac ||
         (Number(prev.observedLocalDrop) || 0) !== nextObservedLocalDrop ||
+        (Number(prev.archivedObservedLocalDrop) || 0) !== nextArchivedDrop ||
+        (Number(prev.legacyObservedLocalDrop) || 0) !== nextLegacyDrop ||
+        (Number(prev.legacySettledWeightedTokens) || 0) !== nextLegacyWeighted ||
+        Boolean(prev.localDropTracked) !== nextLocalDropTracked ||
         (Number(prev.lastSettledWeightedTokens) || 0) !== nextSettledWeighted ||
-        (Number(prev.accountingVersion) || 1) !== nextAccountingVersion;
+        !shallowEqualNumberMap(prev.lastSettledModelWeights, nextSettledModelWeights) ||
+        (Number(prev.accountingVersion) || 1) !== nextAccountingVersion ||
+        samplesMutated;
 
       if (anchorChanged) {
-        accountEntry.groups[groupKey] = {
+        const updatedEntry = {
           ...prev,
           displayName: nextDisplayName,
           window: nextWindow,
           cycleStartRemainingFraction: nextStartFrac,
           observedLocalDrop: nextObservedLocalDrop,
+          archivedObservedLocalDrop: nextArchivedDrop,
+          legacyObservedLocalDrop: nextLegacyDrop,
+          legacySettledWeightedTokens: nextLegacyWeighted,
+          dropSamples: nextDropSamples,
+          localDropTracked: nextLocalDropTracked,
           lastSettledWeightedTokens: nextSettledWeighted,
+          lastSettledModelWeights: nextSettledModelWeights,
           accountingVersion: nextAccountingVersion,
           lastResetTime: resetTime,
           lastResetMs: resetMs,
           lastRemainingFraction: remainingFraction,
           lastSeenAt: now,
         };
+        if (nextAnchorSettledWeighted != null) {
+          updatedEntry.anchorSettledWeightedTokens = nextAnchorSettledWeighted;
+        }
+        accountEntry.groups[groupKey] = updatedEntry;
         changed = true;
       }
     }
@@ -879,13 +1197,43 @@ function buildQuotaCycleSummary(options = {}) {
       startFrac != null && remainingFraction != null
         ? Number(Math.max(0, startFrac - remainingFraction).toFixed(4))
         : null;
+    const persistedSamples = sanitizeDropSamples(acc.persisted?.dropSamples);
+    const hasSampleAccounting =
+      persistedSamples.length > 0 ||
+      Number(acc.persisted?.archivedObservedLocalDrop) > 0 ||
+      Number(acc.persisted?.legacyObservedLocalDrop) > 0;
+    const rawObservedLocalDrop = hasSampleAccounting
+      ? computeAttributedLocalDrop(persistedSamples, {
+          archivedObservedLocalDrop: acc.persisted?.archivedObservedLocalDrop,
+          legacyObservedLocalDrop: acc.persisted?.legacyObservedLocalDrop,
+          legacySettledWeightedTokens: acc.persisted?.legacySettledWeightedTokens,
+          maxPossible: observedAccountDrop,
+        }).observedLocalDrop
+      : Math.max(0, Number(acc.persisted?.observedLocalDrop) || 0);
+    const observedLocalDrop =
+      observedAccountDrop != null
+        ? Number(Math.min(rawObservedLocalDrop, observedAccountDrop).toFixed(4))
+        : rawObservedLocalDrop;
+    const observedLocalPct = Number((observedLocalDrop * 100).toFixed(1));
+    const localDropTracked = Boolean(acc.persisted?.localDropTracked);
+    const calibrationDrop = localDropTracked ? observedLocalDrop : observedAccountDrop;
+    let calibrationNumerator = acc.calibrationWeightedTokens;
+    if (localDropTracked && Number.isFinite(Number(acc.persisted?.lastSettledWeightedTokens))) {
+      const anchorSettled = Number.isFinite(Number(acc.persisted?.anchorSettledWeightedTokens))
+        ? Math.max(0, Number(acc.persisted.anchorSettledWeightedTokens))
+        : 0;
+      const settledDelta = Math.max(0, Number(acc.persisted.lastSettledWeightedTokens) - anchorSettled);
+      if (settledDelta > 0) {
+        calibrationNumerator = Math.min(acc.calibrationWeightedTokens, settledDelta);
+      }
+    }
     const canCalibrate = Boolean(
-      acc.calibrationWeightedTokens > 0 &&
-      observedAccountDrop != null &&
-      observedAccountDrop >= CALIBRATION_MIN_ACCOUNT_DROP
+      calibrationNumerator > 0 &&
+      calibrationDrop != null &&
+      calibrationDrop >= CALIBRATION_MIN_ACCOUNT_DROP
     );
     const suggestedReferenceWeightedTokens = canCalibrate
-      ? Math.round(acc.calibrationWeightedTokens / observedAccountDrop)
+      ? Math.round(calibrationNumerator / calibrationDrop)
       : null;
 
     const refTokens = acc.groupCfg.referenceWeightedTokens;
@@ -894,12 +1242,6 @@ function buildQuotaCycleSummary(options = {}) {
       refTokens && refTokens > 0
         ? Number(((acc.weightedTokens / refTokens) * 100).toFixed(1))
         : null;
-    const rawObservedLocalDrop = Math.max(0, Number(acc.persisted?.observedLocalDrop) || 0);
-    const observedLocalDrop =
-      observedAccountDrop != null
-        ? Number(Math.min(rawObservedLocalDrop, observedAccountDrop).toFixed(4))
-        : rawObservedLocalDrop;
-    const observedLocalPct = Number((observedLocalDrop * 100).toFixed(1));
     const pctSource = estimatedPct != null ? 'calibrated' : 'observed';
     const localPct = estimatedPct != null ? estimatedPct : observedLocalPct;
     const alertLevel = computeAlertLevel(localPct, warnPct);
@@ -923,6 +1265,7 @@ function buildQuotaCycleSummary(options = {}) {
       observedAccountDrop,
       observedLocalDrop,
       observedLocalPct,
+      calibrationDrop,
       localPct,
       pctSource,
       inputTokens: acc.inputTokens,
@@ -1142,7 +1485,14 @@ function manualResetAccountQuotaCycle(store, accountEmail, options = {}) {
       allowUnassignedLegacy: false,
       cycleStartRemainingFraction: isValidFraction(curFrac) ? curFrac : null,
       observedLocalDrop: 0,
+      archivedObservedLocalDrop: 0,
+      legacyObservedLocalDrop: 0,
+      legacySettledWeightedTokens: 0,
+      dropSamples: [],
+      localDropTracked: true,
+      anchorSettledWeightedTokens: 0,
       lastSettledWeightedTokens: 0,
+      lastSettledModelWeights: {},
       accountingVersion: QUOTA_CYCLE_ACCOUNTING_VERSION,
       lastResetTime: curResetTime,
       lastResetMs: curResetMs,

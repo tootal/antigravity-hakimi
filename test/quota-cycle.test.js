@@ -25,6 +25,9 @@ const {
   recordModelCalls,
   loadPricingLedger,
   collectTokenHistoryAsync,
+  fetchUserStatusFromHost,
+  scheduleQuotaBaselineRefresh,
+  QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS,
   saveQuotaCycleConfig,
   resetQuotaCycleManual,
   calibrateQuotaCycleGroup,
@@ -915,7 +918,7 @@ test('mid-cycle initial observation aligns calibration numerator with post-ancho
   assert.equal(sum.groups[0].canCalibrate, false);
   assert.equal(sum.groups[0].suggestedReferenceWeightedTokens, null);
 
-  // Now local user runs 20M weighted tokens after anchorAt and quota drops 0.866 -> 0.846 (observedAccountDrop = 0.05)
+  // Now local user runs 20M weighted tokens after anchorAt and quota drops 0.866 -> 0.846 (localDrop = 0.02, accountDrop = 0.05)
   calls.push({
     callId: 'post_anchor_1',
     accountEmail: email,
@@ -938,9 +941,31 @@ test('mid-cycle initial observation aligns calibration numerator with post-ancho
     now: tLater,
   });
   assert.equal(sum.groups[0].weightedTokens, 220_000_000);
+  assert.equal(sum.groups[0].observedLocalDrop, 0.02);
+  assert.equal(sum.groups[0].calibrationDrop, 0.02);
   assert.equal(sum.groups[0].canCalibrate, true);
-  // Post-anchor tokens 20M / observedAccountDrop 0.05 = 400M (never 220M / 0.05 = 4.4B)
-  assert.equal(sum.groups[0].suggestedReferenceWeightedTokens, 400_000_000);
+  // Post-anchor tokens 20M / observedLocalDrop 0.02 = 1B (excludes teammate's 0.03 drop)
+  assert.equal(sum.groups[0].suggestedReferenceWeightedTokens, 1_000_000_000);
+
+  // Additional unsettled calls after last drop must not distort suggestedReferenceWeightedTokens
+  calls.push({
+    callId: 'post_anchor_unsettled',
+    accountEmail: email,
+    model: 'Gemini 4 Neon (XHigh)',
+    inputTokens: 5_000_000,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    created_at: '2026-12-04T05:05:00Z',
+    timestamp: Date.parse('2026-12-04T05:05:00Z'),
+  });
+  const unsettledSum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.846, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: tLater + 300_000,
+  });
+  assert.equal(unsettledSum.groups[0].suggestedReferenceWeightedTokens, 1_000_000_000);
 
   // Legacy store without explicit anchorAt recovers anchor time from cycleId
   delete store.accounts[email].groups['gemini-models'].anchorAt;
@@ -951,7 +976,7 @@ test('mid-cycle initial observation aligns calibration numerator with post-ancho
     store,
     now: tLater,
   });
-  assert.equal(legacySum.groups[0].suggestedReferenceWeightedTokens, 400_000_000);
+  assert.equal(legacySum.groups[0].suggestedReferenceWeightedTokens, 1_000_000_000);
 });
 
 test('recordModelCalls preserves original timestamp on merge and quota cycle prefers created_at', () => {
@@ -1255,4 +1280,274 @@ test('observedLocalDrop clamps on minor quota rebound and re-baselines inflated 
     { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9413, resetTime: resetIso }] },
   ], { now: t0 + 10800_000, calls });
   assert.equal(store.accounts[email].groups['gemini-models'].observedLocalDrop, 0.0587);
+});
+
+test('rate-bounded attribution expels offline piggyback and concurrent carpool drops without clipping solo variance or mixed models', () => {
+  const email = 'shared-rate@example.com';
+  const resetIso = '2026-12-13T03:00:00Z';
+  const t0 = Date.parse('2026-12-06T06:00:00Z');
+  const calls = [];
+  const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+  const pushCall = (id, model, w, ts) => {
+    calls.push({
+      callId: id,
+      accountEmail: email,
+      model,
+      inputTokens: w,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      created_at: new Date(ts).toISOString(),
+      timestamp: ts,
+    });
+  };
+
+  // Cycle starts at 100%
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: t0, calls });
+
+  // Interval 0: Another PC used 3.3% offline; local sends 2M before baseline refresh -> total drop 0.0348
+  const t1 = t0 + 28 * 3600_000;
+  pushCall('p0', 'gemini-4-neon-xhigh', 2_000_000, t1 - 60_000);
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9652, resetTime: resetIso }] },
+  ], { now: t1, calls });
+
+  // Intervals 1 & 2: Pure local turns at ~1.12B pool rate (6M -> 0.0054, 8M -> 0.0071)
+  const t2 = t1 + 15 * 60_000;
+  pushCall('p1', 'Gemini 4 Neon (XHigh)', 6_000_000, t2 - 60_000);
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9598, resetTime: resetIso }] },
+  ], { now: t2, calls });
+
+  const t3 = t2 + 15 * 60_000;
+  pushCall('p2', 'gemini-4-neon-xhigh', 8_000_000, t3 - 60_000);
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9527, resetTime: resetIso }] },
+  ], { now: t3, calls });
+
+  // Piggyback 3.3% is retroactively expelled once 3 samples establish the ~1.12B rate (~1.43% local vs 4.73% total)
+  let sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9527, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: t3,
+  });
+  assert.ok(sum.groups[0].observedLocalDrop >= 0.0135 && sum.groups[0].observedLocalDrop <= 0.0155, `got ${sum.groups[0].observedLocalDrop}`);
+  assert.equal(sum.groups[0].canCalibrate, false, 'local drop < 2% must not offer calibration despite 4.73% total drop');
+
+  // Interval 3: Concurrent carpool overlap in same window (local 10M ~0.89% + other PC 1.5% -> total drop 0.0239)
+  const t4 = t3 + 20 * 60_000;
+  pushCall('p3', 'Gemini 4 Neon (XHigh)', 10_000_000, t4 - 60_000);
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9288, resetTime: resetIso }] },
+  ], { now: t4, calls });
+
+  sum = buildQuotaCycleSummary({
+    accountEmail: email,
+    quotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9288, resetTime: resetIso }] }],
+    calls,
+    store,
+    now: t4,
+  });
+  // Total local across 26M @ ~1.12B is ~2.32% (account total is 7.12%, other PC ~4.8%)
+  assert.ok(sum.groups[0].observedLocalDrop >= 0.022 && sum.groups[0].observedLocalDrop <= 0.0245, `got ${sum.groups[0].observedLocalDrop}`);
+  assert.equal(sum.groups[0].canCalibrate, true);
+  assert.ok(
+    sum.groups[0].suggestedReferenceWeightedTokens >= 1_050_000_000 &&
+    sum.groups[0].suggestedReferenceWeightedTokens <= 1_200_000_000,
+    `got ${sum.groups[0].suggestedReferenceWeightedTokens}`
+  );
+
+  // Solo user with normal +/-15% variance keeps 100% of drops (no false clipping)
+  const soloStore = { version: '1.0.0', updatedAt: '', accounts: {} };
+  const soloCalls = [];
+  const soloEmail = 'solo-var@example.com';
+  reconcileAccountQuotaCycles(soloStore, soloEmail, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: t0, calls: soloCalls });
+  let frac = 1.0;
+  const soloSteps = [
+    { w: 10_000_000, d: 0.010 }, // 1.00B
+    { w: 11_500_000, d: 0.010 }, // 1.15B
+    { w: 10_000_000, d: 0.010 }, // 1.00B
+    { w: 11_200_000, d: 0.010 }, // 1.12B
+  ];
+  soloSteps.forEach((st, idx) => {
+    const ts = t0 + (idx + 1) * 20 * 60_000;
+    soloCalls.push({
+      callId: `solo_${idx}`,
+      accountEmail: soloEmail,
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: st.w,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      created_at: new Date(ts - 30_000).toISOString(),
+      timestamp: ts - 30_000,
+    });
+    frac = Number((frac - st.d).toFixed(6));
+    reconcileAccountQuotaCycles(soloStore, soloEmail, [
+      { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: frac, resetTime: resetIso }] },
+    ], { now: ts, calls: soloCalls });
+  });
+  assert.equal(soloStore.accounts[soloEmail].groups['gemini-models'].observedLocalDrop, 0.04);
+
+  // Mixed-model solo user (cheaper Flash at 3B + heavier Neon at 1B) suffers zero cross-model false clipping
+  const mixedStore = { version: '1.0.0', updatedAt: '', accounts: {} };
+  const mixedCalls = [];
+  const mixedEmail = 'mixed-model@example.com';
+  reconcileAccountQuotaCycles(mixedStore, mixedEmail, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: t0, calls: mixedCalls });
+  let mFrac = 1.0;
+  const mixedSteps = [
+    { model: 'Gemini 4 Flash', w: 30_000_000, d: 0.01 },
+    { model: 'Gemini 4 Flash', w: 30_000_000, d: 0.01 },
+    { model: 'Gemini 4 Flash', w: 30_000_000, d: 0.01 },
+    { model: 'Gemini 4 Neon (XHigh)', w: 10_000_000, d: 0.01 },
+    { model: 'Gemini 4 Neon (XHigh)', w: 10_000_000, d: 0.01 },
+    { model: 'Gemini 4 Neon (XHigh)', w: 10_000_000, d: 0.01 },
+  ];
+  mixedSteps.forEach((st, idx) => {
+    const ts = t0 + (idx + 1) * 20 * 60_000;
+    mixedCalls.push({
+      callId: `mix_${idx}`,
+      accountEmail: mixedEmail,
+      model: st.model,
+      inputTokens: st.w,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      created_at: new Date(ts - 30_000).toISOString(),
+      timestamp: ts - 30_000,
+    });
+    mFrac = Number((mFrac - st.d).toFixed(6));
+    reconcileAccountQuotaCycles(mixedStore, mixedEmail, [
+      { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: mFrac, resetTime: resetIso }] },
+    ], { now: ts, calls: mixedCalls });
+  });
+  assert.equal(mixedStore.accounts[mixedEmail].groups['gemini-models'].observedLocalDrop, 0.06);
+});
+
+test('server quota lag carry-over, v2 legacy self-healing migration, and baseline refresh cooldown', async () => {
+  const resetIso = '2026-12-13T03:00:00Z';
+  const t0 = Date.parse('2026-12-06T06:00:00Z');
+
+  // 1. Server lag: partial drop followed by catch-up drop within 15 min preserves full local credit without spike poisoning
+  const lagEmail = 'lag@example.com';
+  const lagStore = { version: '1.0.0', updatedAt: '', accounts: {} };
+  const lagCalls = [];
+  reconcileAccountQuotaCycles(lagStore, lagEmail, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: t0, calls: lagCalls });
+
+  const lagSteps = [
+    { dtMin: 10, w: 10_000_000, rem: 0.998 }, // lagged partial drop 0.002 (5B spike)
+    { dtMin: 12, w: 2_000_000, rem: 0.989 },  // catch-up 2 min later: drop 0.009
+    { dtMin: 30, w: 10_000_000, rem: 0.980 }, // normal drop 0.009 (~1.11B)
+  ];
+  lagSteps.forEach((st, idx) => {
+    const ts = t0 + st.dtMin * 60_000;
+    lagCalls.push({
+      callId: `lag_${idx}`,
+      accountEmail: lagEmail,
+      model: 'Gemini 4 Neon (XHigh)',
+      inputTokens: st.w,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      created_at: new Date(ts - 30_000).toISOString(),
+      timestamp: ts - 30_000,
+    });
+    reconcileAccountQuotaCycles(lagStore, lagEmail, [
+      { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: st.rem, resetTime: resetIso }] },
+    ], { now: ts, calls: lagCalls });
+  });
+  assert.equal(lagStore.accounts[lagEmail].groups['gemini-models'].observedLocalDrop, 0.02);
+
+  // 2. Legacy v2 store with already-swallowed piggyback drop self-heals once 3 clean v3 samples arrive
+  const v2Email = 'legacy-v2@example.com';
+  const v2Store = {
+    version: '1.0.0',
+    updatedAt: '',
+    accounts: {
+      [v2Email]: {
+        config: { weights: { input: 1, output: 4, cacheRead: 0.1 }, groups: {} },
+        groups: {
+          'gemini-models': {
+            groupKey: 'gemini-models',
+            displayName: 'Gemini Models',
+            window: 'weekly',
+            cycleId: 'cyc_legacy',
+            startedAt: t0,
+            startedAtIso: new Date(t0).toISOString(),
+            resetReason: 'reset_time_shifted',
+            allowUnassignedLegacy: false,
+            cycleStartRemainingFraction: 1,
+            observedLocalDrop: 0.1346,
+            lastSettledWeightedTokens: 125_670_000,
+            accountingVersion: 2,
+            lastResetTime: resetIso,
+            lastResetMs: Date.parse(resetIso),
+            lastRemainingFraction: 0.855,
+            lastSeenAt: t0 + 3600_000,
+            previousCycles: [],
+          },
+        },
+      },
+    },
+  };
+  const v2Calls = [
+    {
+      callId: 'v2_base',
+      accountEmail: v2Email,
+      model: 'gemini-4-neon-xhigh',
+      inputTokens: 125_670_000,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      created_at: new Date(t0 + 1800_000).toISOString(),
+      timestamp: t0 + 1800_000,
+    },
+  ];
+  let rem = 0.855;
+  for (let i = 0; i < 3; i++) {
+    const ts = t0 + (i + 2) * 3600_000;
+    v2Calls.push({
+      callId: `v3_clean_${i}`,
+      accountEmail: v2Email,
+      model: 'gemini-4-neon-xhigh',
+      inputTokens: 1_120_000,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      created_at: new Date(ts - 60_000).toISOString(),
+      timestamp: ts - 60_000,
+    });
+    rem = Number((rem - 0.001).toFixed(6));
+    reconcileAccountQuotaCycles(v2Store, v2Email, [
+      { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: rem, resetTime: resetIso }] },
+    ], { now: ts, calls: v2Calls });
+  }
+  const healedDrop = v2Store.accounts[v2Email].groups['gemini-models'].observedLocalDrop;
+  // 125.67M / 1.12B = 11.22% + 0.30% new = 11.52% (self-healed down from 13.76%)
+  assert.ok(healedDrop >= 0.114 && healedDrop <= 0.117, `expected self-healed ~0.1152, got ${healedDrop}`);
+
+  // 3. Baseline refresh helper triggers forceRefresh once when due and respects 10-minute cooldown
+  const hostId = 'quota-baseline-refresh-test';
+  const quotaCalls = [];
+  const requestFn = async (method, body) => {
+    if (method === 'GetUserStatus') return { userStatus: { email: 'baseline@example.com' } };
+    if (method === 'GetAvailableModels') return {};
+    if (method === 'RetrieveUserQuotaSummary') {
+      quotaCalls.push({ forceRefresh: body.forceRefresh });
+      return { response: { groups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.9 }] }] } };
+    }
+    throw new Error(`Unexpected ${method}`);
+  };
+  const b0 = 1_710_000_000_000;
+  assert.equal(scheduleQuotaBaselineRefresh(hostId, b0), true);
+  await fetchUserStatusFromHost({ requestFn, remoteHostId: hostId, now: b0 });
+  assert.equal(quotaCalls[0].forceRefresh, true);
+  assert.equal(scheduleQuotaBaselineRefresh(hostId, b0 + 5 * 60_000), false);
+  assert.equal(scheduleQuotaBaselineRefresh(hostId, b0 + QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS), true);
+  await fetchUserStatusFromHost({ requestFn, remoteHostId: hostId, now: b0 + QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS });
+  assert.equal(quotaCalls[1].forceRefresh, true);
 });

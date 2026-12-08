@@ -462,12 +462,13 @@
       const rightActions = document.createElement('div');
       rightActions.className = 'qc-group-right';
 
-      if (g.canCalibrate && g.observedAccountDrop && g.pctSource !== 'calibrated') {
+      const calDrop = g.calibrationDrop != null ? g.calibrationDrop : g.observedAccountDrop;
+      if (g.canCalibrate && calDrop && g.pctSource !== 'calibrated') {
         const calBtn = document.createElement('button');
         calBtn.className = 'qc-mini-btn';
         calBtn.type = 'button';
         calBtn.textContent = `⚡ ${t('qc.btn.calibrate')}`;
-        calBtn.title = t('qc.btn.calibrateTip', { drop: Math.round(g.observedAccountDrop * 100) });
+        calBtn.title = t('qc.btn.calibrateTip', { drop: Math.round(calDrop * 100) });
         calBtn.addEventListener('click', () => { void triggerQuotaCycleCalibrate(g.groupKey); });
         rightActions.appendChild(calBtn);
       }
