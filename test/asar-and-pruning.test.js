@@ -463,6 +463,93 @@ test('asar-engine and packHakimiAsar preserve file-only unpacked/executable meta
   }
 });
 
+test('packHakimiAsar and replaceAsarIcon dynamically preserve arbitrary unpacked entries (e.g. 2.39.0 icon.ico)', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-asar-unpacked-239-'));
+  try {
+    const srcTree = path.join(tmp, 'src-tree');
+    fs.mkdirSync(path.join(srcTree, 'dist'), { recursive: true });
+    fs.mkdirSync(path.join(srcTree, 'node_modules', 'chrome-devtools-mcp', 'build'), { recursive: true });
+    fs.mkdirSync(path.join(srcTree, 'assets', 'native'), { recursive: true });
+
+    fs.writeFileSync(
+      path.join(srcTree, 'package.json'),
+      JSON.stringify({ name: 'antigravity', version: '2.39.0', main: 'dist/main.js' })
+    );
+    fs.writeFileSync(path.join(srcTree, 'dist', 'main.js'), '"use strict";\n');
+    fs.writeFileSync(
+      path.join(srcTree, 'dist', 'utils.js'),
+      [
+        '"use strict";',
+        'function createWindow(url, storageManager, options) {',
+        '    const win = {};',
+        '    void loadHubWindowUrl(win, url, options);',
+        '    return win;',
+        '}',
+        'const showOrCreateWindow = (port) => {',
+        '    const wins = [];',
+        '    if (wins.length > 0) {',
+        '        wins[0].focus();',
+        '    } else {',
+        '        createWindow(`${constants_1.WINDOW_ORIGIN}:${port}/`);',
+        '    }',
+        '};',
+        'function setupNodeWrapper(env) {',
+        '    return env;',
+        '}',
+      ].join('\n'),
+      'utf8'
+    );
+    fs.writeFileSync(path.join(srcTree, 'dist', 'preload.js'), '"use strict";\n', 'utf8');
+    fs.writeFileSync(path.join(srcTree, 'icon.png'), Buffer.from('original-png-bytes'));
+    fs.writeFileSync(path.join(srcTree, 'icon.ico'), Buffer.from('official-ico-bytes'));
+    fs.writeFileSync(
+      path.join(srcTree, 'node_modules', 'chrome-devtools-mcp', 'build', 'index.js'),
+      'console.log("mcp");\n',
+      'utf8'
+    );
+    fs.writeFileSync(path.join(srcTree, 'assets', 'native', 'extra.bin'), Buffer.from([1, 2, 3, 4]));
+
+    const expectedUnpacked = new Set([
+      'icon.ico',
+      'node_modules/chrome-devtools-mcp/build/index.js',
+      'assets/native/extra.bin',
+    ]);
+    const srcAsar = path.join(tmp, 'src.asar');
+    asarEngine.builtinAsar.createPackageWithOptions(srcTree, srcAsar, {
+      unpack: (rel) => expectedUnpacked.has(rel),
+    });
+
+    assert.deepEqual(asarEngine.collectUnpackedFiles(srcAsar), expectedUnpacked);
+
+    const destAsar = path.join(tmp, 'FakeHakimi239.app', 'Contents', 'Resources', 'app.asar');
+    const stateDir = path.join(tmp, 'state');
+    const packRes = packHakimiAsar({
+      srcAsar,
+      destAsar,
+      skipConfig: true,
+      stateDir,
+    });
+    assert.equal(packRes.ok, true);
+    assert.deepEqual(asarEngine.collectUnpackedFiles(destAsar), expectedUnpacked);
+    assert.equal(asarEngine.readAsarHeader(destAsar).header.files['icon.png'].unpacked, undefined);
+
+    fs.cpSync(`${srcAsar}.unpacked`, `${destAsar}.unpacked`, { recursive: true });
+    const replacementPng = path.join(tmp, 'custom-icon.png');
+    fs.writeFileSync(replacementPng, Buffer.from('custom-png-bytes'));
+
+    const swapRes = replaceAsarIcon({
+      asarPath: destAsar,
+      iconPng: replacementPng,
+    });
+    assert.equal(swapRes.ok, true);
+    assert.deepEqual(asarEngine.collectUnpackedFiles(destAsar), expectedUnpacked);
+    assert.equal(asarEngine.builtinAsar.extractFile(destAsar, 'icon.png').toString('utf8'), 'custom-png-bytes');
+    assert.equal(asarEngine.builtinAsar.extractFile(destAsar, 'icon.ico').toString('utf8'), 'official-ico-bytes');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('renamed script and package references have zero stale antigravity-unlock.sh mentions', () => {
   assert.equal(fs.existsSync(path.join(ROOT, 'build-hakimi.sh')), true, 'build-hakimi.sh must exist');
   assert.equal(fs.existsSync(path.join(ROOT, 'antigravity-unlock.sh')), false, 'antigravity-unlock.sh must be removed');

@@ -14,6 +14,7 @@ const {
   assertNotOfficialAntigravityApp,
   readAsarHeader,
   computeAsarHeaderSha256,
+  collectUnpackedFiles,
   builtinAsar,
 } = require('./asar-engine');
 
@@ -361,9 +362,10 @@ function packHakimiAsar(rawOpts = {}) {
       fs.chmodSync(destIconPng, 0o644);
     }
 
-    // 4. Repack ASAR while preserving metadata without duplicating .unpacked
+    // 4. Repack ASAR while dynamically preserving source unpacked entries without duplicating .unpacked
+    const unpackedFiles = collectUnpackedFiles(srcAsar);
     builtinAsar.createPackageWithOptions(workDir, destAsar, {
-      unpackDir: '**/chrome-devtools-mcp',
+      unpack: (rel) => unpackedFiles.has(rel),
       skipUnpackedWrite: true,
     });
 

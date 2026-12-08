@@ -34,6 +34,7 @@ const {
   isOfficialAntigravityPath,
   readAsarHeader,
   computeAsarHeaderSha256,
+  collectUnpackedFiles,
   builtinAsar,
   withNoAsar,
   getHakimiAppPath,
@@ -498,8 +499,9 @@ function replaceAsarIcon(rawOpts = {}) {
       fs.copyFileSync(iconPngPath, destIconPng);
       fs.chmodSync(destIconPng, 0o644);
 
+      const unpackedFiles = collectUnpackedFiles(targetAsar);
       builtinAsar.createPackageWithOptions(workDir, tmpDestAsar, {
-        unpackDir: '**/chrome-devtools-mcp',
+        unpack: (rel) => unpackedFiles.has(rel),
         skipUnpackedWrite: true,
       });
 

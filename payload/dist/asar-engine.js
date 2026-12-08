@@ -208,6 +208,28 @@ function computeAsarHeaderSha256(asarPath) {
   return crypto.createHash('sha256').update(headerBuf).digest('hex');
 }
 
+/**
+ * Collect relative POSIX paths of all file entries marked `unpacked: true` in an ASAR header.
+ */
+function collectUnpackedFiles(asarPath) {
+  const { header } = readAsarHeader(asarPath);
+  const unpacked = new Set();
+  function walk(node, prefix) {
+    if (!node || !node.files) return;
+    for (const name of Object.keys(node.files)) {
+      const child = node.files[name];
+      const rel = prefix ? `${prefix}/${name}` : name;
+      if (child && child.files) {
+        walk(child, rel);
+      } else if (child && child.unpacked) {
+        unpacked.add(rel);
+      }
+    }
+  }
+  walk(header, '');
+  return unpacked;
+}
+
 function makeUnpackMatcher(opts = {}) {
   const rawDir = opts.unpackDir ? String(opts.unpackDir).trim() : '';
   const dirPrefixes = [];
@@ -499,6 +521,7 @@ module.exports = {
   findAsarPath,
   readAsarHeader,
   computeAsarHeaderSha256,
+  collectUnpackedFiles,
   builtinAsar,
   loadAsarEngine,
 };
