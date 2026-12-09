@@ -286,6 +286,22 @@ async function handleSleepBlockerSettings(event, input) {
   }
 }
 
+async function handleWindowTabsSettings(event, input) {
+  if (!isLocalMainFrameSender(event)) throw new Error('仅允许本机主聊天窗口');
+  if (getRemoteBackendForSender(event.sender)) {
+    return { ok: false, error: '请在本机窗口配置窗口标签页' };
+  }
+  try {
+    const { getWindowTabsSettings, saveWindowTabsSettings } = require('./hakimi-window-tabs');
+    return {
+      ok: true,
+      data: input === undefined ? getWindowTabsSettings() : saveWindowTabsSettings(input),
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
 async function handleRestartHost(event, options = {}) {
   const url = isLocalMainFrameSender(event);
   if (!url) throw new Error('仅允许本机主聊天窗口');
@@ -496,6 +512,7 @@ function registerIpcOnce() {
 
   ipcMain.handle('context-meter:network-settings', handleNetworkSettings);
   ipcMain.handle('context-meter:sleep-blocker-settings', handleSleepBlockerSettings);
+  ipcMain.handle('context-meter:window-tabs-settings', handleWindowTabsSettings);
 
   ipcMain.on('context-meter:get-chinese-config-sync', (event) => {
     try {
@@ -1822,6 +1839,7 @@ async function handleFileCopy(event, payload = {}, deps = {}) {
 exports.handleModulesStatus = handleModulesStatus;
 exports.handleNetworkSettings = handleNetworkSettings;
 exports.handleSleepBlockerSettings = handleSleepBlockerSettings;
+exports.handleWindowTabsSettings = handleWindowTabsSettings;
 exports.handleToggleModule = handleToggleModule;
 exports.handleRestartHost = handleRestartHost;
 exports.probeRemoteAccountIdentity = probeRemoteAccountIdentity;

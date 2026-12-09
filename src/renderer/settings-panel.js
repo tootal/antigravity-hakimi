@@ -232,6 +232,211 @@
   void refreshSleepBlockerSettings();
 
   // -------------------------------------------------------------
+  // 模块 1.3: macOS 原生窗口标签页（自动合并 SSH 窗口）
+  // -------------------------------------------------------------
+  const windowTabsCard = el('window-tabs-card');
+  const windowTabsBadge = el('window-tabs-badge');
+  const windowTabsStatusNote = el('window-tabs-status-note');
+  const windowTabsRestartBtn = el('btn-window-tabs-restart');
+  const windowTabsAlwaysBarRow = el('window-tabs-always-bar-row');
+  const windowTabsAlwaysBarToggle = el('btn-toggle-always-show-tab-bar');
+  const windowTabsModeBtns = {
+    all: el('btn-window-tabs-all'),
+    'ssh-only': el('btn-window-tabs-ssh-only'),
+    off: el('btn-window-tabs-off'),
+  };
+  let windowTabsState = {
+    mode: 'all',
+    alwaysShowTabBar: true,
+    supported: false,
+    patched: true,
+    restartRequired: false,
+  };
+  let windowTabsLoaded = false;
+  let windowTabsSaving = false;
+  let windowTabsRestarting = false;
+  let windowTabsErrorText = '';
+
+  function renderWindowTabsSettings() {
+    if (!windowTabsCard) return;
+    const isRemote = Boolean(getRemoteSshMeta());
+    const visible = !isRemote && windowTabsLoaded && windowTabsState.supported === true;
+    windowTabsCard.hidden = !visible;
+    if (!visible) return;
+
+    const mode = ['all', 'ssh-only', 'off'].includes(windowTabsState.mode) ? windowTabsState.mode : 'all';
+    const pending = Boolean(windowTabsState.restartRequired);
+    for (const [k, btn] of Object.entries(windowTabsModeBtns)) {
+      if (!btn) continue;
+      const active = k === mode;
+      if (active) addClass(btn, 'active');
+      else removeClass(btn, 'active');
+      btn.setAttribute?.('aria-pressed', String(active));
+      btn.disabled = windowTabsSaving || windowTabsRestarting;
+    }
+    if (windowTabsAlwaysBarRow) {
+      windowTabsAlwaysBarRow.hidden = mode === 'off';
+    }
+    if (windowTabsAlwaysBarToggle) {
+      const alwaysShow = windowTabsState.alwaysShowTabBar !== false;
+      windowTabsAlwaysBarToggle.setAttribute('aria-checked', String(alwaysShow));
+      windowTabsAlwaysBarToggle.setAttribute('data-checked', String(alwaysShow));
+      if (windowTabsAlwaysBarToggle.dataset) windowTabsAlwaysBarToggle.dataset.checked = String(alwaysShow);
+      windowTabsAlwaysBarToggle.disabled = windowTabsSaving || windowTabsRestarting || mode === 'off';
+    }
+    if (windowTabsRestartBtn) {
+      windowTabsRestartBtn.hidden = !pending;
+      windowTabsRestartBtn.disabled = windowTabsSaving || windowTabsRestarting || !pending;
+    }
+    if (windowTabsBadge) {
+      if (windowTabsErrorText && !windowTabsLoaded) {
+        windowTabsBadge.textContent = t('mod.readFail');
+        windowTabsBadge.className = 'key-pill pill-muted';
+      } else if (pending) {
+        windowTabsBadge.textContent = t('windowTabs.badgePending');
+        windowTabsBadge.className = 'key-pill pill-warn';
+      } else if (mode === 'all') {
+        windowTabsBadge.textContent = t('windowTabs.badgeAll');
+        windowTabsBadge.className = 'key-pill pill-ok';
+      } else if (mode === 'ssh-only') {
+        windowTabsBadge.textContent = t('windowTabs.badgeSshOnly');
+        windowTabsBadge.className = 'key-pill pill-ok';
+      } else {
+        windowTabsBadge.textContent = t('windowTabs.badgeOff');
+        windowTabsBadge.className = 'key-pill pill-muted';
+      }
+    }
+    if (windowTabsStatusNote) {
+      if (windowTabsErrorText) {
+        windowTabsStatusNote.textContent = windowTabsErrorText;
+      } else if (windowTabsState.patched === false) {
+        windowTabsStatusNote.textContent = t('windowTabs.statusUnpatched');
+      } else if (pending) {
+        windowTabsStatusNote.textContent = t('windowTabs.statusRestartRequired');
+      } else if (mode === 'all') {
+        windowTabsStatusNote.textContent = t('windowTabs.statusAll');
+      } else if (mode === 'off') {
+        windowTabsStatusNote.textContent = t('windowTabs.statusOff');
+      } else {
+        windowTabsStatusNote.textContent = t('windowTabs.statusSshOnly');
+      }
+    }
+  }
+
+  async function refreshWindowTabsSettings() {
+    if (!windowTabsCard) return;
+    if (getRemoteSshMeta()) {
+      renderWindowTabsSettings();
+      return;
+    }
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.windowTabsSettings : null;
+    if (typeof apiFn !== 'function') {
+      windowTabsLoaded = false;
+      renderWindowTabsSettings();
+      return;
+    }
+    try {
+      const res = await apiFn();
+      if (!res?.ok || !res.data) throw new Error(res?.error || t('mod.readFail'));
+      windowTabsState = {
+        mode: res.data.mode || 'all',
+        alwaysShowTabBar: res.data.alwaysShowTabBar !== false,
+        supported: res.data.supported === true,
+        patched: res.data.patched !== false,
+        restartRequired: res.data.restartRequired === true,
+      };
+      windowTabsLoaded = true;
+      windowTabsErrorText = '';
+      renderWindowTabsSettings();
+    } catch (error) {
+      windowTabsErrorText = error?.message || t('mod.readFail');
+      renderWindowTabsSettings();
+    }
+  }
+
+  for (const [modeKey, btn] of Object.entries(windowTabsModeBtns)) {
+    btn?.addEventListener('click', async () => {
+      if (windowTabsSaving || windowTabsRestarting || !windowTabsLoaded) return;
+      if (windowTabsState.mode === modeKey) return;
+      const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.windowTabsSettings : null;
+      if (typeof apiFn !== 'function') {
+        windowTabsErrorText = t('msg.noHostBridge');
+        renderWindowTabsSettings();
+        return;
+      }
+      windowTabsSaving = true;
+      windowTabsErrorText = '';
+      renderWindowTabsSettings();
+      try {
+        const res = await apiFn({ mode: modeKey });
+        if (!res?.ok || !res.data) throw new Error(res?.error || t('msg.saveFail'));
+        windowTabsState = {
+          mode: res.data.mode || modeKey,
+          alwaysShowTabBar: res.data.alwaysShowTabBar !== false,
+          supported: res.data.supported === true,
+          patched: res.data.patched !== false,
+          restartRequired: res.data.restartRequired === true,
+        };
+      } catch (error) {
+        windowTabsErrorText = error?.message || t('msg.saveFail');
+      } finally {
+        windowTabsSaving = false;
+        renderWindowTabsSettings();
+      }
+    });
+  }
+
+  windowTabsAlwaysBarToggle?.addEventListener('click', async () => {
+    if (windowTabsSaving || windowTabsRestarting || !windowTabsLoaded || windowTabsState.mode === 'off') return;
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.windowTabsSettings : null;
+    if (typeof apiFn !== 'function') {
+      windowTabsErrorText = t('msg.noHostBridge');
+      renderWindowTabsSettings();
+      return;
+    }
+    const nextAlways = windowTabsState.alwaysShowTabBar === false;
+    windowTabsSaving = true;
+    windowTabsErrorText = '';
+    renderWindowTabsSettings();
+    try {
+      const res = await apiFn({ alwaysShowTabBar: nextAlways });
+      if (!res?.ok || !res.data) throw new Error(res?.error || t('msg.saveFail'));
+      windowTabsState = {
+        mode: res.data.mode || windowTabsState.mode,
+        alwaysShowTabBar: res.data.alwaysShowTabBar !== false,
+        supported: res.data.supported === true,
+        patched: res.data.patched !== false,
+        restartRequired: res.data.restartRequired === true,
+      };
+    } catch (error) {
+      windowTabsErrorText = error?.message || t('msg.saveFail');
+    } finally {
+      windowTabsSaving = false;
+      renderWindowTabsSettings();
+    }
+  });
+
+  windowTabsRestartBtn?.addEventListener('click', async () => {
+    if (windowTabsRestarting) return;
+    windowTabsRestarting = true;
+    renderWindowTabsSettings();
+    try {
+      const res = await invokeRestartHostApi();
+      if (!res?.ok || res.supported === false) {
+        windowTabsRestarting = false;
+        windowTabsErrorText = res?.error || t('msg.noHostBridge');
+        renderWindowTabsSettings();
+      }
+    } catch (error) {
+      windowTabsRestarting = false;
+      windowTabsErrorText = error?.message || t('msg.noHostBridge');
+      renderWindowTabsSettings();
+    }
+  });
+  renderWindowTabsSettings();
+  void refreshWindowTabsSettings();
+
+  // -------------------------------------------------------------
   // 模块 1.5: 插件面板语言 (Context Meter) 与客户端语言 (Antigravity)
   // -------------------------------------------------------------
   const panelLangBtns = {
@@ -288,6 +493,7 @@
     applyStaticPanelTranslations(shadow);
     renderNetworkSettings();
     try { renderSleepBlockerSettings(); } catch {}
+    try { renderWindowTabsSettings(); } catch {}
 
     try {
       if (colorDrawerArrow && colorDrawerBody) {
@@ -330,6 +536,7 @@
         void refreshHakimiUpgradeStatus();
         void refreshHakimiIconStatus();
         void refreshSleepBlockerSettings();
+        void refreshWindowTabsSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } catch {}
@@ -1528,6 +1735,7 @@
   const SETTINGS_COLLAPSIBLE_CARDS = [
     { cardId: 'hakimi-upgrade-card', toggleId: 'btn-collapse-hakimi-upgrade', bodyId: 'hakimi-upgrade-body' },
     { cardId: 'sleep-blocker-card', toggleId: 'btn-collapse-sleep-blocker', bodyId: 'sleep-blocker-body' },
+    { cardId: 'window-tabs-card', toggleId: 'btn-collapse-window-tabs', bodyId: 'window-tabs-body' },
     { cardId: 'network-settings-card', toggleId: 'btn-collapse-network-settings', bodyId: 'network-settings-body' },
     { cardId: 'client-lang-card', toggleId: 'btn-collapse-client-lang', bodyId: 'client-lang-body' },
     { cardId: 'cli-unlock-card', toggleId: 'btn-collapse-cli-unlock', bodyId: 'cli-unlock-body' },
@@ -1593,6 +1801,7 @@
     void refreshHakimiUpgradeStatus();
     void refreshHakimiIconStatus({ consumeLastResult: true });
     void refreshSleepBlockerSettings();
+    void refreshWindowTabsSettings();
   }, 500);
   setTimeout(() => {
     if (currentChineseEnabled) {

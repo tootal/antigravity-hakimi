@@ -176,6 +176,7 @@
         if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
         if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
         if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
+        if (typeof refreshWindowTabsSettings === 'function') void refreshWindowTabsSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } else {
@@ -772,6 +773,7 @@
       if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
       if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
       if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
+      if (typeof refreshWindowTabsSettings === 'function') void refreshWindowTabsSettings();
       if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
     }
     positionFloatingPanels();
@@ -2240,6 +2242,7 @@
     },
     jumpSideQuestionUnreadForTest: (parentId, sqId) => jumpToUnreadSideQuestion(parentId, null, sqId),
     refreshSleepBlockerForTest: () => refreshSleepBlockerSettings(),
+    refreshWindowTabsForTest: () => refreshWindowTabsSettings(),
     toggleSettingsCardForTest: (cardId, forceExpanded) => toggleSettingsCard(cardId, forceExpanded),
     getSettingsCardsCollapsedStateForTest: () => getSettingsCardsCollapsedState(),
     getPanelLanguage: () => getPanelLanguage(),

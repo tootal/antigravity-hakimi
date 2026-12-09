@@ -2107,6 +2107,38 @@
           </div>
         </div>
 
+        <!-- 0.6 macOS 原生窗口标签页（合并 SSH 窗口） -->
+        <div class="ctx-settings-card" id="window-tabs-card" data-collapsed="true" hidden>
+          <button id="btn-collapse-window-tabs" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="window-tabs-body">
+            <span class="ctx-settings-card-title" data-i18n="windowTabs.title">🗂️ 窗口标签页（macOS）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="window-tabs-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="window-tabs-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="windowTabs.desc">使用 macOS 系统原生窗口标签页自动合并多个 SSH 窗口，支持 Ctrl+Tab 切换、拖出拆分为独立窗口与单标签关闭断连；启用标签页的窗口将使用系统原生标题栏以承载标签条。</div>
+            <div class="ctx-segmented ctx-lang-segmented" id="window-tabs-segmented" role="group" aria-label="窗口标签页模式" data-i18n-aria="windowTabs.aria">
+              <button id="btn-window-tabs-all" class="ctx-seg-btn" type="button" data-window-tabs-mode="all" data-i18n="windowTabs.mode.all">本地 + SSH</button>
+              <button id="btn-window-tabs-ssh-only" class="ctx-seg-btn" type="button" data-window-tabs-mode="ssh-only" data-i18n="windowTabs.mode.sshOnly">仅合并 SSH</button>
+              <button id="btn-window-tabs-off" class="ctx-seg-btn" type="button" data-window-tabs-mode="off" data-i18n="windowTabs.mode.off">关闭</button>
+            </div>
+            <label class="ctx-toggle-row" for="btn-toggle-always-show-tab-bar" id="window-tabs-always-bar-row">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="windowTabs.alwaysShowTabBar">单窗口常驻显示标签栏</span>
+                <span class="ctx-toggle-row-sub" data-i18n="windowTabs.alwaysShowTabBarSub">无需先连接 SSH，打开即可点击标签栏右侧「+」新建本地标签页（即时生效）</span>
+              </span>
+              <button id="btn-toggle-always-show-tab-bar" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" aria-label="单窗口常驻显示标签栏" data-i18n-aria="windowTabs.alwaysShowTabBar" disabled>
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+            <div id="window-tabs-status-note" class="ctx-client-lang-note" role="status">—</div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-window-tabs-restart" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="network.restart">立即重启</button>
+            </div>
+          </div>
+        </div>
+
         <div class="ctx-settings-card" id="network-settings-card" data-collapsed="true">
           <button id="btn-collapse-network-settings" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="network-settings-body">
             <span class="ctx-settings-card-title" data-i18n="network.title">🌐 网络代理</span>
@@ -3173,6 +3205,24 @@
     'sleepBlocker.statusActiveKeep': { 'zh-CN': '当前生效：原生防休眠已开启，正在以「保持常亮」模式运行（prevent-display-sleep）。', 'zh-TW': '目前生效：原生防休眠已開啟，正以「保持常亮」模式運行（prevent-display-sleep）。', en: 'Active: Native Keep computer awake is ON, running in keep-display-awake mode (prevent-display-sleep).' },
     'sleepBlocker.statusNativeOff': { 'zh-CN': '原生「保持电脑处于唤醒状态」当前未开启；开启后将自动按此策略生效。', 'zh-TW': '原生「保持電腦處於喚醒狀態」目前未開啟；開啟後將自動按此策略生效。', en: 'Native "Keep computer awake" is currently off; this policy will apply automatically once enabled.' },
     'sleepBlocker.statusUnpatched': { 'zh-CN': '主程序防休眠钩子尚未注入，请重新构建 哈基米.app 后生效。', 'zh-TW': '主程式防休眠鉤子尚未注入，請重新建置 哈基米.app 後生效。', en: 'Main-process sleep blocker hook is not installed; rebuild 哈基米.app to activate.' },
+
+    'windowTabs.title': { 'zh-CN': '🗂️ 窗口标签页（macOS）', 'zh-TW': '🗂️ 視窗分頁（macOS）', en: '🗂️ Window Tabs (macOS)' },
+    'windowTabs.aria': { 'zh-CN': '窗口标签页模式', 'zh-TW': '視窗分頁模式', en: 'Window tabbing mode' },
+    'windowTabs.desc': { 'zh-CN': '使用 macOS 系统原生窗口标签页自动合并多个 SSH 窗口，支持 Ctrl+Tab 切换、拖出拆分为独立窗口与单标签关闭断连；启用标签页的窗口将使用系统原生标题栏以承载标签条。', 'zh-TW': '使用 macOS 系統原生視窗分頁自動合併多個 SSH 視窗，支援 Ctrl+Tab 切換、拖出拆分為獨立視窗與單分頁關閉斷線；啟用分頁的視窗將使用系統原生標題列以承載分頁列。', en: 'Groups multiple SSH windows into native macOS window tabs with Ctrl+Tab switching, drag-to-detach, and per-tab disconnect. Tabbed windows use the native macOS title bar to host the tab strip.' },
+    'windowTabs.mode.sshOnly': { 'zh-CN': '仅合并 SSH', 'zh-TW': '僅合併 SSH', en: 'SSH only' },
+    'windowTabs.mode.all': { 'zh-CN': '本地 + SSH', 'zh-TW': '本機 + SSH', en: 'Local + SSH' },
+    'windowTabs.mode.off': { 'zh-CN': '关闭', 'zh-TW': '關閉', en: 'Off' },
+    'windowTabs.badgeSshOnly': { 'zh-CN': '仅合并 SSH', 'zh-TW': '僅合併 SSH', en: 'SSH tabs' },
+    'windowTabs.badgeAll': { 'zh-CN': '全部合并', 'zh-TW': '全部合併', en: 'All tabbed' },
+    'windowTabs.badgeOff': { 'zh-CN': '独立窗口', 'zh-TW': '獨立視窗', en: 'Separate' },
+    'windowTabs.badgePending': { 'zh-CN': '待重启生效', 'zh-TW': '待重啟生效', en: 'Restart required' },
+    'windowTabs.statusSshOnly': { 'zh-CN': '本地窗口保持无边框外观；新打开的多台 SSH 窗口会自动合并进同一个 SSH 标签页窗口。', 'zh-TW': '本機視窗維持無邊框外觀；新開啟的多台 SSH 視窗會自動合併至同一個 SSH 分頁視窗。', en: 'Local window stays borderless; newly opened SSH hosts auto-merge into one shared SSH tabbed window.' },
+    'windowTabs.statusAll': { 'zh-CN': '本地窗口与所有 SSH 窗口统一合并为单个原生标签页窗口（通过原生标题栏承载标签条）。', 'zh-TW': '本機視窗與所有 SSH 視窗統一合併為單一原生分頁視窗（透過原生標題列承載分頁列）。', en: 'Local and all SSH windows merge into a single native tabbed window.' },
+    'windowTabs.statusOff': { 'zh-CN': '已关闭原生标签页合并，每台 SSH 主机恢复为独立窗口。', 'zh-TW': '已關閉原生分頁合併，每台 SSH 主機恢復為獨立視窗。', en: 'Native window tabbing is off; each SSH host opens in its own window.' },
+    'windowTabs.statusRestartRequired': { 'zh-CN': '已保存；当前已打开窗口的标题栏样式需重启客户端后完全生效。', 'zh-TW': '已儲存；目前開啟中視窗的標題列樣式需重啟用戶端後完全生效。', en: 'Saved. Restart the app so already-open windows switch title bar style.' },
+    'windowTabs.statusUnpatched': { 'zh-CN': '主程序窗口标签页钩子尚未注入，请重新构建 哈基米.app 后生效。', 'zh-TW': '主程式視窗分頁鉤子尚未注入，請重新建置 哈基米.app 後生效。', en: 'Main-process window-tabs hook is not installed; rebuild 哈基米.app to activate.' },
+    'windowTabs.alwaysShowTabBar': { 'zh-CN': '单窗口常驻显示标签栏', 'zh-TW': '單視窗常駐顯示分頁列', en: 'Always show tab bar in single window' },
+    'windowTabs.alwaysShowTabBarSub': { 'zh-CN': '无需先连接 SSH，打开即可点击标签栏右侧「+」新建本地标签页（即时生效）', 'zh-TW': '無需先連線 SSH，開啟即可點擊分頁列右側「+」新建本機分頁（即時生效）', en: 'Shows the native tab bar with the "+" button even with one tab so you can open new local tabs without SSH (applies immediately)' },
 
     // 齿轮设置页
     'settings.back': { 'zh-CN': '‹ 返回', 'zh-TW': '‹ 返回', en: '‹ Back' },
@@ -6121,6 +6171,7 @@
         if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
         if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
         if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
+        if (typeof refreshWindowTabsSettings === 'function') void refreshWindowTabsSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } else {
@@ -16268,6 +16319,7 @@
       if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
       if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
       if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
+      if (typeof refreshWindowTabsSettings === 'function') void refreshWindowTabsSettings();
       if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
     }
     positionFloatingPanels();
@@ -16998,6 +17050,211 @@
   void refreshSleepBlockerSettings();
 
   // -------------------------------------------------------------
+  // 模块 1.3: macOS 原生窗口标签页（自动合并 SSH 窗口）
+  // -------------------------------------------------------------
+  const windowTabsCard = el('window-tabs-card');
+  const windowTabsBadge = el('window-tabs-badge');
+  const windowTabsStatusNote = el('window-tabs-status-note');
+  const windowTabsRestartBtn = el('btn-window-tabs-restart');
+  const windowTabsAlwaysBarRow = el('window-tabs-always-bar-row');
+  const windowTabsAlwaysBarToggle = el('btn-toggle-always-show-tab-bar');
+  const windowTabsModeBtns = {
+    all: el('btn-window-tabs-all'),
+    'ssh-only': el('btn-window-tabs-ssh-only'),
+    off: el('btn-window-tabs-off'),
+  };
+  let windowTabsState = {
+    mode: 'all',
+    alwaysShowTabBar: true,
+    supported: false,
+    patched: true,
+    restartRequired: false,
+  };
+  let windowTabsLoaded = false;
+  let windowTabsSaving = false;
+  let windowTabsRestarting = false;
+  let windowTabsErrorText = '';
+
+  function renderWindowTabsSettings() {
+    if (!windowTabsCard) return;
+    const isRemote = Boolean(getRemoteSshMeta());
+    const visible = !isRemote && windowTabsLoaded && windowTabsState.supported === true;
+    windowTabsCard.hidden = !visible;
+    if (!visible) return;
+
+    const mode = ['all', 'ssh-only', 'off'].includes(windowTabsState.mode) ? windowTabsState.mode : 'all';
+    const pending = Boolean(windowTabsState.restartRequired);
+    for (const [k, btn] of Object.entries(windowTabsModeBtns)) {
+      if (!btn) continue;
+      const active = k === mode;
+      if (active) addClass(btn, 'active');
+      else removeClass(btn, 'active');
+      btn.setAttribute?.('aria-pressed', String(active));
+      btn.disabled = windowTabsSaving || windowTabsRestarting;
+    }
+    if (windowTabsAlwaysBarRow) {
+      windowTabsAlwaysBarRow.hidden = mode === 'off';
+    }
+    if (windowTabsAlwaysBarToggle) {
+      const alwaysShow = windowTabsState.alwaysShowTabBar !== false;
+      windowTabsAlwaysBarToggle.setAttribute('aria-checked', String(alwaysShow));
+      windowTabsAlwaysBarToggle.setAttribute('data-checked', String(alwaysShow));
+      if (windowTabsAlwaysBarToggle.dataset) windowTabsAlwaysBarToggle.dataset.checked = String(alwaysShow);
+      windowTabsAlwaysBarToggle.disabled = windowTabsSaving || windowTabsRestarting || mode === 'off';
+    }
+    if (windowTabsRestartBtn) {
+      windowTabsRestartBtn.hidden = !pending;
+      windowTabsRestartBtn.disabled = windowTabsSaving || windowTabsRestarting || !pending;
+    }
+    if (windowTabsBadge) {
+      if (windowTabsErrorText && !windowTabsLoaded) {
+        windowTabsBadge.textContent = t('mod.readFail');
+        windowTabsBadge.className = 'key-pill pill-muted';
+      } else if (pending) {
+        windowTabsBadge.textContent = t('windowTabs.badgePending');
+        windowTabsBadge.className = 'key-pill pill-warn';
+      } else if (mode === 'all') {
+        windowTabsBadge.textContent = t('windowTabs.badgeAll');
+        windowTabsBadge.className = 'key-pill pill-ok';
+      } else if (mode === 'ssh-only') {
+        windowTabsBadge.textContent = t('windowTabs.badgeSshOnly');
+        windowTabsBadge.className = 'key-pill pill-ok';
+      } else {
+        windowTabsBadge.textContent = t('windowTabs.badgeOff');
+        windowTabsBadge.className = 'key-pill pill-muted';
+      }
+    }
+    if (windowTabsStatusNote) {
+      if (windowTabsErrorText) {
+        windowTabsStatusNote.textContent = windowTabsErrorText;
+      } else if (windowTabsState.patched === false) {
+        windowTabsStatusNote.textContent = t('windowTabs.statusUnpatched');
+      } else if (pending) {
+        windowTabsStatusNote.textContent = t('windowTabs.statusRestartRequired');
+      } else if (mode === 'all') {
+        windowTabsStatusNote.textContent = t('windowTabs.statusAll');
+      } else if (mode === 'off') {
+        windowTabsStatusNote.textContent = t('windowTabs.statusOff');
+      } else {
+        windowTabsStatusNote.textContent = t('windowTabs.statusSshOnly');
+      }
+    }
+  }
+
+  async function refreshWindowTabsSettings() {
+    if (!windowTabsCard) return;
+    if (getRemoteSshMeta()) {
+      renderWindowTabsSettings();
+      return;
+    }
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.windowTabsSettings : null;
+    if (typeof apiFn !== 'function') {
+      windowTabsLoaded = false;
+      renderWindowTabsSettings();
+      return;
+    }
+    try {
+      const res = await apiFn();
+      if (!res?.ok || !res.data) throw new Error(res?.error || t('mod.readFail'));
+      windowTabsState = {
+        mode: res.data.mode || 'all',
+        alwaysShowTabBar: res.data.alwaysShowTabBar !== false,
+        supported: res.data.supported === true,
+        patched: res.data.patched !== false,
+        restartRequired: res.data.restartRequired === true,
+      };
+      windowTabsLoaded = true;
+      windowTabsErrorText = '';
+      renderWindowTabsSettings();
+    } catch (error) {
+      windowTabsErrorText = error?.message || t('mod.readFail');
+      renderWindowTabsSettings();
+    }
+  }
+
+  for (const [modeKey, btn] of Object.entries(windowTabsModeBtns)) {
+    btn?.addEventListener('click', async () => {
+      if (windowTabsSaving || windowTabsRestarting || !windowTabsLoaded) return;
+      if (windowTabsState.mode === modeKey) return;
+      const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.windowTabsSettings : null;
+      if (typeof apiFn !== 'function') {
+        windowTabsErrorText = t('msg.noHostBridge');
+        renderWindowTabsSettings();
+        return;
+      }
+      windowTabsSaving = true;
+      windowTabsErrorText = '';
+      renderWindowTabsSettings();
+      try {
+        const res = await apiFn({ mode: modeKey });
+        if (!res?.ok || !res.data) throw new Error(res?.error || t('msg.saveFail'));
+        windowTabsState = {
+          mode: res.data.mode || modeKey,
+          alwaysShowTabBar: res.data.alwaysShowTabBar !== false,
+          supported: res.data.supported === true,
+          patched: res.data.patched !== false,
+          restartRequired: res.data.restartRequired === true,
+        };
+      } catch (error) {
+        windowTabsErrorText = error?.message || t('msg.saveFail');
+      } finally {
+        windowTabsSaving = false;
+        renderWindowTabsSettings();
+      }
+    });
+  }
+
+  windowTabsAlwaysBarToggle?.addEventListener('click', async () => {
+    if (windowTabsSaving || windowTabsRestarting || !windowTabsLoaded || windowTabsState.mode === 'off') return;
+    const apiFn = typeof window !== 'undefined' ? window.contextMeterAPI?.windowTabsSettings : null;
+    if (typeof apiFn !== 'function') {
+      windowTabsErrorText = t('msg.noHostBridge');
+      renderWindowTabsSettings();
+      return;
+    }
+    const nextAlways = windowTabsState.alwaysShowTabBar === false;
+    windowTabsSaving = true;
+    windowTabsErrorText = '';
+    renderWindowTabsSettings();
+    try {
+      const res = await apiFn({ alwaysShowTabBar: nextAlways });
+      if (!res?.ok || !res.data) throw new Error(res?.error || t('msg.saveFail'));
+      windowTabsState = {
+        mode: res.data.mode || windowTabsState.mode,
+        alwaysShowTabBar: res.data.alwaysShowTabBar !== false,
+        supported: res.data.supported === true,
+        patched: res.data.patched !== false,
+        restartRequired: res.data.restartRequired === true,
+      };
+    } catch (error) {
+      windowTabsErrorText = error?.message || t('msg.saveFail');
+    } finally {
+      windowTabsSaving = false;
+      renderWindowTabsSettings();
+    }
+  });
+
+  windowTabsRestartBtn?.addEventListener('click', async () => {
+    if (windowTabsRestarting) return;
+    windowTabsRestarting = true;
+    renderWindowTabsSettings();
+    try {
+      const res = await invokeRestartHostApi();
+      if (!res?.ok || res.supported === false) {
+        windowTabsRestarting = false;
+        windowTabsErrorText = res?.error || t('msg.noHostBridge');
+        renderWindowTabsSettings();
+      }
+    } catch (error) {
+      windowTabsRestarting = false;
+      windowTabsErrorText = error?.message || t('msg.noHostBridge');
+      renderWindowTabsSettings();
+    }
+  });
+  renderWindowTabsSettings();
+  void refreshWindowTabsSettings();
+
+  // -------------------------------------------------------------
   // 模块 1.5: 插件面板语言 (Context Meter) 与客户端语言 (Antigravity)
   // -------------------------------------------------------------
   const panelLangBtns = {
@@ -17054,6 +17311,7 @@
     applyStaticPanelTranslations(shadow);
     renderNetworkSettings();
     try { renderSleepBlockerSettings(); } catch {}
+    try { renderWindowTabsSettings(); } catch {}
 
     try {
       if (colorDrawerArrow && colorDrawerBody) {
@@ -17096,6 +17354,7 @@
         void refreshHakimiUpgradeStatus();
         void refreshHakimiIconStatus();
         void refreshSleepBlockerSettings();
+        void refreshWindowTabsSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } catch {}
@@ -18294,6 +18553,7 @@
   const SETTINGS_COLLAPSIBLE_CARDS = [
     { cardId: 'hakimi-upgrade-card', toggleId: 'btn-collapse-hakimi-upgrade', bodyId: 'hakimi-upgrade-body' },
     { cardId: 'sleep-blocker-card', toggleId: 'btn-collapse-sleep-blocker', bodyId: 'sleep-blocker-body' },
+    { cardId: 'window-tabs-card', toggleId: 'btn-collapse-window-tabs', bodyId: 'window-tabs-body' },
     { cardId: 'network-settings-card', toggleId: 'btn-collapse-network-settings', bodyId: 'network-settings-body' },
     { cardId: 'client-lang-card', toggleId: 'btn-collapse-client-lang', bodyId: 'client-lang-body' },
     { cardId: 'cli-unlock-card', toggleId: 'btn-collapse-cli-unlock', bodyId: 'cli-unlock-body' },
@@ -18359,6 +18619,7 @@
     void refreshHakimiUpgradeStatus();
     void refreshHakimiIconStatus({ consumeLastResult: true });
     void refreshSleepBlockerSettings();
+    void refreshWindowTabsSettings();
   }, 500);
   setTimeout(() => {
     if (currentChineseEnabled) {
@@ -20675,6 +20936,7 @@
     },
     jumpSideQuestionUnreadForTest: (parentId, sqId) => jumpToUnreadSideQuestion(parentId, null, sqId),
     refreshSleepBlockerForTest: () => refreshSleepBlockerSettings(),
+    refreshWindowTabsForTest: () => refreshWindowTabsSettings(),
     toggleSettingsCardForTest: (cardId, forceExpanded) => toggleSettingsCard(cardId, forceExpanded),
     getSettingsCardsCollapsedStateForTest: () => getSettingsCardsCollapsedState(),
     getPanelLanguage: () => getPanelLanguage(),

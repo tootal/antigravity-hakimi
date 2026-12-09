@@ -21,6 +21,8 @@ const TAGS = {
   NETWORK_INIT_END: '// --- Antigravity Hakimi Network Init Injection End ---',
   SLEEP_BLOCKER_START: '// --- Antigravity Hakimi SleepBlocker Injection Start ---',
   SLEEP_BLOCKER_END: '// --- Antigravity Hakimi SleepBlocker Injection End ---',
+  WINDOW_TABS_START: '// --- Antigravity Hakimi Window Tabs Injection Start ---',
+  WINDOW_TABS_END: '// --- Antigravity Hakimi Window Tabs Injection End ---',
 };
 
 function validateSyntax(code, filename = 'script.js') {
@@ -53,10 +55,26 @@ function generateSleepBlockerUtilsCode() {
   );
 }
 
+function generateWindowTabsOptionsUtilsCode() {
+  return (
+    `    ${TAGS.WINDOW_TABS_START}\n` +
+    `    try { require("./hakimi-window-tabs").applyWindowTabOptions(windowOptions, { options, badge }); } catch (e) { try { console.warn("[HakimiWindowTabs] apply options failed:", e && e.message || e); } catch {} }\n` +
+    `    ${TAGS.WINDOW_TABS_END}\n`
+  );
+}
+
+function generateWindowTabsAttachUtilsCode() {
+  return (
+    `    ${TAGS.WINDOW_TABS_START}\n` +
+    `    try { require("./hakimi-window-tabs").attachWindowToTabGroup(win, { options, badge, openNewLocalWindow: () => { const _t = typeof resolveCurrentHubUrl === "function" ? resolveCurrentHubUrl(url) : url; return createWindow(_t, storageManager, { cascade: true }); }, focusLocalWindow: () => { const _lw = typeof getLastFocusedLocalHubWindow === "function" ? getLastFocusedLocalHubWindow() : getLocalHubWindows()[0]; if (_lw && !_lw.isDestroyed?.()) { if (_lw.isMinimized?.()) _lw.restore?.(); _lw.show?.(); _lw.focus?.(); } } }); } catch (e) { try { console.warn("[HakimiWindowTabs] attach failed:", e && e.message || e); } catch {} }\n` +
+    `    ${TAGS.WINDOW_TABS_END}\n`
+  );
+}
+
 function generateMeterPreloadCode() {
   return `\n${TAGS.METER_PRELOAD_START}
 // Context Meter v2: narrow read-only token history & settings API
-electron_1.contextBridge.exposeInMainWorld("contextMeterAPI", { getTokenHistory: (force) => electron_1.ipcRenderer.invoke("context-meter:token-history", force === true), syncOverlay: (opts) => electron_1.ipcRenderer.invoke("context-meter:sync-overlay", opts), recordCalls: (calls) => electron_1.ipcRenderer.invoke("context-meter:record-calls", calls), getSettings: (opts) => electron_1.ipcRenderer.invoke("context-meter:get-settings", opts), saveSettings: (payload) => electron_1.ipcRenderer.invoke("context-meter:save-settings", payload), saveQuotaCycleConfig: (payload) => electron_1.ipcRenderer.invoke("context-meter:quota-cycle-save-config", payload), resetQuotaCycle: (payload) => electron_1.ipcRenderer.invoke("context-meter:quota-cycle-reset", payload), calibrateQuotaCycle: (payload) => electron_1.ipcRenderer.invoke("context-meter:quota-cycle-calibrate", payload), openExternal: (url) => electron_1.ipcRenderer.invoke("context-meter:open-external", url), compactSession: (cascadeId) => electron_1.ipcRenderer.invoke("context-meter:compact-session", cascadeId), runCodeBlock: (payload) => electron_1.ipcRenderer.invoke("context-meter:code-run", payload), stopCodeBlockRun: (runId) => electron_1.ipcRenderer.invoke("context-meter:code-run-stop", runId), resolveCodeBlockCwd: (payload) => electron_1.ipcRenderer.invoke("context-meter:code-run-cwd", payload), onCodeBlockRunEvent: (cb) => { if (typeof cb !== "function") return () => {}; const handler = (_ev, data) => { try { cb(data); } catch {} }; electron_1.ipcRenderer.on("context-meter:code-run-event", handler); return () => electron_1.ipcRenderer.removeListener("context-meter:code-run-event", handler); }, getFileOpenWithApps: () => electron_1.ipcRenderer.invoke("context-meter:file-apps"), resolveLocalFile: (payload) => electron_1.ipcRenderer.invoke("context-meter:file-resolve", payload), revealLocalFile: (payload) => electron_1.ipcRenderer.invoke("context-meter:file-reveal", payload), openFileWithApp: (payload) => electron_1.ipcRenderer.invoke("context-meter:file-open-with", payload), copyLocalFile: (payload) => electron_1.ipcRenderer.invoke("context-meter:file-copy", payload), getCliUnlockStatus: (opts) => electron_1.ipcRenderer.invoke("context-meter:cli-unlock-status", opts), applyCliUnlock: (opts) => electron_1.ipcRenderer.invoke("context-meter:cli-unlock-apply", opts), networkSettings: (input) => electron_1.ipcRenderer.invoke("context-meter:network-settings", input), sleepBlockerSettings: (input) => electron_1.ipcRenderer.invoke("context-meter:sleep-blocker-settings", input), restartHost: () => electron_1.ipcRenderer.invoke("context-meter:restart-host"), restartLanguageServers: () => electron_1.ipcRenderer.invoke("context-meter:restart-language-servers"), getModulesStatus: () => electron_1.ipcRenderer.invoke("context-meter:modules-status"), toggleModule: (name, enable, opts) => electron_1.ipcRenderer.invoke("context-meter:toggle-module", name, enable, opts), getAccountsStatus: (opts) => electron_1.ipcRenderer.invoke("context-meter:accounts-status", opts), saveCurrentAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-save-current", payload), switchAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-switch", payload), prepareAddAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-prepare-add", payload), renameAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-rename", payload), removeAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-remove", payload), getHakimiUpgradeStatus: () => electron_1.ipcRenderer.invoke("context-meter:hakimi-upgrade-status"), syncHakimiUpgrade: (opts) => electron_1.ipcRenderer.invoke("context-meter:hakimi-upgrade-sync", opts), installHakimiUpgrade: () => electron_1.ipcRenderer.invoke("context-meter:hakimi-upgrade-install"), onHakimiUpgradeChanged: (cb) => { if (typeof cb !== "function") return () => {}; const handler = (_ev, data) => { try { cb(data); } catch {} }; electron_1.ipcRenderer.on("context-meter:hakimi-upgrade-changed", handler); return () => electron_1.ipcRenderer.removeListener("context-meter:hakimi-upgrade-changed", handler); }, getHakimiIconStatus: (opts) => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-status", opts), pickHakimiIconFile: () => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-pick"), previewHakimiIcon: (payload) => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-preview", payload), applyHakimiIcon: (payload) => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-apply", payload), restoreHakimiIcon: (payload) => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-restore", payload), getFilePathForDrop: (file) => { try { return electron_1.webUtils && typeof electron_1.webUtils.getPathForFile === "function" ? electron_1.webUtils.getPathForFile(file) : (file && typeof file.path === "string" ? file.path : ""); } catch { return ""; } } });
+electron_1.contextBridge.exposeInMainWorld("contextMeterAPI", { getTokenHistory: (force) => electron_1.ipcRenderer.invoke("context-meter:token-history", force === true), syncOverlay: (opts) => electron_1.ipcRenderer.invoke("context-meter:sync-overlay", opts), recordCalls: (calls) => electron_1.ipcRenderer.invoke("context-meter:record-calls", calls), getSettings: (opts) => electron_1.ipcRenderer.invoke("context-meter:get-settings", opts), saveSettings: (payload) => electron_1.ipcRenderer.invoke("context-meter:save-settings", payload), saveQuotaCycleConfig: (payload) => electron_1.ipcRenderer.invoke("context-meter:quota-cycle-save-config", payload), resetQuotaCycle: (payload) => electron_1.ipcRenderer.invoke("context-meter:quota-cycle-reset", payload), calibrateQuotaCycle: (payload) => electron_1.ipcRenderer.invoke("context-meter:quota-cycle-calibrate", payload), openExternal: (url) => electron_1.ipcRenderer.invoke("context-meter:open-external", url), compactSession: (cascadeId) => electron_1.ipcRenderer.invoke("context-meter:compact-session", cascadeId), runCodeBlock: (payload) => electron_1.ipcRenderer.invoke("context-meter:code-run", payload), stopCodeBlockRun: (runId) => electron_1.ipcRenderer.invoke("context-meter:code-run-stop", runId), resolveCodeBlockCwd: (payload) => electron_1.ipcRenderer.invoke("context-meter:code-run-cwd", payload), onCodeBlockRunEvent: (cb) => { if (typeof cb !== "function") return () => {}; const handler = (_ev, data) => { try { cb(data); } catch {} }; electron_1.ipcRenderer.on("context-meter:code-run-event", handler); return () => electron_1.ipcRenderer.removeListener("context-meter:code-run-event", handler); }, getFileOpenWithApps: () => electron_1.ipcRenderer.invoke("context-meter:file-apps"), resolveLocalFile: (payload) => electron_1.ipcRenderer.invoke("context-meter:file-resolve", payload), revealLocalFile: (payload) => electron_1.ipcRenderer.invoke("context-meter:file-reveal", payload), openFileWithApp: (payload) => electron_1.ipcRenderer.invoke("context-meter:file-open-with", payload), copyLocalFile: (payload) => electron_1.ipcRenderer.invoke("context-meter:file-copy", payload), getCliUnlockStatus: (opts) => electron_1.ipcRenderer.invoke("context-meter:cli-unlock-status", opts), applyCliUnlock: (opts) => electron_1.ipcRenderer.invoke("context-meter:cli-unlock-apply", opts), networkSettings: (input) => electron_1.ipcRenderer.invoke("context-meter:network-settings", input), sleepBlockerSettings: (input) => electron_1.ipcRenderer.invoke("context-meter:sleep-blocker-settings", input), windowTabsSettings: (input) => electron_1.ipcRenderer.invoke("context-meter:window-tabs-settings", input), restartHost: () => electron_1.ipcRenderer.invoke("context-meter:restart-host"), restartLanguageServers: () => electron_1.ipcRenderer.invoke("context-meter:restart-language-servers"), getModulesStatus: () => electron_1.ipcRenderer.invoke("context-meter:modules-status"), toggleModule: (name, enable, opts) => electron_1.ipcRenderer.invoke("context-meter:toggle-module", name, enable, opts), getAccountsStatus: (opts) => electron_1.ipcRenderer.invoke("context-meter:accounts-status", opts), saveCurrentAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-save-current", payload), switchAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-switch", payload), prepareAddAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-prepare-add", payload), renameAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-rename", payload), removeAccount: (payload) => electron_1.ipcRenderer.invoke("context-meter:accounts-remove", payload), getHakimiUpgradeStatus: () => electron_1.ipcRenderer.invoke("context-meter:hakimi-upgrade-status"), syncHakimiUpgrade: (opts) => electron_1.ipcRenderer.invoke("context-meter:hakimi-upgrade-sync", opts), installHakimiUpgrade: () => electron_1.ipcRenderer.invoke("context-meter:hakimi-upgrade-install"), onHakimiUpgradeChanged: (cb) => { if (typeof cb !== "function") return () => {}; const handler = (_ev, data) => { try { cb(data); } catch {} }; electron_1.ipcRenderer.on("context-meter:hakimi-upgrade-changed", handler); return () => electron_1.ipcRenderer.removeListener("context-meter:hakimi-upgrade-changed", handler); }, getHakimiIconStatus: (opts) => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-status", opts), pickHakimiIconFile: () => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-pick"), previewHakimiIcon: (payload) => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-preview", payload), applyHakimiIcon: (payload) => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-apply", payload), restoreHakimiIcon: (payload) => electron_1.ipcRenderer.invoke("context-meter:hakimi-icon-restore", payload), getFilePathForDrop: (file) => { try { return electron_1.webUtils && typeof electron_1.webUtils.getPathForFile === "function" ? electron_1.webUtils.getPathForFile(file) : (file && typeof file.path === "string" ? file.path : ""); } catch { return ""; } } });
 ${TAGS.METER_PRELOAD_END}\n`;
 }
 
@@ -234,6 +252,12 @@ function cleanUtilsSource(source) {
   );
   code = code.replace(sleepBlockerRegex, '');
 
+  const windowTabsRegex = new RegExp(
+    `[ \\t]*${TAGS.WINDOW_TABS_START}[\\s\\S]*?${TAGS.WINDOW_TABS_END}\\r?\\n?`,
+    'g'
+  );
+  code = code.replace(windowTabsRegex, '');
+
   const storageFallbackLine =
     '    if (storageManager) globalThis.__agDefaultStorageManager = storageManager; else if (globalThis.__agDefaultStorageManager) storageManager = globalThis.__agDefaultStorageManager;';
   code = code
@@ -295,6 +319,8 @@ function verifyCleanStructure(cleanUtils) {
   if (cleanUtils.includes(TAGS.METER_UTILS_START)) return false;
   if (cleanUtils.includes(TAGS.SLEEP_BLOCKER_START)) return false;
   if (cleanUtils.includes('hakimi-power-save')) return false;
+  if (cleanUtils.includes(TAGS.WINDOW_TABS_START)) return false;
+  if (cleanUtils.includes('hakimi-window-tabs')) return false;
   const setupNodeMarker = 'function setupNodeWrapper(env) {';
   const structuralOk =
     matchWindowLoadAnchors(cleanUtils).length === 1 && cleanUtils.includes(setupNodeMarker);
@@ -410,6 +436,8 @@ module.exports = {
   validateSyntax,
   generateMeterUtilsCode,
   generateSleepBlockerUtilsCode,
+  generateWindowTabsOptionsUtilsCode,
+  generateWindowTabsAttachUtilsCode,
   generateMeterPreloadCode,
   buildMarkdownMainWorldPatchScript,
   generateMarkdownPreloadCode,

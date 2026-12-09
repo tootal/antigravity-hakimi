@@ -23,6 +23,8 @@ const {
   validateSyntax,
   generateMeterUtilsCode,
   generateSleepBlockerUtilsCode,
+  generateWindowTabsOptionsUtilsCode,
+  generateWindowTabsAttachUtilsCode,
   generateMeterPreloadCode,
   generateMarkdownPreloadCode,
   generateChinesePreloadCode,
@@ -57,6 +59,7 @@ const PAYLOAD_FILES = [
   'hakimi-icon-manager.js',
   'hakimi-network.js',
   'hakimi-power-save.js',
+  'hakimi-window-tabs.js',
   'hakimi-upgrade-helper.js',
   'hakimi-updater.js',
   'local-api.js',
@@ -228,10 +231,20 @@ function packHakimiAsar(rawOpts = {}) {
       (m) => m + hooks.storageFallback,
       'createWindow'
     );
+    const hasWindowOptionsLayout =
+      utils.includes('const windowOptions = {') && /^ {4}let win;(?=\r?$)/m.test(utils);
+    if (hasWindowOptionsLayout) {
+      utils = replaceUniqueRegex(
+        utils,
+        /^ {4}let win;(?=\r?$)/m,
+        (m) => `${generateWindowTabsOptionsUtilsCode()}${m}`,
+        'createWindow windowOptions'
+      );
+    }
     utils = replaceUniqueRegex(
       utils,
       WINDOW_LOAD_ANCHOR_RE,
-      (m) => `${hooks.windowLoadHook}${m}`,
+      (m) => `${hooks.windowLoadHook}${hasWindowOptionsLayout ? generateWindowTabsAttachUtilsCode() : ''}${m}`,
       'win.loadURL/loadHubWindowUrl'
     );
     utils = replaceUniqueExact(

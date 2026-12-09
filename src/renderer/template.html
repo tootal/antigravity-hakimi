@@ -303,6 +303,38 @@
           </div>
         </div>
 
+        <!-- 0.6 macOS 原生窗口标签页（合并 SSH 窗口） -->
+        <div class="ctx-settings-card" id="window-tabs-card" data-collapsed="true" hidden>
+          <button id="btn-collapse-window-tabs" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="window-tabs-body">
+            <span class="ctx-settings-card-title" data-i18n="windowTabs.title">🗂️ 窗口标签页（macOS）</span>
+            <span class="ctx-settings-card-hdr-right">
+              <span id="window-tabs-badge" class="key-pill pill-muted" data-i18n="settings.common.reading">读取中…</span>
+              <span class="ctx-settings-card-chevron" aria-hidden="true">▾</span>
+            </span>
+          </button>
+          <div id="window-tabs-body" class="ctx-settings-card-body" hidden>
+            <div class="ctx-settings-card-desc" data-i18n="windowTabs.desc">使用 macOS 系统原生窗口标签页自动合并多个 SSH 窗口，支持 Ctrl+Tab 切换、拖出拆分为独立窗口与单标签关闭断连；启用标签页的窗口将使用系统原生标题栏以承载标签条。</div>
+            <div class="ctx-segmented ctx-lang-segmented" id="window-tabs-segmented" role="group" aria-label="窗口标签页模式" data-i18n-aria="windowTabs.aria">
+              <button id="btn-window-tabs-all" class="ctx-seg-btn" type="button" data-window-tabs-mode="all" data-i18n="windowTabs.mode.all">本地 + SSH</button>
+              <button id="btn-window-tabs-ssh-only" class="ctx-seg-btn" type="button" data-window-tabs-mode="ssh-only" data-i18n="windowTabs.mode.sshOnly">仅合并 SSH</button>
+              <button id="btn-window-tabs-off" class="ctx-seg-btn" type="button" data-window-tabs-mode="off" data-i18n="windowTabs.mode.off">关闭</button>
+            </div>
+            <label class="ctx-toggle-row" for="btn-toggle-always-show-tab-bar" id="window-tabs-always-bar-row">
+              <span class="ctx-toggle-row-text">
+                <span class="ctx-toggle-row-title" data-i18n="windowTabs.alwaysShowTabBar">单窗口常驻显示标签栏</span>
+                <span class="ctx-toggle-row-sub" data-i18n="windowTabs.alwaysShowTabBarSub">无需先连接 SSH，打开即可点击标签栏右侧「+」新建本地标签页（即时生效）</span>
+              </span>
+              <button id="btn-toggle-always-show-tab-bar" class="ctx-switch" type="button" role="switch" aria-checked="true" data-checked="true" aria-label="单窗口常驻显示标签栏" data-i18n-aria="windowTabs.alwaysShowTabBar" disabled>
+                <span class="ctx-switch-thumb"></span>
+              </button>
+            </label>
+            <div id="window-tabs-status-note" class="ctx-client-lang-note" role="status">—</div>
+            <div class="ctx-settings-card-actions">
+              <button id="btn-window-tabs-restart" class="unlock-btn unlock-btn-secondary" type="button" hidden data-i18n="network.restart">立即重启</button>
+            </div>
+          </div>
+        </div>
+
         <div class="ctx-settings-card" id="network-settings-card" data-collapsed="true">
           <button id="btn-collapse-network-settings" class="ctx-settings-card-hdr ctx-settings-card-toggle" type="button" aria-expanded="false" aria-controls="network-settings-body">
             <span class="ctx-settings-card-title" data-i18n="network.title">🌐 网络代理</span>
