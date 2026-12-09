@@ -23,13 +23,22 @@ function withTempStateDir(fn) {
   const prev = process.env.AG_METER_STATE_DIR;
   process.env.AG_METER_STATE_DIR = tmp;
   windowTabs.resetWindowTabsStateForTest();
-  try {
-    return fn(tmp);
-  } finally {
+  const cleanup = () => {
     windowTabs.resetWindowTabsStateForTest();
     if (prev === undefined) delete process.env.AG_METER_STATE_DIR;
     else process.env.AG_METER_STATE_DIR = prev;
     fs.rmSync(tmp, { recursive: true, force: true });
+  };
+  try {
+    const res = fn(tmp);
+    if (res && typeof res.then === 'function') {
+      return res.finally(cleanup);
+    }
+    cleanup();
+    return res;
+  } catch (err) {
+    cleanup();
+    throw err;
   }
 }
 
@@ -42,25 +51,41 @@ function makeFakeWindow({
   focused = false,
   minimized = false,
   fullscreen = false,
+  visible = true,
 } = {}) {
   const emitter = new EventEmitter();
   let curTitle = title;
   let destroyed = false;
   let curFocused = focused;
   let curChrome = topChrome;
+  let curFullscreen = fullscreen;
+  let curVisible = visible;
   const tabbed = [];
   let toggleCalls = 0;
+  let showCalls = 0;
+  let showInactiveCalls = 0;
+  let focusCalls = 0;
+  const setFullScreenCalls = [];
   const win = Object.assign(emitter, {
     _isBase: isBase,
     tabbingIdentifier,
     tabbed,
     getToggleTabBarCalls: () => toggleCalls,
+    getShowCalls: () => showCalls,
+    getShowInactiveCalls: () => showInactiveCalls,
+    getFocusCalls: () => focusCalls,
+    getSetFullScreenCalls: () => setFullScreenCalls.slice(),
     getTopChrome: () => curChrome,
     setTopChrome: (v) => { curChrome = v; },
+    setFullScreenFlag: (v) => { curFullscreen = Boolean(v); },
+    isVisible: () => curVisible,
     isDestroyed: () => destroyed,
     isFocused: () => curFocused,
     isMinimized: () => minimized,
-    isFullScreen: () => fullscreen,
+    isFullScreen: () => curFullscreen,
+    setFullScreen: (flag) => {
+      setFullScreenCalls.push(Boolean(flag));
+    },
     getBounds: () => ({ ...bounds }),
     getContentBounds: () => ({
       x: bounds.x,
@@ -74,8 +99,18 @@ function makeFakeWindow({
       toggleCalls += 1;
       curChrome = curChrome >= 50 ? 32 : 68;
     },
+    show: () => {
+      showCalls += 1;
+      curVisible = true;
+    },
+    showInactive: () => {
+      showInactiveCalls += 1;
+      curVisible = true;
+    },
     focus: () => {
+      focusCalls += 1;
       curFocused = true;
+      curVisible = true;
       emitter.emit('focus');
     },
     blur: () => { curFocused = false; },
@@ -83,6 +118,9 @@ function makeFakeWindow({
       tabbed.push(child);
       curChrome = 68;
       child.setTopChrome(68);
+      if (curFullscreen) {
+        child.setFullScreenFlag(true);
+      }
       curFocused = false;
       child.focus();
     },
@@ -511,6 +549,469 @@ test('all mode merges SSH BrowserWindow into local BaseWindow, respects inactive
   });
 });
 
+test('single window restoring isFullScreen skips toggleTabBar during transition and restores tab bar after leaving fullscreen', () => {
+  withTempStateDir(() => {
+    const wins = [];
+    const electron = makeFakeElectron(wins);
+
+    const localInitialState = { width: 1400, height: 900, isFullScreen: true, isMaximized: false };
+    const localOpts = {
+      title: '哈基米',
+      fullscreen: true,
+      titleBarStyle: 'hidden',
+      trafficLightPosition: { x: 12, y: 12 },
+      width: 1400,
+      height: 900,
+      webPreferences: {},
+    };
+    assert.equal(
+      windowTabs.applyWindowTabOptions(localOpts, {
+        platform: 'darwin',
+        electron,
+        options: {},
+        initialWindowState: localInitialState,
+      }),
+      true
+    );
+    // Primary window preserves fullscreen restore flags
+    assert.equal(localOpts.fullscreen, true);
+    assert.equal(localInitialState.isFullScreen, true);
+
+    // Immediately after BaseWindow({ fullscreen: true }), macOS isFullScreen() is still false mid-animation
+    const localWin = makeFakeWindow({
+      isBase: true,
+      title: '哈基米',
+      tabbingIdentifier: localOpts.tabbingIdentifier,
+      fullscreen: false,
+      topChrome: 32,
+      focused: true,
+    });
+    wins.push(localWin);
+
+    windowTabs.attachWindowToTabGroup(localWin, {
+      platform: 'darwin',
+      electron,
+      options: {},
+      windowOptions: localOpts,
+      initialWindowState: localInitialState,
+      fullScreenSettleMs: 0,
+    });
+
+    assert.equal(windowTabs.isWindowFullScreenTransitioning(localWin), true);
+    assert.equal(windowTabs.isWindowInOrTransitioningFullScreen(localWin), true);
+    assert.equal(localWin.getToggleTabBarCalls(), 0, 'must not call toggleTabBar while entering fullscreen');
+
+    // Manual sync during transition must also skip toggleTabBar
+    assert.equal(windowTabs.syncSingleWindowTabBars(true, electron), 0);
+    assert.equal(localWin.getToggleTabBarCalls(), 0);
+
+    // Once macOS finishes enter-full-screen, still in fullscreen -> do not toggleTabBar
+    localWin.setFullScreenFlag(true);
+    localWin.emit('enter-full-screen');
+    assert.equal(windowTabs.isWindowFullScreenTransitioning(localWin), false);
+    assert.equal(windowTabs.isWindowInOrTransitioningFullScreen(localWin), true);
+    assert.equal(localWin.getToggleTabBarCalls(), 0);
+
+    // Leaving fullscreen via setFullScreen(false) stays guarded until leave-full-screen fires
+    localWin.setFullScreen(false);
+    assert.equal(windowTabs.isWindowFullScreenTransitioning(localWin), true);
+    assert.equal(windowTabs.syncSingleWindowTabBars(true, electron), 0);
+    assert.equal(localWin.getToggleTabBarCalls(), 0);
+
+    // Once leave-full-screen settles, single-window tab bar is automatically restored
+    localWin.setFullScreenFlag(false);
+    localWin.emit('leave-full-screen');
+    assert.equal(windowTabs.isWindowFullScreenTransitioning(localWin), false);
+    assert.equal(localWin.getToggleTabBarCalls(), 1);
+    assert.equal(localWin.getTopChrome(), 68);
+  });
+});
+
+test('startup restore with isFullScreen defers SSH addTabbedWindow and buffered focus until enter-full-screen settles', async () => {
+  await withTempStateDir(async () => {
+    const wins = [];
+    const electron = makeFakeElectron(wins);
+
+    // 1. Main local window restores isFullScreen: true (transition still in progress)
+    const localInitialState = { width: 1400, height: 900, isFullScreen: true };
+    const localOpts = {
+      title: '哈基米',
+      fullscreen: true,
+      titleBarStyle: 'hidden',
+      webPreferences: {},
+    };
+    windowTabs.applyWindowTabOptions(localOpts, {
+      platform: 'darwin',
+      electron,
+      options: {},
+      initialWindowState: localInitialState,
+    });
+    const localWin = makeFakeWindow({
+      isBase: true,
+      title: '哈基米',
+      tabbingIdentifier: localOpts.tabbingIdentifier,
+      fullscreen: false,
+      focused: true,
+    });
+    wins.push(localWin);
+    windowTabs.attachWindowToTabGroup(localWin, {
+      platform: 'darwin',
+      electron,
+      options: {},
+      windowOptions: localOpts,
+      initialWindowState: localInitialState,
+      fullScreenSettleMs: 30,
+    });
+    assert.equal(localWin.getToggleTabBarCalls(), 0);
+
+    // 2. Two SSH windows restore immediately (even with saved isFullScreen: true in ssh_windows.json)
+    const ssh1InitialState = { width: 1200, height: 800, isFullScreen: true };
+    const ssh1Opts = {
+      title: 'Antigravity (SSH: box-1)',
+      fullscreen: true,
+      titleBarStyle: 'hidden',
+      webPreferences: { partition: 'persist:ssh-1', additionalArguments: ['--agy-backend=ssh'] },
+    };
+    const ssh1CreateOpts = {
+      partition: 'persist:ssh-1',
+      titleSuffix: ' (SSH: box-1)',
+      additionalArguments: ['--agy-backend=ssh'],
+    };
+    windowTabs.applyWindowTabOptions(ssh1Opts, {
+      platform: 'darwin',
+      electron,
+      options: ssh1CreateOpts,
+      badge: ' (SSH: box-1)',
+      initialWindowState: ssh1InitialState,
+    });
+    // Joining an existing tab group must clear both windowOptions.fullscreen and initialWindowState.isFullScreen
+    assert.equal(ssh1Opts.fullscreen, undefined);
+    assert.equal(ssh1InitialState.isFullScreen, false);
+    // Deferred show prevents AppKit auto-tabbing race during makeKeyAndOrderFront:
+    assert.equal(ssh1Opts.show, false);
+
+    const ssh1Win = makeFakeWindow({
+      title: ssh1Opts.title,
+      tabbingIdentifier: ssh1Opts.tabbingIdentifier,
+      visible: false,
+    });
+    wins.push(ssh1Win);
+    assert.equal(
+      windowTabs.attachWindowToTabGroup(ssh1Win, {
+        platform: 'darwin',
+        electron,
+        options: ssh1CreateOpts,
+        badge: ' (SSH: box-1)',
+        windowOptions: ssh1Opts,
+        initialWindowState: ssh1InitialState,
+      }),
+      false
+    );
+
+    // Simulate sshWindowRestore.js calling win.focus() right after restore()
+    ssh1Win.focus();
+    assert.equal(ssh1Win.getFocusCalls(), 0, 'native focus must be buffered while anchor enters fullscreen');
+    assert.equal(ssh1Win.getShowCalls(), 0, 'native show must be buffered while anchor enters fullscreen');
+    assert.deepEqual(localWin.tabbed, [], 'must not call addTabbedWindow during fullscreen transition');
+
+    // Second SSH window must still target localWin (never pending ssh1Win)
+    const ssh2InitialState = { width: 1200, height: 800, isFullScreen: true };
+    const ssh2Opts = {
+      title: 'Antigravity (SSH: box-2)',
+      fullscreen: true,
+      titleBarStyle: 'hidden',
+      webPreferences: { partition: 'persist:ssh-2', additionalArguments: ['--agy-backend=ssh'] },
+    };
+    const ssh2CreateOpts = {
+      partition: 'persist:ssh-2',
+      titleSuffix: ' (SSH: box-2)',
+      additionalArguments: ['--agy-backend=ssh'],
+    };
+    windowTabs.applyWindowTabOptions(ssh2Opts, {
+      platform: 'darwin',
+      electron,
+      options: ssh2CreateOpts,
+      badge: ' (SSH: box-2)',
+      initialWindowState: ssh2InitialState,
+    });
+    assert.equal(ssh2Opts.show, false);
+    assert.equal(ssh2InitialState.isFullScreen, false);
+
+    const ssh2Win = makeFakeWindow({
+      title: ssh2Opts.title,
+      tabbingIdentifier: ssh2Opts.tabbingIdentifier,
+      visible: false,
+    });
+    wins.push(ssh2Win);
+    windowTabs.attachWindowToTabGroup(ssh2Win, {
+      platform: 'darwin',
+      electron,
+      options: ssh2CreateOpts,
+      badge: ' (SSH: box-2)',
+      windowOptions: ssh2Opts,
+      initialWindowState: ssh2InitialState,
+    });
+    assert.deepEqual(localWin.tabbed, []);
+    assert.deepEqual(ssh1Win.tabbed, []);
+
+    // 3. Local window emits enter-full-screen; merge waits for the brief settle delay
+    localWin.setFullScreenFlag(true);
+    localWin.emit('enter-full-screen');
+    assert.deepEqual(localWin.tabbed, [], 'still waiting for post-animation settle delay');
+
+    await new Promise((r) => setTimeout(r, 60));
+    assert.deepEqual(localWin.tabbed, [ssh1Win, ssh2Win]);
+    assert.equal(ssh1Win.isVisible(), true);
+    assert.ok(ssh1Win.getShowCalls() >= 1);
+    assert.ok(ssh1Win.getFocusCalls() >= 1);
+    assert.equal(ssh2Win.isVisible(), true);
+    assert.ok(ssh2Win.getShowCalls() >= 1);
+    assert.equal(ssh1Win.isFullScreen(), true);
+    assert.equal(windowTabs.isWindowFullScreenTransitioning(ssh1Win), false);
+  });
+});
+
+test('settled fullscreen anchor merges new tab cleanly without competing fullscreen or auto-tab double-add', () => {
+  withTempStateDir(() => {
+    const wins = [];
+    const electron = makeFakeElectron(wins);
+
+    const localWin = makeFakeWindow({
+      isBase: true,
+      title: '哈基米',
+      tabbingIdentifier: windowTabs.TAB_GROUP_ALL,
+      bounds: { x: 0, y: 0, width: 1728, height: 1117 },
+      fullscreen: true,
+      focused: true,
+    });
+    wins.push(localWin);
+    windowTabs.attachWindowToTabGroup(localWin, {
+      platform: 'darwin',
+      electron,
+      options: {},
+      fullScreenSettleMs: 0,
+    });
+    assert.equal(windowTabs.isWindowFullScreenTransitioning(localWin), false);
+
+    const sshInitialState = { x: 100, y: 100, width: 1200, height: 800, isFullScreen: true };
+    const sshOpts = {
+      title: 'Antigravity (SSH: prod)',
+      x: 100,
+      y: 100,
+      width: 1200,
+      height: 800,
+      fullscreen: true,
+      titleBarStyle: 'hidden',
+      webPreferences: { partition: 'persist:ssh-prod', additionalArguments: ['--agy-backend=ssh'] },
+    };
+    const sshCreateOpts = {
+      partition: 'persist:ssh-prod',
+      titleSuffix: ' (SSH: prod)',
+      additionalArguments: ['--agy-backend=ssh'],
+    };
+    windowTabs.applyWindowTabOptions(sshOpts, {
+      platform: 'darwin',
+      electron,
+      options: sshCreateOpts,
+      badge: ' (SSH: prod)',
+      initialWindowState: sshInitialState,
+    });
+    assert.equal(sshOpts.fullscreen, undefined);
+    assert.equal(sshInitialState.isFullScreen, false);
+    assert.equal(sshOpts.show, false);
+    // Must not overwrite normal geometry with fullscreen bounds
+    assert.equal(sshOpts.width, 1200);
+    assert.equal(sshOpts.height, 800);
+
+    const sshWin = makeFakeWindow({
+      title: sshOpts.title,
+      tabbingIdentifier: sshOpts.tabbingIdentifier,
+      visible: false,
+    });
+    wins.push(sshWin);
+    assert.equal(
+      windowTabs.attachWindowToTabGroup(sshWin, {
+        platform: 'darwin',
+        electron,
+        options: sshCreateOpts,
+        badge: ' (SSH: prod)',
+        windowOptions: sshOpts,
+        initialWindowState: sshInitialState,
+      }),
+      true
+    );
+    assert.deepEqual(localWin.tabbed, [sshWin]);
+    assert.equal(sshWin.getShowCalls(), 1);
+    assert.equal(sshWin.isVisible(), true);
+  });
+});
+
+test('runtime setFullScreen and user-initiated fullscreen transitions guard concurrent tab merges', () => {
+  withTempStateDir(() => {
+    const wins = [];
+    const electron = makeFakeElectron(wins);
+
+    const localWin = makeFakeWindow({
+      isBase: true,
+      title: '哈基米',
+      tabbingIdentifier: windowTabs.TAB_GROUP_ALL,
+      fullscreen: false,
+      focused: true,
+    });
+    wins.push(localWin);
+    windowTabs.attachWindowToTabGroup(localWin, {
+      platform: 'darwin',
+      electron,
+      options: {},
+      fullScreenSettleMs: 0,
+    });
+
+    // User clicks macOS green button -> NSWindowStyleMaskFullScreen flips before enter-full-screen fires
+    localWin.setFullScreenFlag(true);
+    assert.equal(windowTabs.isWindowFullScreenTransitioning(localWin), true);
+
+    const ssh1Opts = {
+      title: 'Antigravity (SSH: a)',
+      webPreferences: { partition: 'persist:ssh-a', additionalArguments: ['--agy-backend=ssh'] },
+    };
+    const ssh1CreateOpts = { partition: 'persist:ssh-a', titleSuffix: ' (SSH: a)', additionalArguments: ['--agy-backend=ssh'] };
+    windowTabs.applyWindowTabOptions(ssh1Opts, { platform: 'darwin', electron, options: ssh1CreateOpts });
+    assert.equal(ssh1Opts.show, false);
+
+    const ssh1Win = makeFakeWindow({ title: ssh1Opts.title, tabbingIdentifier: ssh1Opts.tabbingIdentifier, visible: false });
+    wins.push(ssh1Win);
+    windowTabs.attachWindowToTabGroup(ssh1Win, {
+      platform: 'darwin',
+      electron,
+      options: ssh1CreateOpts,
+      windowOptions: ssh1Opts,
+    });
+    assert.deepEqual(localWin.tabbed, []);
+
+    localWin.emit('enter-full-screen');
+    assert.deepEqual(localWin.tabbed, [ssh1Win]);
+    assert.equal(ssh1Win.isVisible(), true);
+
+    // Programmatic exit fullscreen on any member of the tab group guards another concurrent tab until leave-full-screen fires
+    localWin.setFullScreen(false);
+    assert.equal(windowTabs.isWindowFullScreenTransitioning(localWin), true);
+
+    const ssh2Opts = {
+      title: 'Antigravity (SSH: b)',
+      webPreferences: { partition: 'persist:ssh-b', additionalArguments: ['--agy-backend=ssh'] },
+    };
+    const ssh2CreateOpts = { partition: 'persist:ssh-b', titleSuffix: ' (SSH: b)', additionalArguments: ['--agy-backend=ssh'] };
+    windowTabs.applyWindowTabOptions(ssh2Opts, { platform: 'darwin', electron, options: ssh2CreateOpts });
+    assert.equal(ssh2Opts.show, false);
+    const ssh2Win = makeFakeWindow({ title: ssh2Opts.title, tabbingIdentifier: ssh2Opts.tabbingIdentifier, visible: false });
+    wins.push(ssh2Win);
+    windowTabs.attachWindowToTabGroup(ssh2Win, {
+      platform: 'darwin',
+      electron,
+      options: ssh2CreateOpts,
+      windowOptions: ssh2Opts,
+    });
+    assert.deepEqual(localWin.tabbed, [ssh1Win]);
+    assert.deepEqual(ssh1Win.tabbed, [], 'must not merge into focused peer while another tab in the group exits fullscreen');
+
+    localWin.setFullScreenFlag(false);
+    ssh1Win.setFullScreenFlag(false);
+    localWin.emit('leave-full-screen');
+    assert.deepEqual(ssh1Win.tabbed, [ssh2Win]);
+    assert.equal(ssh2Win.isVisible(), true);
+  });
+});
+
+test('fallback timeout and closed transitioning anchor never leave deferred windows stuck hidden', async () => {
+  await withTempStateDir(async () => {
+    const wins = [];
+    const electron = makeFakeElectron(wins);
+
+    // Case 1: Anchor requests fullscreen, enter-full-screen never fires -> fallback unblocks merge
+    const anchor1Opts = { title: '哈基米', fullscreen: true, webPreferences: {} };
+    windowTabs.applyWindowTabOptions(anchor1Opts, { platform: 'darwin', electron, options: {} });
+    const anchor1 = makeFakeWindow({
+      isBase: true,
+      title: '哈基米',
+      tabbingIdentifier: anchor1Opts.tabbingIdentifier,
+      fullscreen: false,
+      focused: true,
+    });
+    wins.push(anchor1);
+    windowTabs.attachWindowToTabGroup(anchor1, {
+      platform: 'darwin',
+      electron,
+      options: {},
+      windowOptions: anchor1Opts,
+      fullScreenSettleMs: 0,
+      fullScreenFallbackMs: 35,
+    });
+
+    const child1Opts = {
+      title: 'Antigravity (SSH: timeout-box)',
+      webPreferences: { partition: 'persist:ssh-t1', additionalArguments: ['--agy-backend=ssh'] },
+    };
+    const child1CreateOpts = { partition: 'persist:ssh-t1', titleSuffix: ' (SSH: timeout-box)', additionalArguments: ['--agy-backend=ssh'] };
+    windowTabs.applyWindowTabOptions(child1Opts, { platform: 'darwin', electron, options: child1CreateOpts });
+    const child1 = makeFakeWindow({ title: child1Opts.title, tabbingIdentifier: child1Opts.tabbingIdentifier, visible: false });
+    wins.push(child1);
+    windowTabs.attachWindowToTabGroup(child1, {
+      platform: 'darwin',
+      electron,
+      options: child1CreateOpts,
+      windowOptions: child1Opts,
+    });
+    assert.deepEqual(anchor1.tabbed, []);
+
+    await new Promise((r) => setTimeout(r, 70));
+    assert.deepEqual(anchor1.tabbed, [child1]);
+    assert.equal(child1.isVisible(), true);
+
+    // Clean up case 1 windows before testing case 2
+    anchor1.destroy();
+    child1.destroy();
+
+    // Case 2: Anchor closes before fullscreen completes -> waiting tabs reveal and merge into first survivor
+    const anchor2Opts = { title: '哈基米', fullscreen: true, webPreferences: {} };
+    windowTabs.applyWindowTabOptions(anchor2Opts, { platform: 'darwin', electron, options: {} });
+    const anchor2 = makeFakeWindow({
+      isBase: true,
+      title: '哈基米',
+      tabbingIdentifier: anchor2Opts.tabbingIdentifier,
+      fullscreen: false,
+      focused: true,
+    });
+    wins.push(anchor2);
+    windowTabs.attachWindowToTabGroup(anchor2, {
+      platform: 'darwin',
+      electron,
+      options: {},
+      windowOptions: anchor2Opts,
+      fullScreenSettleMs: 0,
+      fullScreenFallbackMs: 5000,
+    });
+
+    const s1Opts = { title: 'Antigravity (SSH: s1)', webPreferences: { partition: 'persist:ssh-s1', additionalArguments: ['--agy-backend=ssh'] } };
+    const s1CreateOpts = { partition: 'persist:ssh-s1', titleSuffix: ' (SSH: s1)', additionalArguments: ['--agy-backend=ssh'] };
+    windowTabs.applyWindowTabOptions(s1Opts, { platform: 'darwin', electron, options: s1CreateOpts });
+    const s1 = makeFakeWindow({ title: s1Opts.title, tabbingIdentifier: s1Opts.tabbingIdentifier, visible: false });
+    wins.push(s1);
+    windowTabs.attachWindowToTabGroup(s1, { platform: 'darwin', electron, options: s1CreateOpts, windowOptions: s1Opts });
+
+    const s2Opts = { title: 'Antigravity (SSH: s2)', webPreferences: { partition: 'persist:ssh-s2', additionalArguments: ['--agy-backend=ssh'] } };
+    const s2CreateOpts = { partition: 'persist:ssh-s2', titleSuffix: ' (SSH: s2)', additionalArguments: ['--agy-backend=ssh'] };
+    windowTabs.applyWindowTabOptions(s2Opts, { platform: 'darwin', electron, options: s2CreateOpts });
+    const s2 = makeFakeWindow({ title: s2Opts.title, tabbingIdentifier: s2Opts.tabbingIdentifier, visible: false });
+    wins.push(s2);
+    windowTabs.attachWindowToTabGroup(s2, { platform: 'darwin', electron, options: s2CreateOpts, windowOptions: s2Opts });
+
+    anchor2.destroy();
+    assert.equal(s1.isVisible(), true);
+    assert.deepEqual(s1.tabbed, [s2]);
+    assert.equal(s2.isVisible(), true);
+  });
+});
+
 test('non-darwin platforms safely no-op and report supported=false', () => {
   withTempStateDir(() => {
     const opts = { titleBarStyle: 'hidden', trafficLightPosition: { x: 12, y: 12 }, webPreferences: {} };
@@ -619,6 +1120,8 @@ test('packHakimiAsar injects window-tabs hooks into dist/utils.js, packs payload
     assert.ok(packedUtils.includes('hakimi-window-tabs'));
     assert.ok(packedUtils.includes('applyWindowTabOptions'));
     assert.ok(packedUtils.includes('attachWindowToTabGroup'));
+    assert.ok(packedUtils.includes('initialWindowState'));
+    assert.ok(packedUtils.includes('windowOptions'));
 
     const cleaned = cleanUtilsSource(packedUtils);
     assert.equal(cleaned.includes('hakimi-window-tabs'), false);

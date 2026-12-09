@@ -58,7 +58,7 @@ function generateSleepBlockerUtilsCode() {
 function generateWindowTabsOptionsUtilsCode() {
   return (
     `    ${TAGS.WINDOW_TABS_START}\n` +
-    `    try { require("./hakimi-window-tabs").applyWindowTabOptions(windowOptions, { options, badge }); } catch (e) { try { console.warn("[HakimiWindowTabs] apply options failed:", e && e.message || e); } catch {} }\n` +
+    `    try { require("./hakimi-window-tabs").applyWindowTabOptions(windowOptions, { options, badge, initialWindowState: typeof initialWindowState !== "undefined" ? initialWindowState : undefined }); } catch (e) { try { console.warn("[HakimiWindowTabs] apply options failed:", e && e.message || e); } catch {} }\n` +
     `    ${TAGS.WINDOW_TABS_END}\n`
   );
 }
@@ -66,7 +66,7 @@ function generateWindowTabsOptionsUtilsCode() {
 function generateWindowTabsAttachUtilsCode() {
   return (
     `    ${TAGS.WINDOW_TABS_START}\n` +
-    `    try { require("./hakimi-window-tabs").attachWindowToTabGroup(win, { options, badge, openNewLocalWindow: () => { const _t = typeof resolveCurrentHubUrl === "function" ? resolveCurrentHubUrl(url) : url; return createWindow(_t, storageManager, { cascade: true }); }, focusLocalWindow: () => { const _lw = typeof getLastFocusedLocalHubWindow === "function" ? getLastFocusedLocalHubWindow() : getLocalHubWindows()[0]; if (_lw && !_lw.isDestroyed?.()) { if (_lw.isMinimized?.()) _lw.restore?.(); _lw.show?.(); _lw.focus?.(); } } }); } catch (e) { try { console.warn("[HakimiWindowTabs] attach failed:", e && e.message || e); } catch {} }\n` +
+    `    try { require("./hakimi-window-tabs").attachWindowToTabGroup(win, { options, badge, windowOptions, initialWindowState: typeof initialWindowState !== "undefined" ? initialWindowState : undefined, openNewLocalWindow: () => { const _t = typeof resolveCurrentHubUrl === "function" ? resolveCurrentHubUrl(url) : url; return createWindow(_t, storageManager, { cascade: true }); }, focusLocalWindow: () => { const _lw = typeof getLastFocusedLocalHubWindow === "function" ? getLastFocusedLocalHubWindow() : getLocalHubWindows()[0]; if (_lw && !_lw.isDestroyed?.()) { if (_lw.isMinimized?.()) _lw.restore?.(); _lw.show?.(); _lw.focus?.(); } } }); } catch (e) { try { console.warn("[HakimiWindowTabs] attach failed:", e && e.message || e); } catch {} }\n` +
     `    ${TAGS.WINDOW_TABS_END}\n`
   );
 }
