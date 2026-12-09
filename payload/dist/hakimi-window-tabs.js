@@ -9,6 +9,8 @@
  * and security hardening untouched.
  */
 
+const fs = require('fs');
+const path = require('path');
 const { loadModulesConfig, saveModulesConfig } = require('./modules-config');
 
 const WINDOW_TAB_MODES = ['off', 'ssh-only', 'all'];
@@ -27,6 +29,7 @@ let focusSeq = 0;
 let newTabListenerRegistered = false;
 let latestOpenNewLocalWindow = null;
 let latestFocusLocalWindow = null;
+let managedNativeTheme = false;
 
 const trackedWindows = new Set();
 const windowMetaMap = new WeakMap();
@@ -146,6 +149,121 @@ function isSupportedPlatform(platformOverride) {
   return (platformOverride || process.platform) === 'darwin';
 }
 
+function parseColorLuminance(rawColor) {
+  if (typeof rawColor !== 'string') return null;
+  const s = rawColor.trim();
+  const hexMatch = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
+  if (hexMatch) {
+    const h = hexMatch[1].length === 3
+      ? hexMatch[1].split('').map((c) => c + c).join('')
+      : hexMatch[1];
+    const r = parseInt(h.slice(0, 2), 16);
+    const g = parseInt(h.slice(2, 4), 16);
+    const b = parseInt(h.slice(4, 6), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+  }
+  const rgbMatch = /^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i.exec(s);
+  if (rgbMatch) {
+    return (0.299 * Number(rgbMatch[1]) + 0.587 * Number(rgbMatch[2]) + 0.114 * Number(rgbMatch[3])) / 255;
+  }
+  return null;
+}
+
+function readHostThemeModeFromDisk(settingsPathOverride) {
+  try {
+    let settingsPath = settingsPathOverride;
+    if (!settingsPath) {
+      try {
+        const pathsMod = require('./paths');
+        if (typeof pathsMod?.getSettingsPbPath === 'function') {
+          settingsPath = pathsMod.getSettingsPbPath();
+        }
+      } catch {}
+    }
+    if (!settingsPath || !fs.existsSync(settingsPath)) return '';
+    const parsed = JSON.parse(fs.readFileSync(settingsPath, 'utf8'));
+    return typeof parsed?.userSettings?.themeMode === 'string'
+      ? parsed.userSettings.themeMode.trim().toUpperCase()
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+function readStoredSurfaceColorFromDisk(electronMod, storagePathOverride) {
+  try {
+    let storagePath = storagePathOverride;
+    if (!storagePath) {
+      const mod = getElectronModule(electronMod);
+      const userData = typeof mod?.app?.getPath === 'function' ? mod.app.getPath('userData') : '';
+      if (userData) storagePath = path.join(userData, 'app_storage.json');
+    }
+    if (!storagePath || !fs.existsSync(storagePath)) return '';
+    const parsed = JSON.parse(fs.readFileSync(storagePath, 'utf8'));
+    return typeof parsed?.hubSurfaceBackgroundColor === 'string'
+      ? parsed.hubSurfaceBackgroundColor.trim()
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+function resolveNativeThemeSource({ hostTheme, color, backgroundColor, settingsPath, storagePath, electron } = {}) {
+  const themeMode = readHostThemeModeFromDisk(settingsPath);
+  if (themeMode.includes('INHERIT')) {
+    return 'system';
+  }
+  if (hostTheme === 'dark' || hostTheme === 'light') {
+    return hostTheme;
+  }
+  const colorLum = parseColorLuminance(color);
+  if (colorLum !== null) {
+    return colorLum > 0.55 ? 'light' : 'dark';
+  }
+  const storedSurfaceLum = parseColorLuminance(readStoredSurfaceColorFromDisk(electron, storagePath));
+  if (storedSurfaceLum !== null) {
+    return storedSurfaceLum > 0.55 ? 'light' : 'dark';
+  }
+  const bgLum = parseColorLuminance(backgroundColor);
+  if (bgLum !== null) {
+    return bgLum > 0.55 ? 'light' : 'dark';
+  }
+  if (themeMode.includes('LIGHT')) return 'light';
+  if (themeMode.includes('DARK')) return 'dark';
+  return 'dark';
+}
+
+function applyNativeThemeSource(nextSource, electronMod) {
+  if (nextSource !== 'dark' && nextSource !== 'light' && nextSource !== 'system') return false;
+  const mod = getElectronModule(electronMod);
+  const nt = mod?.nativeTheme;
+  if (!nt || typeof nt !== 'object') return false;
+  try {
+    if (nt.themeSource !== nextSource) {
+      nt.themeSource = nextSource;
+    }
+    managedNativeTheme = nextSource !== 'system';
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function syncNativeThemeFromHost(options = {}, ctx = {}) {
+  if (!isSupportedPlatform(ctx.platform)) return false;
+  const { mode } = readStoredConfigSafe();
+  if (mode === 'off') return false;
+  const nextSource = resolveNativeThemeSource({
+    hostTheme: options?.hostTheme,
+    color: options?.color,
+    backgroundColor: options?.backgroundColor,
+    settingsPath: ctx.settingsPath,
+    storagePath: ctx.storagePath,
+    electron: ctx.electron,
+  });
+  return applyNativeThemeSource(nextSource, ctx.electron);
+}
+
 function isNativeTabBarVisible(win) {
   if (!win || win.isDestroyed?.() || win.isFullScreen?.()) return null;
   const bounds = win.getBounds?.();
@@ -208,6 +326,17 @@ function applyWindowTabOptions(windowOptions, ctx = {}) {
   delete windowOptions.titleBarStyle;
   delete windowOptions.trafficLightPosition;
   windowOptions.tabbingIdentifier = groupId;
+
+  // Match macOS native titlebar & tab bar appearance to Antigravity's dark/light theme before window creation.
+  applyNativeThemeSource(
+    resolveNativeThemeSource({
+      backgroundColor: windowOptions.backgroundColor,
+      settingsPath: ctx.settingsPath,
+      storagePath: ctx.storagePath,
+      electron: ctx.electron,
+    }),
+    ctx.electron
+  );
 
   if (isSsh) {
     const sshLabel = extractSshLabel(ctx.badge, ctx.options);
@@ -394,6 +523,9 @@ function saveWindowTabsSettings(input, opts = {}) {
   if (isSupportedPlatform(opts.platform) && patch.alwaysShowTabBar !== undefined) {
     syncSingleWindowTabBars(next.alwaysShowTabBar, opts.electron);
   }
+  if (isSupportedPlatform(opts.platform) && next.mode === 'off' && managedNativeTheme) {
+    applyNativeThemeSource('system', opts.electron);
+  }
   return getWindowTabsSettings(opts);
 }
 
@@ -403,6 +535,7 @@ function resetWindowTabsStateForTest() {
   newTabListenerRegistered = false;
   latestOpenNewLocalWindow = null;
   latestFocusLocalWindow = null;
+  managedNativeTheme = false;
   trackedWindows.clear();
 }
 
@@ -418,6 +551,9 @@ module.exports = {
   isSshWindowOptions,
   extractSshLabel,
   formatSshTabTitle,
+  parseColorLuminance,
+  resolveNativeThemeSource,
+  syncNativeThemeFromHost,
   isNativeTabBarVisible,
   setSingleWindowTabBarVisible,
   syncSingleWindowTabBars,

@@ -401,6 +401,11 @@ function registerIpcOnce() {
     try {
       const targetWin = resolveTargetWindow(event.sender);
       if (!targetWin || targetWin.isDestroyed?.()) return { ok: false };
+      if (process.platform === 'darwin' && !getRemoteBackendForSender(event.sender)) {
+        try {
+          require('./hakimi-window-tabs').syncNativeThemeFromHost(options);
+        } catch {}
+      }
       if (process.platform === 'win32') {
         try {
           if (typeof targetWin.setMenuBarVisibility === 'function') targetWin.setMenuBarVisibility(false);

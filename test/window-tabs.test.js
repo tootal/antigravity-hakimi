@@ -94,10 +94,13 @@ function makeFakeWindow({
   return win;
 }
 
-function makeFakeElectron(windows = []) {
+function makeFakeElectron(windows = [], { themeSource = 'system', userDataDir = '' } = {}) {
   const app = new EventEmitter();
+  app.getPath = (name) => (name === 'userData' ? userDataDir : '');
+  const nativeTheme = { themeSource };
   return {
     app,
+    nativeTheme,
     BaseWindow: {
       getAllWindows: () => windows.filter((w) => !w.isDestroyed()),
     },
@@ -206,6 +209,67 @@ test('alwaysShowTabBar toggles native tab bar on single window immediately and r
     localWin.setTopChrome(32);
     sshWin.destroy();
     assert.equal(localWin.getTopChrome(), 68);
+  });
+});
+
+test('macOS nativeTheme.themeSource syncs with Antigravity dark/light theme on startup, live switch, inherit, and off reset', () => {
+  withTempStateDir((tmp) => {
+    const settingsPath = path.join(tmp, 'config.json');
+    const storagePath = path.join(tmp, 'app_storage.json');
+    const electron = makeFakeElectron([], { themeSource: 'system', userDataDir: tmp });
+
+    // 1. Dark hubSurfaceBackgroundColor (#070708) forces nativeTheme.themeSource = 'dark' before window creation
+    fs.writeFileSync(storagePath, JSON.stringify({ hubSurfaceBackgroundColor: '#070708' }), 'utf8');
+    const darkOpts = {
+      title: 'Antigravity',
+      titleBarStyle: 'hidden',
+      backgroundColor: '#FAFAFA',
+      webPreferences: {},
+    };
+    windowTabs.applyWindowTabOptions(darkOpts, {
+      platform: 'darwin',
+      electron,
+      settingsPath,
+      storagePath,
+      options: {},
+    });
+    assert.equal(electron.nativeTheme.themeSource, 'dark');
+
+    // 2. Live host switch to light updates nativeTheme.themeSource = 'light'
+    assert.equal(
+      windowTabs.syncNativeThemeFromHost(
+        { hostTheme: 'light', color: '#FFFFFF' },
+        { platform: 'darwin', electron, settingsPath, storagePath }
+      ),
+      true
+    );
+    assert.equal(electron.nativeTheme.themeSource, 'light');
+
+    // 3. Live host switch back to dark updates nativeTheme.themeSource = 'dark'
+    windowTabs.syncNativeThemeFromHost(
+      { hostTheme: 'dark', color: '#070708' },
+      { platform: 'darwin', electron, settingsPath, storagePath }
+    );
+    assert.equal(electron.nativeTheme.themeSource, 'dark');
+
+    // 4. Explicit THEME_MODE_INHERIT keeps nativeTheme.themeSource = 'system'
+    fs.writeFileSync(settingsPath, JSON.stringify({ userSettings: { themeMode: 'THEME_MODE_INHERIT' } }), 'utf8');
+    windowTabs.syncNativeThemeFromHost(
+      { hostTheme: 'dark', color: '#070708' },
+      { platform: 'darwin', electron, settingsPath, storagePath }
+    );
+    assert.equal(electron.nativeTheme.themeSource, 'system');
+
+    // 5. Explicit dark again, then turning windowTabs off restores 'system'
+    fs.writeFileSync(settingsPath, JSON.stringify({ userSettings: { themeMode: 'THEME_MODE_DARK' } }), 'utf8');
+    windowTabs.syncNativeThemeFromHost(
+      { hostTheme: 'dark' },
+      { platform: 'darwin', electron, settingsPath, storagePath }
+    );
+    assert.equal(electron.nativeTheme.themeSource, 'dark');
+
+    windowTabs.saveWindowTabsSettings({ mode: 'off' }, { platform: 'darwin', electron });
+    assert.equal(electron.nativeTheme.themeSource, 'system');
   });
 });
 

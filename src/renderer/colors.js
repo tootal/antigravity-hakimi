@@ -241,8 +241,11 @@
       if (doc?.style?.colorScheme === 'dark') return 'dark';
       if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' && (body || doc)) {
         const cs = window.getComputedStyle(body || doc);
-        const bgVar = cs.getPropertyValue('--background') || cs.backgroundColor;
-        const lum = parseRgbLuminance(bgVar);
+        let lum = parseRgbLuminance(cs.getPropertyValue('--background'));
+        if (lum == null) lum = parseRgbLuminance(cs.backgroundColor);
+        if (lum == null && doc && body && doc !== body) {
+          lum = parseRgbLuminance(window.getComputedStyle(doc).backgroundColor);
+        }
         if (lum != null) return lum > 0.55 ? 'light' : 'dark';
       }
       if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
@@ -503,16 +506,17 @@
   function syncNativeOverlayTheme() {
     try {
       if (typeof window === 'undefined') return;
+      const hostTheme = getSystemTheme();
       const isLight = resolveTheme() === 'light';
       const rootEl = document.body || document.documentElement;
       const cs = (rootEl && typeof window.getComputedStyle === 'function') ? window.getComputedStyle(rootEl) : null;
       const bg = cs?.getPropertyValue?.('--background')?.trim() || (isLight ? '#FAFAFA' : '#131313');
       const fg = cs?.getPropertyValue?.('--foreground')?.trim() || (isLight ? '#383A42' : '#FAFAFA');
-      const overlayKey = `${bg}|${fg}|40`;
+      const overlayKey = `${bg}|${fg}|${hostTheme}|40`;
       if (overlayKey === lastSyncedOverlayKey) return;
       lastSyncedOverlayKey = overlayKey;
       if (typeof window.contextMeterAPI?.syncOverlay === 'function') {
-        void window.contextMeterAPI.syncOverlay({ color: bg, symbolColor: fg, height: 40, heightCssPx: 40 });
+        void window.contextMeterAPI.syncOverlay({ color: bg, symbolColor: fg, height: 40, heightCssPx: 40, hostTheme });
       } else if (typeof window.electronNative?.setTitleBarOverlay === 'function') {
         void window.electronNative.setTitleBarOverlay({ color: bg, symbolColor: fg });
       }
@@ -534,6 +538,7 @@
     if (typeof MutationObserver !== 'undefined' && document.body) {
       themeObserver = new MutationObserver(() => {
         if (currentThemeMode === 'auto') applyTheme();
+        else syncNativeOverlayTheme();
       });
       themeObserver.observe(document.body, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
       if (document.documentElement) {
