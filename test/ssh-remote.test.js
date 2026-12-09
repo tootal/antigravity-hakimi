@@ -2081,3 +2081,431 @@ test('meter-main handleTokenHistory syncs remote SSH tokens and renderer switche
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('handleSessionMetadata routes local and SSH polling via main-process sessionInfo and renderer polls without localStorage CSRF', async () => {
+  const vm = require('vm');
+  const meterMain = require(path.join(ROOT, 'payload', 'dist', 'meter-main.js'));
+  const validCascadeId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+  const allowLocal = () => new URL('https://127.0.0.1:44444/');
+  const denyFrame = () => null;
+
+  // 1. Non-local frame rejected
+  await assert.rejects(
+    () => meterMain.handleSessionMetadata({ sender: { id: 1 } }, { cascadeId: validCascadeId }, { isLocalMainFrameSender: denyFrame }),
+    /仅允许本机主聊天窗口/
+  );
+
+  // 2. Invalid cascadeId rejected
+  const badIdRes = await meterMain.handleSessionMetadata(
+    { sender: { id: 1 } },
+    { cascadeId: 'not-a-uuid' },
+    { isLocalMainFrameSender: allowLocal, getRemoteBackendForSender: () => null }
+  );
+  assert.equal(badIdRes.ok, false);
+  assert.equal(badIdRes.code, 'INVALID_CASCADE_ID');
+
+  // 3. SSH remote without ready csrfToken returns REMOTE_SESSION_NOT_READY
+  const notReadyRes = await meterMain.handleSessionMetadata(
+    { sender: { id: 2 } },
+    { cascadeId: validCascadeId },
+    {
+      isLocalMainFrameSender: allowLocal,
+      getRemoteBackendForSender: () => ({ kind: 'ssh', hostId: 'ssh-box-1', label: 'box-1' }),
+      getRemoteSession: () => null,
+    }
+  );
+  assert.equal(notReadyRes.ok, false);
+  assert.equal(notReadyRes.code, 'REMOTE_SESSION_NOT_READY');
+
+  // 4. SSH remote routes via createRemoteSessionRequester using authoritative main-process sessionInfo
+  let sshRpcCall = null;
+  const sshOkRes = await meterMain.handleSessionMetadata(
+    { sender: { id: 2 } },
+    { cascadeId: validCascadeId, generatorMetadataOffset: 4.9 },
+    {
+      isLocalMainFrameSender: allowLocal,
+      getRemoteBackendForSender: () => ({ kind: 'ssh', hostId: 'ssh-box-1', label: 'box-1' }),
+      getRemoteSession: () => ({ hostId: 'ssh-box-1', origin: 'https://127.0.0.1:22443', csrfToken: 'ssh-csrf-authoritative' }),
+      createRemoteSessionRequester: (_sender, sess, origin) => ({
+        call: async (method, body) => {
+          sshRpcCall = { sess, origin, method, body };
+          return { generatorMetadata: [{ stepIndices: [1] }] };
+        },
+      }),
+    }
+  );
+  assert.equal(sshOkRes.ok, true);
+  assert.equal(sshOkRes.scope, 'ssh');
+  assert.equal(sshOkRes.hostId, 'ssh-box-1');
+  assert.equal(sshRpcCall.method, 'GetCascadeTrajectoryGeneratorMetadata');
+  assert.equal(sshRpcCall.sess.csrfToken, 'ssh-csrf-authoritative');
+  assert.deepEqual(sshRpcCall.body, {
+    cascadeId: validCascadeId,
+    generatorMetadataOffset: 4,
+    includeMessages: false,
+  });
+
+  // 5. Local window routes via local-api connect()
+  let localRpcCall = null;
+  const localOkRes = await meterMain.handleSessionMetadata(
+    { sender: { id: 3 } },
+    { cascadeId: validCascadeId, generatorMetadataOffset: -5 },
+    {
+      isLocalMainFrameSender: allowLocal,
+      getRemoteBackendForSender: () => null,
+      connectLocalApi: async () => ({
+        call: async (method, body) => {
+          localRpcCall = { method, body };
+          return { generatorMetadata: [] };
+        },
+      }),
+    }
+  );
+  assert.equal(localOkRes.ok, true);
+  assert.equal(localOkRes.scope, 'local');
+  assert.deepEqual(localRpcCall.body, {
+    cascadeId: validCascadeId,
+    generatorMetadataOffset: 0,
+    includeMessages: false,
+  });
+
+  // 6. Renderer VM on SSH window with empty localStorage CSRF + no __APP_CONFIG__ polls via getSessionMetadata & records ssh calls
+  const byId = new Map();
+  const makeNode = (tag, id = '') => {
+    const attrs = new Map();
+    const children = [];
+    const node = {
+      nodeType: 1,
+      tagName: String(tag || 'DIV').toUpperCase(),
+      id,
+      hidden: id === 'panel' || id === 'panel-tokens' || id === 'overflow-menu' || id === 'color-picker-popover',
+      disabled: false,
+      textContent: '',
+      title: '',
+      value: '',
+      className: '',
+      style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; }, getPropertyValue(k) { return this[k] || ''; } },
+      children,
+      childNodes: children,
+      parentElement: null,
+      get isConnected() { return true; },
+      classList: {
+        add(c) { const s = new Set(String(node.className || '').split(/\s+/).filter(Boolean)); s.add(c); node.className = [...s].join(' '); },
+        remove(c) { node.className = String(node.className || '').split(/\s+/).filter((x) => x && x !== c).join(' '); },
+        toggle(c, f) { if (f) this.add(c); else this.remove(c); },
+        contains(c) { return String(node.className || '').split(/\s+/).includes(c); },
+      },
+      getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+      setAttribute(k, v) { attrs.set(k, String(v)); },
+      removeAttribute(k) { attrs.delete(k); },
+      hasAttribute(k) { return attrs.has(k); },
+      addEventListener() {},
+      removeEventListener() {},
+      appendChild(ch) { ch.parentElement = node; children.push(ch); return ch; },
+      replaceChildren(...items) { children.length = 0; for (const it of items) if (it && typeof it === 'object') children.push(it); },
+      querySelector() { return null; },
+      querySelectorAll() { return []; },
+      closest() { return null; },
+      contains(target) { return target === node || children.includes(target); },
+      getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40 }; },
+      remove() {},
+      attachShadow() {
+        let html = '';
+        return {
+          get innerHTML() { return html; },
+          set innerHTML(val) {
+            html = String(val || '');
+            for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+              if (!byId.has(m[1])) byId.set(m[1], makeNode('DIV', m[1]));
+            }
+          },
+          getElementById(k) { return byId.get(k) || null; },
+          querySelector() { return null; },
+          querySelectorAll() { return []; },
+        };
+      },
+    };
+    return node;
+  };
+
+  let ipcMetaCalls = 0;
+  let fetchCalled = false;
+  const recordedCalls = [];
+  const intervals = [];
+  const body = makeNode('BODY', 'body');
+  const sandbox = {
+    location: { protocol: 'https:', hostname: '127.0.0.1', pathname: `/c/${validCascadeId}` },
+    __AGContextMeterRemote: { kind: 'ssh', hostId: 'ssh-box-1', label: 'box-1' },
+    document: {
+      hidden: false,
+      body,
+      documentElement: body,
+      head: makeNode('HEAD', 'head'),
+      createElement: (tag) => makeNode(tag),
+      createElementNS: (_ns, tag) => makeNode(tag),
+      getElementById: (id) => byId.get(id) || null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    navigator: { platform: 'MacIntel' },
+    localStorage: { getItem: () => null, setItem: () => {} },
+    innerWidth: 1280,
+    innerHeight: 800,
+    outerWidth: 1280,
+    addEventListener() {},
+    removeEventListener() {},
+    setInterval(fn) { intervals.push(fn); return intervals.length; },
+    clearInterval() {},
+    setTimeout() { return 1; },
+    clearTimeout() {},
+    requestAnimationFrame() { return 1; },
+    cancelAnimationFrame() {},
+    AbortController,
+    Date, Math, Map, Set, Array, Object, String, Number, Boolean, RegExp, Promise, JSON, console,
+    fetch: async () => {
+      fetchCalled = true;
+      throw new Error('renderer fetch must not be called when IPC getSessionMetadata succeeds');
+    },
+    contextMeterAPI: {
+      getSettings: async () => ({ ok: true, uiPreferences: {} }),
+      getTokenHistory: async () => ({ ok: true, data: { dailyMap: {}, dailyMapBySource: { all: {}, desktop: {}, cli: {}, ssh: {} }, summary: {} } }),
+      getSessionMetadata: async (req) => {
+        ipcMetaCalls++;
+        assert.equal(req.cascadeId, validCascadeId);
+        return {
+          ok: true,
+          scope: 'ssh',
+          hostId: 'ssh-box-1',
+          data: {
+            generatorMetadata: [
+              {
+                stepIndices: [1],
+                chatModel: {
+                  model: 'gemini-4-neon-high',
+                  usage: {
+                    inputTokens: '12000',
+                    outputTokens: '3000',
+                    cacheReadTokens: '48000',
+                    responseOutputTokens: '3000',
+                  },
+                  chatStartMetadata: {
+                    contextWindowMetadata: {
+                      estimatedTokensUsed: 60000,
+                      maxContextTokens: 512000,
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        };
+      },
+      recordCalls: async (calls) => {
+        recordedCalls.push(...calls);
+        return { ok: true, changed: true };
+      },
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+
+  const coreSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
+  const rendererSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
+  vm.runInNewContext(`${coreSrc}\n${rendererSrc}`, sandbox, { filename: 'ssh-poll-ipc-test.js' });
+  // Trigger main poll tick
+  for (const fn of intervals) fn();
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+
+  assert.ok(ipcMetaCalls >= 1, 'requestPoll should invoke contextMeterAPI.getSessionMetadata');
+  assert.equal(fetchCalled, false, 'renderer fetch should not be needed when IPC getSessionMetadata succeeds');
+  assert.equal(recordedCalls.length, 1, 'finalized SSH call should be sent to recordCalls');
+  assert.equal(recordedCalls[0].source, 'ssh');
+  assert.equal(recordedCalls[0].inputTokens, 12000);
+  assert.equal(recordedCalls[0].outputTokens, 3000);
+  assert.equal(recordedCalls[0].cacheReadTokens, 48000);
+  assert.ok(recordedCalls[0].timestamp > 0, 'SSH call without metadata timestamp should still receive a fallback timestamp');
+
+  sandbox.__AGContextMeter.dispose();
+});
+
+test('markRemoteHostTokenDirty bypasses 180s TTL with 15s debounce and live SSH calls overlay immediately without double-counting', async () => {
+  const { EventEmitter } = require('events');
+  sshMod.resetRemoteTokenSyncStateForTest();
+
+  // Part A: markRemoteHostTokenDirty + 15s debounce
+  const hostId = 'ssh-dirty-host';
+  sshMod.recordRemoteSession(
+    { hostId, destination: 'dev@dirty-box', label: 'dirty-box' },
+    { url: 'https://127.0.0.1:22498/', discovery: { pid: 8881, lsVersion: '2.38.0', csrfToken: 'tok-dirty' } }
+  );
+
+  let spawns = 0;
+  let holdNext = false;
+  let heldClose = null;
+  const mockSpawn = () => {
+    spawns++;
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = new EventEmitter();
+    child.kill = () => {};
+    const finish = () => {
+      const payload = {
+        ok: true,
+        schemaVersion: '1.0.0',
+        hostname: 'dirty-box',
+        installationId: 'dirty-inst-1',
+        desktop: { conversationsCount: 1, transcriptsCount: 1, dailyMap: { '2026-12-09': { total: 10000, input: 8000, output: 2000, cache: 0, steps: 1 } } },
+        cli: { dirExists: false, conversationsCount: 0, transcriptsCount: 0, dailyMap: {} },
+      };
+      child.stdout.emit('data', Buffer.from(`HAKIMI_REMOTE_TOKEN_JSON:${JSON.stringify(payload)}\n`));
+      child.emit('close', 0);
+    };
+    child.stdin.end = () => {
+      if (holdNext) {
+        holdNext = false;
+        heldClose = finish;
+        return;
+      }
+      setTimeout(finish, 5);
+    };
+    return child;
+  };
+
+  try {
+    const t0 = 1796900000000;
+    const r0 = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: t0 });
+    assert.equal(r0.ok, true);
+    assert.equal(spawns, 1);
+
+    // Without dirty: skipped as fresh within 180s
+    const rFresh = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: t0 + 30000 });
+    assert.equal(rFresh.skipped, true);
+    assert.equal(rFresh.reason, 'fresh');
+    assert.equal(spawns, 1);
+
+    // Mark dirty at t0 + 5s -> at t0 + 10s still inside 15s debounce
+    sshMod.markRemoteHostTokenDirty(hostId, t0 + 5000);
+    const rCool = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: t0 + 10000 });
+    assert.equal(rCool.skipped, true);
+    assert.equal(rCool.reason, 'dirty_cooldown');
+    assert.equal(spawns, 1);
+
+    // At t0 + 16s (>= 15s since last success): bypasses 180s TTL and runs sync!
+    const rDirtySync = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: t0 + 16000 });
+    assert.equal(rDirtySync.ok, true);
+    assert.notEqual(rDirtySync.skipped, true);
+    assert.equal(spawns, 2);
+
+    // Subsequent call after dirty cleared -> skipped as fresh again
+    const rAfterClear = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: t0 + 35000 });
+    assert.equal(rAfterClear.skipped, true);
+    assert.equal(rAfterClear.reason, 'fresh');
+    assert.equal(spawns, 2);
+
+    // Dirty marked WHILE an in-flight sync is running must be retained after that sync finishes
+    sshMod.markRemoteHostTokenDirty(hostId, t0 + 40000);
+    holdNext = true;
+    const inFlightP = sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: t0 + 45000 });
+    await new Promise((r) => setTimeout(r, 15));
+    // New turn arrives at t0 + 46s while t0 + 45s sync is in flight
+    sshMod.markRemoteHostTokenDirty(hostId, t0 + 46000);
+    assert.equal(typeof heldClose, 'function');
+    heldClose();
+    await inFlightP;
+    assert.equal(spawns, 3);
+    // At t0 + 61s (>= 15s after t0 + 45s), retained dirty triggers next sync without waiting 180s
+    const rRetained = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: t0 + 61000 });
+    assert.equal(rRetained.ok, true);
+    assert.notEqual(rRetained.skipped, true);
+    assert.equal(spawns, 4);
+  } finally {
+    sshMod.forgetRemoteSession(hostId);
+    sshMod.resetRemoteTokenSyncStateForTest();
+  }
+
+  // Part B: aggregateRemoteTokenUsage & collectTokenHistoryAsync live SSH overlay + zero double-count + unsynced fallback + self-host guard
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-ssh-live-overlay-'));
+  try {
+    const agDir = path.join(tmp, 'ag');
+    const cliDir = path.join(tmp, 'cli');
+    fs.mkdirSync(agDir, { recursive: true });
+    fs.mkdirSync(cliDir, { recursive: true });
+    fs.writeFileSync(path.join(agDir, 'installation_id'), 'local-inst-self\n', 'utf8');
+
+    const todayKey = collector.formatLocalDateKey(new Date());
+    const tSync = Date.now() - 30_000;
+    const tNewCall = Date.now() - 5_000;
+    const tOldCall = tSync - 60_000;
+
+    // Persist synced host-a + self-host into remote_token_usage_v1.json
+    collector.upsertRemoteHostTokenUsage({
+      hostId: 'ssh-box-a',
+      label: 'Box A',
+      hostname: 'box-a',
+      installationId: 'remote-inst-a',
+      syncedAt: new Date(tSync).toISOString(),
+      desktop: { conversationsCount: 2, transcriptsCount: 2, dailyMap: { [todayKey]: { total: 100000, input: 20000, output: 10000, cache: 70000, steps: 2 } } },
+      cli: { conversationsCount: 0, transcriptsCount: 0, dailyMap: {} },
+    }, agDir);
+    collector.upsertRemoteHostTokenUsage({
+      hostId: 'ssh-self',
+      label: 'Self Mac',
+      hostname: 'self-mac',
+      installationId: 'local-inst-self',
+      syncedAt: new Date(tSync).toISOString(),
+      desktop: { conversationsCount: 1, transcriptsCount: 1, dailyMap: { [todayKey]: { total: 999999, input: 999999, output: 0, cache: 0, steps: 1 } } },
+      cli: { conversationsCount: 0, transcriptsCount: 0, dailyMap: {} },
+    }, agDir);
+
+    // Record 4 live SSH calls into pricing_ledger_v1.json:
+    // 1. Old call on ssh-box-a (<= tSync): already included in transcript sync -> MUST NOT double count
+    // 2. New call on ssh-box-a (> tSync): post-reply call before next sync -> MUST overlay (+15,000)
+    // 3. Call on unsynced host ssh-no-key (e.g. AUTH_REQUIRED / PYTHON3_MISSING) -> MUST show via liveFallback (+25,000)
+    // 4. New call on self-host ssh-self -> MUST be skipped to avoid double-counting localhost
+    collector.recordModelCalls([
+      { callId: 'live_old_a', remoteHostId: 'ssh-box-a', remoteLabel: 'Box A', cascadeId: 'c-old', source: 'ssh', status: 'final', inputTokens: 4000, outputTokens: 1000, cacheReadTokens: 0, timestamp: tOldCall },
+      { callId: 'live_new_a', remoteHostId: 'ssh-box-a', remoteLabel: 'Box A', cascadeId: 'c-new', source: 'ssh', status: 'final', inputTokens: 10000, outputTokens: 5000, cacheReadTokens: 0, timestamp: tNewCall },
+      { callId: 'live_unsynced', remoteHostId: 'ssh-no-key', remoteLabel: 'Password Box', cascadeId: 'c-nokey', source: 'ssh', status: 'final', inputTokens: 15000, outputTokens: 5000, cacheReadTokens: 5000, timestamp: tNewCall },
+      { callId: 'live_self', remoteHostId: 'ssh-self', remoteLabel: 'Self Mac', cascadeId: 'c-self', source: 'ssh', status: 'final', inputTokens: 50000, outputTokens: 10000, cacheReadTokens: 0, timestamp: tNewCall },
+      // Streaming call must not be overlaid before finalizing
+      { callId: 'live_streaming', remoteHostId: 'ssh-no-key', remoteLabel: 'Password Box', cascadeId: 'c-stream', source: 'ssh', status: 'streaming', inputTokens: 8888, outputTokens: 1111, cacheReadTokens: 0, timestamp: tNewCall },
+    ], { agDir });
+
+    const beforeSyncRes = await collector.collectTokenHistoryAsync({ agDir, agCliDir: cliDir, force: true, userStatus: null });
+    // Box A = 100,000 (synced) + 15,000 (live overlay) = 115,000; Password Box = 25,000 (liveFallback); Self = 0 -> Total SSH = 140,000
+    assert.equal(beforeSyncRes.dailyMapBySource.ssh[todayKey].total, 140000);
+    assert.equal(beforeSyncRes.summary.grandTotalTokens, 140000);
+    const fallbackHost = beforeSyncRes.sources.ssh.hosts.find((h) => h.hostId === 'ssh-no-key');
+    assert.ok(fallbackHost, 'unsynced SSH host should appear via live fallback');
+    assert.equal(fallbackHost.liveFallback, true);
+    assert.equal(fallbackHost.totalTokens, 25000);
+    assert.equal(beforeSyncRes.sources.ssh.hosts.some((h) => h.hostId === 'ssh-self'), false, 'self-host must never appear in SSH hosts');
+
+    // Local v2 archive must NOT be polluted by live SSH calls
+    const v2Path = path.join(agDir, 'token_usage_archive_v2.json');
+    if (fs.existsSync(v2Path)) {
+      const v2 = JSON.parse(fs.readFileSync(v2Path, 'utf8'));
+      assert.equal(v2.dailyMapBySource?.desktop?.[todayKey]?.total || 0, 0);
+    }
+
+    // Once Box A completes a fresh transcript sync after tNewCall (now containing the 15,000 tokens -> 115,000), live overlay drops with zero double-count!
+    collector.upsertRemoteHostTokenUsage({
+      hostId: 'ssh-box-a',
+      label: 'Box A',
+      hostname: 'box-a',
+      installationId: 'remote-inst-a',
+      syncedAt: new Date(tNewCall + 5_000).toISOString(),
+      desktop: { conversationsCount: 3, transcriptsCount: 3, dailyMap: { [todayKey]: { total: 115000, input: 30000, output: 15000, cache: 70000, steps: 3 } } },
+      cli: { conversationsCount: 0, transcriptsCount: 0, dailyMap: {} },
+    }, agDir);
+
+    const afterSyncRes = await collector.collectTokenHistoryAsync({ agDir, agCliDir: cliDir, force: true, userStatus: null });
+    assert.equal(afterSyncRes.dailyMapBySource.ssh[todayKey].total, 140000, 'synced Box A (115k) + unsynced Password Box (25k) must NOT double-count live_new_a');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

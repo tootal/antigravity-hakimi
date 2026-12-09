@@ -1535,6 +1535,7 @@ const inFlightRemoteTokenSyncs = new Map();
 const remoteTokenSyncState = new Map();
 const remoteTokenSyncGeneration = new Map();
 const activeRemoteTokenSyncChildren = new Map();
+const remoteTokenDirtyAt = new Map();
 
 function terminateChildSafely(child) {
   if (!child || typeof child.kill !== 'function') return;
@@ -1566,11 +1567,13 @@ function bumpRemoteTokenSyncGeneration(key) {
   }
   inFlightRemoteTokenSyncs.delete(key);
   remoteTokenSyncState.delete(key);
+  remoteTokenDirtyAt.delete(key);
   return nextGen;
 }
 
 const REMOTE_TOKEN_SYNC_TTL_MS = 180000;
 const REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS = 15000;
+const REMOTE_TOKEN_DIRTY_MIN_INTERVAL_MS = 15000;
 const REMOTE_TOKEN_FAILURE_BACKOFF_MS = 300000;
 const REMOTE_TOKEN_SYNC_TIMEOUT_MS = 20000;
 const REMOTE_TOKEN_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
@@ -2630,6 +2633,16 @@ function getRemoteTokenSyncState(hostId) {
   };
 }
 
+function markRemoteHostTokenDirty(hostId, now = Date.now()) {
+  if (!hostId) return false;
+  const key = String(hostId).trim();
+  if (!key) return false;
+  const ts = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const prevTs = remoteTokenDirtyAt.get(key) || 0;
+  remoteTokenDirtyAt.set(key, Math.max(prevTs, ts));
+  return true;
+}
+
 function resetRemoteTokenSyncStateForTest() {
   for (const [, active] of activeRemoteTokenSyncChildren.entries()) {
     terminateChildSafely(active.child);
@@ -2638,6 +2651,7 @@ function resetRemoteTokenSyncStateForTest() {
   inFlightRemoteTokenSyncs.clear();
   remoteTokenSyncState.clear();
   remoteTokenSyncGeneration.clear();
+  remoteTokenDirtyAt.clear();
 }
 
 async function resolveRemoteTokenSyncEnv(key, options = {}) {
@@ -2680,6 +2694,8 @@ async function syncRemoteHostTokenUsage(hostId, options = {}) {
   const now = typeof options.now === 'number' ? options.now : Date.now();
   const force = options.force === true;
   const prev = remoteTokenSyncState.get(key) || null;
+  const dirtyAt = remoteTokenDirtyAt.get(key) || 0;
+  const hasNewRemoteTurn = dirtyAt > (prev?.lastSuccessAt || 0);
 
   if (!options.skipCooldown && prev) {
     if (prev.lastErrorAt > prev.lastSuccessAt) {
@@ -2696,12 +2712,14 @@ async function syncRemoteHostTokenUsage(hostId, options = {}) {
         };
       }
     } else if (prev.lastSuccessAt > 0) {
-      const minSuccessGap = force ? REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS : REMOTE_TOKEN_SYNC_TTL_MS;
+      const minSuccessGap = force
+        ? REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS
+        : (hasNewRemoteTurn ? REMOTE_TOKEN_DIRTY_MIN_INTERVAL_MS : REMOTE_TOKEN_SYNC_TTL_MS);
       if (now - prev.lastSuccessAt < minSuccessGap) {
         return {
           ok: true,
           skipped: true,
-          reason: 'fresh',
+          reason: hasNewRemoteTurn ? 'dirty_cooldown' : 'fresh',
           hostId: key,
           label,
           syncedAt: prev.syncedAt || null,
@@ -2791,6 +2809,9 @@ async function syncRemoteHostTokenUsage(hostId, options = {}) {
         const doneAt = typeof options.now === 'number' ? options.now : Date.now();
         if (result.ok) {
           const syncedAt = new Date(doneAt).toISOString();
+          if ((remoteTokenDirtyAt.get(key) || 0) <= now) {
+            remoteTokenDirtyAt.delete(key);
+          }
           remoteTokenSyncState.set(key, {
             hostId: key,
             label,
@@ -2918,10 +2939,12 @@ module.exports = {
   parseRemoteTokenUsageOutput,
   classifyRemoteTokenSyncError,
   syncRemoteHostTokenUsage,
+  markRemoteHostTokenDirty,
   getRemoteTokenSyncState,
   resetRemoteTokenSyncStateForTest,
   REMOTE_TOKEN_SYNC_TTL_MS,
   REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS,
+  REMOTE_TOKEN_DIRTY_MIN_INTERVAL_MS,
   REMOTE_TOKEN_FAILURE_BACKOFF_MS,
   buildRemoteAccountSwapHookShell,
   buildRemoteBootstrapHookShell,

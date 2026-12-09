@@ -1130,7 +1130,7 @@
     } else if (row.date && /^\d{4}-\d{2}-\d{2}/.test(String(row.date))) {
       callDate = String(row.date).slice(0, 10);
       callTimestamp = new Date(callDate).getTime();
-    } else if (source === 'desktop' && typeof window !== 'undefined') {
+    } else if ((source === 'desktop' || source === 'ssh') && typeof window !== 'undefined') {
       callTimestamp = Date.now();
       callDate = new Date(callTimestamp).toISOString().slice(0, 10);
     }

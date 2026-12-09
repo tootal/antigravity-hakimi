@@ -561,7 +561,7 @@
 
   function renderQuotaCycleSettingsUI() {
     if (qcSettingsCardEl) {
-      qcSettingsCardEl.hidden = Boolean(getRemoteSshMeta());
+      qcSettingsCardEl.hidden = false;
     }
     const enabled = Boolean(quotaLocalShareEnabled);
     if (qcSettingsToggleBtn) {
@@ -621,8 +621,8 @@
     if (!qcCardEl) return;
     if (summary !== undefined) currentQuotaCycleSummary = summary;
     const data = currentQuotaCycleSummary;
-    const isSsh = Boolean(getRemoteSshMeta()) || data?.supported === false;
-    if (!quotaLocalShareEnabled || isSsh || !data || !data.ready) {
+    const isUnsupported = data?.supported === false;
+    if (!quotaLocalShareEnabled || isUnsupported || !data || !data.ready) {
       qcCardEl.hidden = true;
       return;
     }

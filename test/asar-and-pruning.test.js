@@ -767,6 +767,8 @@ test('preload and renderer contain zero outgoing request interception hooks', ()
     assert.equal(preloadCode.includes(forbidden), false, `Preload must not include ${forbidden}`);
   }
   assert.ok(preloadCode.includes('compactSession'), 'Preload should expose compactSession IPC bridge');
+  assert.ok(preloadCode.includes('getSessionMetadata'), 'Preload should expose getSessionMetadata IPC bridge');
+  assert.ok(preloadCode.includes('context-meter:session-metadata'), 'Preload should route getSessionMetadata to context-meter:session-metadata');
 
   const tpl = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'template.html'), 'utf8');
   for (const removed of ['tab-ctx-models', 'pane-ctx-models', 'ctx-compact-card', 'enhance-preset-card', 'btn-topbar-window', 'topbar-window-popover']) {

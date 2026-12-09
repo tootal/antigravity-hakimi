@@ -34,6 +34,7 @@ const {
 } = require('../payload/dist/meter-collector');
 
 const {
+  handleRecordCalls,
   handleQuotaCycleSaveConfig,
   handleQuotaCycleReset,
   handleQuotaCycleCalibrate,
@@ -199,14 +200,35 @@ test('weighted tokens, multi-account isolation, estimation alerts, calibration, 
       cacheReadTokens: 0,
       timestamp: startMs + 10_000,
     },
-    // SSH remote call -> excluded
+    // Unassigned SSH remote call (no accountEmail) -> strictly excluded even if legacy fallback were on
+    {
+      callId: 'call_ssh_unassigned',
+      remoteHostId: 'devbox-unassigned',
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 30_000_000,
+      outputTokens: 5_000_000,
+      cacheReadTokens: 0,
+      timestamp: startMs + 12_000,
+    },
+    // Different-account SSH remote call -> strictly excluded
+    {
+      callId: 'call_ssh_other_acc',
+      accountEmail: emailB,
+      remoteHostId: 'devbox-other',
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 25_000_000,
+      outputTokens: 5_000_000,
+      cacheReadTokens: 0,
+      timestamp: startMs + 13_000,
+    },
+    // Same-account SSH remote call from this machine: 4M + 2M*4 = 12M weighted -> included under bySource.ssh
     {
       callId: 'call_ssh',
       accountEmail: emailA,
       remoteHostId: 'devbox-1',
       model: 'Gemini 4 Neon (High)',
-      inputTokens: 20_000_000,
-      outputTokens: 5_000_000,
+      inputTokens: 4_000_000,
+      outputTokens: 2_000_000,
       cacheReadTokens: 0,
       timestamp: startMs + 15_000,
     },
@@ -221,7 +243,7 @@ test('weighted tokens, multi-account isolation, estimation alerts, calibration, 
       cacheReadTokens: 20_000_000,
       timestamp: startMs + 60_000,
     },
-    // Valid Gemini Carbon call: 2M + 1M*4 + 0 = 6M weighted -> total 48M = 48% >= 45% danger!
+    // Valid Gemini Carbon call: 2M + 1M*4 + 0 = 6M weighted -> total 60M (desktop 42M + cli 6M + ssh 12M) = 60% >= 45% danger!
     {
       callId: 'call_valid_carbon',
       accountEmail: emailA,
@@ -257,20 +279,22 @@ test('weighted tokens, multi-account isolation, estimation alerts, calibration, 
   assert.equal(summary.groups.length, 2);
 
   const gemini = summary.groups.find((g) => g.groupKey === 'gemini-models');
-  assert.equal(gemini.weightedTokens, 48_000_000);
-  assert.equal(gemini.inputTokens, 22_000_000);
-  assert.equal(gemini.outputTokens, 6_000_000);
+  assert.equal(gemini.weightedTokens, 60_000_000);
+  assert.equal(gemini.inputTokens, 26_000_000);
+  assert.equal(gemini.outputTokens, 8_000_000);
   assert.equal(gemini.cacheReadTokens, 20_000_000);
-  assert.equal(gemini.callsCount, 2);
+  assert.equal(gemini.callsCount, 3);
   assert.equal(gemini.bySource.desktop.callsCount, 1);
   assert.equal(gemini.bySource.cli.callsCount, 1);
-  assert.equal(gemini.estimatedPct, 48);
+  assert.equal(gemini.bySource.ssh.callsCount, 1);
+  assert.equal(gemini.bySource.ssh.weightedTokens, 12_000_000);
+  assert.equal(gemini.estimatedPct, 60);
   assert.equal(gemini.alertLevel, 'danger');
   assert.equal(gemini.canCalibrate, true);
-  // 48M / 0.40 = 120M
-  assert.equal(gemini.suggestedReferenceWeightedTokens, 120_000_000);
+  // 60M / 0.40 = 150M
+  assert.equal(gemini.suggestedReferenceWeightedTokens, 150_000_000);
   assert.equal(gemini.byModel.length, 2);
-  assert.equal(gemini.byModel[0].weightedTokens, 42_000_000);
+  assert.equal(gemini.byModel[0].weightedTokens, 54_000_000);
 
   const claude = summary.groups.find((g) => g.groupKey === 'claude-gpt-models');
   assert.equal(claude.weightedTokens, 3_000_000);
@@ -281,13 +305,13 @@ test('weighted tokens, multi-account isolation, estimation alerts, calibration, 
 
   const reportZh = formatQuotaCycleReport(summary, { lang: 'zh-CN' });
   assert.ok(reportZh.startsWith('本轮本机用量：'));
-  assert.ok(reportZh.includes('Gemini Models：本机约 48% / 账号总 40%'));
+  assert.ok(reportZh.includes('Gemini Models：本机约 60% / 账号总 40%'));
   assert.ok(reportZh.includes('Claude & GPT Models：本机约 0% / 账号总 10%'));
-  assert.equal(reportZh.includes('48M'), false, 'report should stay concise percentage-only without token clutter');
+  assert.equal(reportZh.includes('60M'), false, 'report should stay concise percentage-only without token clutter');
 
   const reportEn = formatQuotaCycleReport(summary, { lang: 'en' });
   assert.ok(reportEn.startsWith('Local cycle share:'));
-  assert.ok(reportEn.includes('Gemini Models: Local ~48% / Account 40%'));
+  assert.ok(reportEn.includes('Gemini Models: Local ~60% / Account 40%'));
 });
 
 test('automatic local percentage tracking credits local active drops, ignores teammate-only drops, and resets on rebound', () => {
@@ -489,11 +513,12 @@ test('collector end-to-end persistence, calibration, manual reset, and SSH remot
     const persisted = loadQuotaCycleStore(tmpDir);
     assert.equal(persisted.accounts[email].config.weights.output, 5);
 
-    // Step 8: SSH remote history must NOT expose local quota cycle summary
+    // Step 8: SSH remote history reconciles and returns quota cycle summary strictly scoped to the remote account
     const sshRes = await collectTokenHistoryAsync({
       agDir: tmpDir,
       agCliDir: tmpCliDir,
       force: true,
+      now: t0 + 7500_000,
       remoteUserStatusOptions: {
         remoteHostId: 'remote-box-1',
         requestFn: async (method) => {
@@ -504,19 +529,59 @@ test('collector end-to-end persistence, calibration, manual reset, and SSH remot
         },
       },
     });
-    assert.equal(sshRes.quotaCycleSummary.supported, false);
-    assert.equal(sshRes.quotaCycleSummary.scope, 'ssh');
+    assert.equal(sshRes.quotaCycleSummary.supported, true);
+    assert.equal(sshRes.quotaCycleSummary.ready, true);
+    assert.equal(sshRes.quotaCycleSummary.accountEmail, email);
+    assert.equal(sshRes.quotaCycleSummary.groups.length, 1);
+
+    // Different remote account is isolated and never inherits local account's cycle config/weights
+    const otherEmail = 'other-ssh@example.com';
+    const sshOtherRes = await collectTokenHistoryAsync({
+      agDir: tmpDir,
+      agCliDir: tmpCliDir,
+      force: true,
+      now: t0 + 7600_000,
+      remoteUserStatusOptions: {
+        remoteHostId: 'remote-box-2',
+        requestFn: async (method) => {
+          if (method === 'GetUserStatus') return { userStatus: { email: otherEmail } };
+          if (method === 'GetAvailableModels') return {};
+          if (method === 'RetrieveUserQuotaSummary') return { response: { groups: quotaGroupsLater } };
+          throw new Error(`Unexpected ${method}`);
+        },
+      },
+    });
+    assert.equal(sshOtherRes.quotaCycleSummary.supported, true);
+    assert.equal(sshOtherRes.quotaCycleSummary.accountEmail, otherEmail);
+    assert.equal(sshOtherRes.quotaCycleSummary.weights.output, 4, 'different SSH account must not inherit local account custom weights');
+    assert.equal(sshOtherRes.quotaCycleSummary.groups[0].weightedTokens, 0);
+
+    // Unidentified remote host must return ready=false and never leak local account cycle
+    const sshAnonRes = await collectTokenHistoryAsync({
+      agDir: tmpDir,
+      agCliDir: tmpCliDir,
+      force: true,
+      now: t0 + 7700_000,
+      remoteUserStatusOptions: {
+        remoteHostId: 'remote-box-anon',
+        requestFn: async () => { throw new Error('offline'); },
+      },
+    });
+    assert.equal(sshAnonRes.quotaCycleSummary.ready, false);
+    assert.equal(sshAnonRes.quotaCycleSummary.accountEmail, null);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
 
-test('meter-main IPC handlers enforce local main frame and reject Remote SSH senders', async () => {
+test('meter-main IPC handlers enforce local main frame and scope Remote SSH senders strictly to verified remote account', async () => {
   const localEvt = { sender: { id: 1 } };
   const allowLocal = () => new URL('https://127.0.0.1:44444/');
   const denyFrame = () => null;
-  const isSsh = () => ({ hostId: 'ssh-1' });
+  const isSsh = () => ({ hostId: 'ssh-1', label: 'devbox-1' });
   const notSsh = () => null;
+  const noRemoteCache = () => null;
+  const noRemoteSession = () => null;
 
   await assert.rejects(
     () => handleQuotaCycleSaveConfig(localEvt, {}, { isLocalMainFrameSender: denyFrame }),
@@ -531,17 +596,60 @@ test('meter-main IPC handlers enforce local main frame and reject Remote SSH sen
     /仅允许本机主聊天窗口/
   );
 
-  const sshSave = await handleQuotaCycleSaveConfig(localEvt, {}, { isLocalMainFrameSender: allowLocal, getRemoteBackendForSender: isSsh });
-  assert.equal(sshSave.ok, false);
-  assert.equal(sshSave.supported, false);
+  // SSH sender with unidentified remote account must be rejected without falling back to local account
+  const sshUnidentifiedDeps = {
+    isLocalMainFrameSender: allowLocal,
+    getRemoteBackendForSender: isSsh,
+    getCachedRemoteHostUserStatus: noRemoteCache,
+    getRemoteSession: noRemoteSession,
+  };
+  const sshSaveAnon = await handleQuotaCycleSaveConfig(localEvt, { accountEmail: 'spoof@example.com' }, sshUnidentifiedDeps);
+  assert.equal(sshSaveAnon.ok, false);
+  assert.match(sshSaveAnon.error, /未识别/);
 
-  const sshReset = await handleQuotaCycleReset(localEvt, {}, { isLocalMainFrameSender: allowLocal, getRemoteBackendForSender: isSsh });
-  assert.equal(sshReset.ok, false);
-  assert.equal(sshReset.supported, false);
+  const sshResetAnon = await handleQuotaCycleReset(localEvt, {}, sshUnidentifiedDeps);
+  assert.equal(sshResetAnon.ok, false);
 
-  const sshCal = await handleQuotaCycleCalibrate(localEvt, {}, { isLocalMainFrameSender: allowLocal, getRemoteBackendForSender: isSsh });
-  assert.equal(sshCal.ok, false);
-  assert.equal(sshCal.supported, false);
+  const sshCalAnon = await handleQuotaCycleCalibrate(localEvt, {}, sshUnidentifiedDeps);
+  assert.equal(sshCalAnon.ok, false);
+
+  // SSH sender with verified remote account must pin accountEmail, strip agDir, and pass isRemoteScope=true
+  let sshCapturedPayload = null;
+  let sshCapturedOpts = null;
+  const remoteStatus = {
+    email: 'ssh-alice@example.com',
+    tierName: 'Google AI Ultra 20x',
+    modelQuotaGroups: [{ displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.8 }] }],
+  };
+  const sshVerifiedDeps = {
+    isLocalMainFrameSender: allowLocal,
+    getRemoteBackendForSender: isSsh,
+    getCachedRemoteHostUserStatus: () => remoteStatus,
+    saveQuotaCycleConfig: (p, opts) => { sshCapturedPayload = p; sshCapturedOpts = opts; return { ok: true }; },
+    resetQuotaCycleManual: (p, opts) => { sshCapturedPayload = p; sshCapturedOpts = opts; return { ok: true }; },
+    calibrateQuotaCycleGroup: (p, opts) => { sshCapturedPayload = p; sshCapturedOpts = opts; return { ok: true }; },
+  };
+  const sshSaveOk = await handleQuotaCycleSaveConfig(
+    localEvt,
+    { accountEmail: 'victim@example.com', agDir: '/tmp/evil', weights: { input: 1, output: 5, cacheRead: 0.1 } },
+    sshVerifiedDeps
+  );
+  assert.equal(sshSaveOk.ok, true);
+  assert.equal(sshCapturedPayload.accountEmail, 'ssh-alice@example.com');
+  assert.equal(sshCapturedPayload.agDir, undefined);
+  assert.equal(sshCapturedPayload.isRemoteScope, true);
+  assert.equal(sshCapturedOpts.isRemoteScope, true);
+  assert.equal(sshCapturedOpts.accountEmail, 'ssh-alice@example.com');
+
+  const sshResetOk = await handleQuotaCycleReset(localEvt, { accountEmail: 'victim@example.com', groupKey: 'gemini-models' }, sshVerifiedDeps);
+  assert.equal(sshResetOk.ok, true);
+  assert.equal(sshCapturedPayload.accountEmail, 'ssh-alice@example.com');
+  assert.equal(sshCapturedOpts.isRemoteScope, true);
+
+  const sshCalOk = await handleQuotaCycleCalibrate(localEvt, { accountEmail: 'victim@example.com', actualPct: 25 }, sshVerifiedDeps);
+  assert.equal(sshCalOk.ok, true);
+  assert.equal(sshCapturedPayload.accountEmail, 'ssh-alice@example.com');
+  assert.equal(sshCapturedOpts.isRemoteScope, true);
 
   let calledWith = null;
   const okSave = await handleQuotaCycleSaveConfig(
@@ -850,7 +958,7 @@ test('renderer displays quota cycle card, bottom-left local share alert, report 
   assert.equal(api.getQuotaCycleSnapshotForTest().visible, false);
   assert.equal(api.getModelQuotaStateForTest().localShareVisible, false);
 
-  // Re-enable then test SSH remote hides card and bottom-left local share
+  // Re-enable then test SSH remote: hides when summary is unsupported/unready, and displays when ready for the remote account
   toggleBtn.click();
   assert.equal(api.getQuotaCycleSnapshotForTest().visible, true);
   sandbox.__AGContextMeterRemote = { kind: 'ssh', hostId: 'box-1', label: 'box-1' };
@@ -867,6 +975,51 @@ test('renderer displays quota cycle card, bottom-left local share alert, report 
   });
   assert.equal(api.getQuotaCycleSnapshotForTest().visible, false);
   assert.equal(api.getModelQuotaStateForTest().localShareVisible, false);
+
+  // When SSH remote resolves a ready quotaCycleSummary for its account, settings card, panel card, and bottom-left share all render
+  api.setTokenHistoryForTest({
+    rawPlanStatus: {
+      email: 'carpool@example.com',
+      modelQuotaGroups: [
+        { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.45, resetTime: resetIso }] },
+      ],
+    },
+    quotaCycleSummary: {
+      supported: true,
+      ready: true,
+      accountEmail: 'carpool@example.com',
+      weights: { input: 1, output: 4, cacheRead: 0.1 },
+      groups: [
+        {
+          groupKey: 'gemini-models',
+          displayName: 'Gemini Models',
+          window: 'weekly',
+          startedAt: Date.parse('2026-12-01T00:00:00Z'),
+          resetReason: 'natural_reset',
+          remainingFraction: 0.45,
+          accountUsedPct: 55,
+          observedAccountDrop: 0.55,
+          weightedTokens: 55_000_000,
+          callsCount: 14,
+          referenceWeightedTokens: 100_000_000,
+          estimatedPct: 55,
+          localPct: 55,
+          pctSource: 'calibrated',
+          warnThresholdPct: 50,
+          alertLevel: 'danger',
+          canCalibrate: true,
+          suggestedReferenceWeightedTokens: 100_000_000,
+          byModel: [],
+        },
+      ],
+    },
+    dailyMap: {},
+    summary: { grandTotalTokens: 58_000_000 },
+  });
+  assert.equal(meterHost.shadowRoot.getElementById('quota-share-settings-card').hidden, false);
+  assert.equal(api.getQuotaCycleSnapshotForTest().visible, true);
+  assert.equal(api.getModelQuotaStateForTest().localShareVisible, true);
+  assert.equal(api.getModelQuotaStateForTest().localShareText, '约 55%');
 
   api.dispose();
 });
@@ -1550,4 +1703,143 @@ test('server quota lag carry-over, v2 legacy self-healing migration, and baselin
   assert.equal(scheduleQuotaBaselineRefresh(hostId, b0 + QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS), true);
   await fetchUserStatusFromHost({ requestFn, remoteHostId: hostId, now: b0 + QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS });
   assert.equal(quotaCalls[1].forceRefresh, true);
+});
+
+test('same-account SSH calls credit carpool drop attribution, deduplicate shared-HOME localhost calls, and strictly bind remote email', async () => {
+  const email = 'carpool-ssh@example.com';
+  const resetIso = '2026-12-08T00:00:00Z';
+  const t0 = Date.parse('2026-12-01T00:00:00Z');
+  const store = { version: '1.0.0', updatedAt: '', accounts: {} };
+
+  // 1. Initialize cycle with allowUnassignedLegacy=true (single-account scenario)
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 1.0, resetTime: resetIso }] },
+  ], { now: t0, multiAccountDetected: false, calls: [] });
+  assert.equal(store.accounts[email].groups['gemini-models'].allowUnassignedLegacy, true);
+
+  // 2. Unassigned SSH call (missing accountEmail) must NEVER be credited even when allowUnassignedLegacy=true
+  const unassignedSshCalls = [
+    {
+      callId: 'ssh_unassigned_1',
+      remoteHostId: 'gpu-unassigned',
+      source: 'ssh',
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 10_000_000,
+      outputTokens: 2_000_000,
+      cacheReadTokens: 0,
+      timestamp: t0 + 60_000,
+    },
+  ];
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.95, resetTime: resetIso }] },
+  ], { now: t0 + 120_000, calls: unassignedSshCalls });
+  assert.equal(store.accounts[email].groups['gemini-models'].observedLocalDrop, 0);
+
+  // 3. Verified same-account SSH call DOES credit the observed drop
+  const sameAccountSshCalls = [
+    ...unassignedSshCalls,
+    {
+      callId: 'ssh_verified_1',
+      remoteHostId: 'gpu-dev-1',
+      source: 'ssh',
+      accountEmail: email,
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 10_000_000,
+      outputTokens: 2_000_000,
+      cacheReadTokens: 0,
+      timestamp: t0 + 180_000,
+    },
+  ];
+  reconcileAccountQuotaCycles(store, email, [
+    { displayName: 'Gemini Models', buckets: [{ window: 'weekly', remainingFraction: 0.90, resetTime: resetIso }] },
+  ], { now: t0 + 240_000, calls: sameAccountSshCalls });
+  assert.equal(store.accounts[email].groups['gemini-models'].observedLocalDrop, 0.05);
+
+  // 4. Shared-$HOME / ssh localhost deduplication: matching live SSH call + local desktop transcript merges 1-to-1
+  const convUuid = '11111111-2222-3333-4444-555555555555';
+  const sharedCalls = [
+    {
+      callId: `/Users/dev/.gemini/antigravity/brain/${convUuid}/.system_generated/logs/transcript.jsonl#1`,
+      source: 'desktop',
+      cascadeId: convUuid,
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 5_000_000,
+      outputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      timestamp: t0 + 300_000,
+    },
+    {
+      callId: `live_ssh_${convUuid}_1`,
+      remoteHostId: 'localhost-ssh',
+      source: 'ssh',
+      accountEmail: email,
+      cascadeId: convUuid,
+      model: 'Gemini 4 Neon (High)',
+      inputTokens: 5_000_000,
+      outputTokens: 1_000_000,
+      cacheReadTokens: 0,
+      timestamp: t0 + 305_000,
+    },
+  ];
+  const deduped = deduplicateCycleCalls(sharedCalls);
+  assert.equal(deduped.length, 1, 'live SSH call matching local desktop transcript on shared HOME must merge 1-to-1');
+  assert.equal(deduped[0].accountEmail, email);
+
+  // 5. handleRecordCalls on SSH sender binds remote email, never falls back to local, and marks dirty + turn completed
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ag-ssh-record-calls-'));
+  try {
+    const markedTurns = [];
+    const markedDirty = [];
+    const sshEvt = { sender: { id: 77 } };
+    const allowLocal = () => new URL('https://127.0.0.1:45678/');
+    const sshMeta = () => ({ kind: 'ssh', hostId: 'gpu-dev-1', label: 'GPU Dev 1' });
+
+    // Unidentified remote host: must record remoteHostId + source='ssh' with NO accountEmail (never local fallback)
+    const rAnon = await handleRecordCalls(
+      sshEvt,
+      [{ callId: 'ssh_rec_anon_1', model: 'Gemini 4 Neon (High)', inputTokens: 1000, outputTokens: 200, status: 'final', timestamp: t0 + 400_000 }],
+      {
+        isLocalMainFrameSender: allowLocal,
+        getRemoteBackendForSender: sshMeta,
+        getCachedRemoteHostEmail: () => '',
+        getCachedRemoteHostUserStatus: () => null,
+        getRemoteSession: () => null,
+        recordOptions: { agDir: tmpDir },
+        markConversationTurnCompleted: (h) => markedTurns.push(h),
+        markRemoteHostTokenDirty: (h) => markedDirty.push(h),
+      }
+    );
+    assert.equal(rAnon.ok, true);
+    assert.equal(rAnon.changed, true);
+    assert.deepEqual(markedTurns, ['gpu-dev-1']);
+    assert.deepEqual(markedDirty, ['gpu-dev-1']);
+
+    let ledger = loadPricingLedger(tmpDir);
+    assert.equal(ledger.calls.ssh_rec_anon_1.remoteHostId, 'gpu-dev-1');
+    assert.equal(ledger.calls.ssh_rec_anon_1.remoteLabel, 'GPU Dev 1');
+    assert.equal(ledger.calls.ssh_rec_anon_1.source, 'ssh');
+    assert.equal(ledger.calls.ssh_rec_anon_1.accountEmail, undefined);
+
+    // Verified remote host: binds remote email cleanly
+    const rVerified = await handleRecordCalls(
+      sshEvt,
+      [{ callId: 'ssh_rec_ok_1', model: 'Gemini 4 Neon (High)', inputTokens: 2000, outputTokens: 500, status: 'final', timestamp: t0 + 500_000 }],
+      {
+        isLocalMainFrameSender: allowLocal,
+        getRemoteBackendForSender: sshMeta,
+        getCachedRemoteHostEmail: () => email,
+        recordOptions: { agDir: tmpDir },
+        markConversationTurnCompleted: (h) => markedTurns.push(h),
+        markRemoteHostTokenDirty: (h) => markedDirty.push(h),
+      }
+    );
+    assert.equal(rVerified.ok, true);
+    assert.equal(rVerified.changed, true);
+    ledger = loadPricingLedger(tmpDir);
+    assert.equal(ledger.calls.ssh_rec_ok_1.accountEmail, email);
+    assert.equal(ledger.calls.ssh_rec_ok_1.remoteHostId, 'gpu-dev-1');
+    assert.equal(ledger.calls.ssh_rec_ok_1.source, 'ssh');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
 });

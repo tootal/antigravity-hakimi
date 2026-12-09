@@ -1887,12 +1887,11 @@
       amountText: show5h ? t(amountKey, { percent: percent5h }) : ''
     });
 
-    // 渲染本机本轮周期占比（仅开启拼车本机占比开关且本机窗口匹配到配额组时显示）
+    // 渲染本机本轮周期占比（开启拼车本机占比开关且匹配到当前账号配额组时显示，含从本机发起的同账号 SSH 会话）
     const matchedCycleGroup = (
       typeof isQuotaLocalShareEnabled === 'function' &&
       isQuotaLocalShareEnabled() &&
-      typeof findQuotaCycleGroupForModel === 'function' &&
-      !getRemoteSshMeta()
+      typeof findQuotaCycleGroupForModel === 'function'
     )
       ? findQuotaCycleGroupForModel(modelCandidates)
       : null;

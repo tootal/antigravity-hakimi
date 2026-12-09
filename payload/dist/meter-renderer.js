@@ -4128,7 +4128,7 @@
       'settings.quotaShare.badgeOff': { 'zh-CN': '已关闭', 'zh-TW': '已關閉', en: 'Off' },
       'settings.quotaShare.badgeOn': { 'zh-CN': '已开启', 'zh-TW': '已開啟', en: 'On' },
       'settings.quotaShare.toggleTitle': { 'zh-CN': '显示本轮本机占比与预警', 'zh-TW': '顯示本輪本機佔比與預警', en: 'Show Local Cycle Share & Alerts' },
-      'settings.quotaShare.toggleSub': { 'zh-CN': '默认关闭；多人拼车时开启，可在左下角额度卡片与 Token 面板查看本机占比、设置预警并一键复制', 'zh-TW': '預設關閉；多人拼車時開啟，可在左下角額度卡片與 Token 面板檢視本機佔比、設定預警並一鍵複製', en: 'Off by default. Enable when sharing an account to track this machine\'s cycle share, alerts, and quick copy.' },
+      'settings.quotaShare.toggleSub': { 'zh-CN': '默认关闭；多人拼车时开启，可在左下角额度卡片与 Token 面板查看本机占比（含从本机发起的同账号 Remote SSH 用量）、设置预警并一键复制', 'zh-TW': '預設關閉；多人拼車時開啟，可在左下角額度卡片與 Token 面板檢視本機佔比（含從本機發起的同帳號 Remote SSH 用量）、設定預警並一鍵複製', en: 'Off by default. Enable when sharing an account to track this machine\'s cycle share (including same-account Remote SSH usage from this machine), alerts, and quick copy.' },
 
       // 本轮重置周期本机占比与拼车预警
       'qc.title': { 'zh-CN': '📊 本轮本机占比', 'zh-TW': '📊 本輪本機佔比', en: '📊 Local Cycle Share' },
@@ -9337,12 +9337,11 @@
       amountText: show5h ? t(amountKey, { percent: percent5h }) : ''
     });
 
-    // 渲染本机本轮周期占比（仅开启拼车本机占比开关且本机窗口匹配到配额组时显示）
+    // 渲染本机本轮周期占比（开启拼车本机占比开关且匹配到当前账号配额组时显示，含从本机发起的同账号 SSH 会话）
     const matchedCycleGroup = (
       typeof isQuotaLocalShareEnabled === 'function' &&
       isQuotaLocalShareEnabled() &&
-      typeof findQuotaCycleGroupForModel === 'function' &&
-      !getRemoteSshMeta()
+      typeof findQuotaCycleGroupForModel === 'function'
     )
       ? findQuotaCycleGroupForModel(modelCandidates)
       : null;
@@ -10039,7 +10038,7 @@
 
   function renderQuotaCycleSettingsUI() {
     if (qcSettingsCardEl) {
-      qcSettingsCardEl.hidden = Boolean(getRemoteSshMeta());
+      qcSettingsCardEl.hidden = false;
     }
     const enabled = Boolean(quotaLocalShareEnabled);
     if (qcSettingsToggleBtn) {
@@ -10099,8 +10098,8 @@
     if (!qcCardEl) return;
     if (summary !== undefined) currentQuotaCycleSummary = summary;
     const data = currentQuotaCycleSummary;
-    const isSsh = Boolean(getRemoteSshMeta()) || data?.supported === false;
-    if (!quotaLocalShareEnabled || isSsh || !data || !data.ready) {
+    const isUnsupported = data?.supported === false;
+    if (!quotaLocalShareEnabled || isUnsupported || !data || !data.ready) {
       qcCardEl.hidden = true;
       return;
     }
@@ -20873,20 +20872,60 @@
   async function requestPoll(generation, id) {
     state.requestBusy = true;
     const controller = new AbortController(); state.controllers.add(controller);
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    let timeout = null;
     try {
-      const csrf = getHostCsrfToken(); if (!csrf) throw new Error('后台尚未就绪');
       const offset = Math.max(0, state.count - 3);
-      const response = await fetch('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-codeium-csrf-token': csrf }, body: JSON.stringify({ cascadeId: id, generatorMetadataOffset: offset, includeMessages: false }), signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json(); if (generation !== state.generation || state.disposed) return;
+      let data = null;
+      const hasIpcMeta = typeof window !== 'undefined' && typeof window.contextMeterAPI?.getSessionMetadata === 'function';
+      if (hasIpcMeta) {
+        let ipcTimeout = null;
+        try {
+          const ipcPromise = window.contextMeterAPI.getSessionMetadata({
+            cascadeId: id,
+            generatorMetadataOffset: offset
+          });
+          const ipcRes = await Promise.race([
+            ipcPromise,
+            new Promise((_, reject) => {
+              ipcTimeout = setTimeout(() => {
+                const err = new Error('读取超时');
+                err.name = 'AbortError';
+                reject(err);
+              }, 12000);
+            })
+          ]);
+          if (ipcRes && ipcRes.ok && ipcRes.data && typeof ipcRes.data === 'object') {
+            data = ipcRes.data;
+          } else if (ipcRes && ipcRes.ok === false) {
+            const fallbackCsrf = getHostCsrfToken();
+            if (!fallbackCsrf) {
+              throw new Error(ipcRes.error || '后台尚未就绪');
+            }
+          }
+        } catch (ipcErr) {
+          if (ipcErr && ipcErr.name === 'AbortError') throw ipcErr;
+          const fallbackCsrf = getHostCsrfToken();
+          if (!fallbackCsrf) throw ipcErr;
+        } finally {
+          if (ipcTimeout) clearTimeout(ipcTimeout);
+        }
+      }
+      if (!data) {
+        timeout = setTimeout(() => controller.abort(), 12000);
+        const csrf = getHostCsrfToken(); if (!csrf) throw new Error('后台尚未就绪');
+        const response = await fetch('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-codeium-csrf-token': csrf }, body: JSON.stringify({ cascadeId: id, generatorMetadataOffset: offset, includeMessages: false }), signal: controller.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data = await response.json();
+      }
+      if (generation !== state.generation || state.disposed) return;
       const rows = data.generatorMetadata || [];
       state.count = rows.length ? offset + rows.length : 0;
       if (!state.sessionCallsMap) state.sessionCallsMap = new Map();
       const parsedCalls = [];
       const modelConfigsList = state.cascadeModelConfigs || [];
+      const callSource = getRemoteSshMeta() ? 'ssh' : 'desktop';
       for (let i = 0; i < rows.length; i++) {
-        const call = parseGeneratorCall ? parseGeneratorCall(rows[i], id, 'desktop', { cascadeModelConfigs: modelConfigsList }) : null;
+        const call = parseGeneratorCall ? parseGeneratorCall(rows[i], id, callSource, { cascadeModelConfigs: modelConfigsList }) : null;
         if (call && call.callId) {
           state.sessionCallsMap.set(call.callId, call);
           parsedCalls.push(call);

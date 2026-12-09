@@ -2150,20 +2150,60 @@
   async function requestPoll(generation, id) {
     state.requestBusy = true;
     const controller = new AbortController(); state.controllers.add(controller);
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    let timeout = null;
     try {
-      const csrf = getHostCsrfToken(); if (!csrf) throw new Error('后台尚未就绪');
       const offset = Math.max(0, state.count - 3);
-      const response = await fetch('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-codeium-csrf-token': csrf }, body: JSON.stringify({ cascadeId: id, generatorMetadataOffset: offset, includeMessages: false }), signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json(); if (generation !== state.generation || state.disposed) return;
+      let data = null;
+      const hasIpcMeta = typeof window !== 'undefined' && typeof window.contextMeterAPI?.getSessionMetadata === 'function';
+      if (hasIpcMeta) {
+        let ipcTimeout = null;
+        try {
+          const ipcPromise = window.contextMeterAPI.getSessionMetadata({
+            cascadeId: id,
+            generatorMetadataOffset: offset
+          });
+          const ipcRes = await Promise.race([
+            ipcPromise,
+            new Promise((_, reject) => {
+              ipcTimeout = setTimeout(() => {
+                const err = new Error('读取超时');
+                err.name = 'AbortError';
+                reject(err);
+              }, 12000);
+            })
+          ]);
+          if (ipcRes && ipcRes.ok && ipcRes.data && typeof ipcRes.data === 'object') {
+            data = ipcRes.data;
+          } else if (ipcRes && ipcRes.ok === false) {
+            const fallbackCsrf = getHostCsrfToken();
+            if (!fallbackCsrf) {
+              throw new Error(ipcRes.error || '后台尚未就绪');
+            }
+          }
+        } catch (ipcErr) {
+          if (ipcErr && ipcErr.name === 'AbortError') throw ipcErr;
+          const fallbackCsrf = getHostCsrfToken();
+          if (!fallbackCsrf) throw ipcErr;
+        } finally {
+          if (ipcTimeout) clearTimeout(ipcTimeout);
+        }
+      }
+      if (!data) {
+        timeout = setTimeout(() => controller.abort(), 12000);
+        const csrf = getHostCsrfToken(); if (!csrf) throw new Error('后台尚未就绪');
+        const response = await fetch('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-codeium-csrf-token': csrf }, body: JSON.stringify({ cascadeId: id, generatorMetadataOffset: offset, includeMessages: false }), signal: controller.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data = await response.json();
+      }
+      if (generation !== state.generation || state.disposed) return;
       const rows = data.generatorMetadata || [];
       state.count = rows.length ? offset + rows.length : 0;
       if (!state.sessionCallsMap) state.sessionCallsMap = new Map();
       const parsedCalls = [];
       const modelConfigsList = state.cascadeModelConfigs || [];
+      const callSource = getRemoteSshMeta() ? 'ssh' : 'desktop';
       for (let i = 0; i < rows.length; i++) {
-        const call = parseGeneratorCall ? parseGeneratorCall(rows[i], id, 'desktop', { cascadeModelConfigs: modelConfigsList }) : null;
+        const call = parseGeneratorCall ? parseGeneratorCall(rows[i], id, callSource, { cascadeModelConfigs: modelConfigsList }) : null;
         if (call && call.callId) {
           state.sessionCallsMap.set(call.callId, call);
           parsedCalls.push(call);

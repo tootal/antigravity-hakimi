@@ -528,8 +528,15 @@ function recordModelCalls(newCalls = [], options = {}) {
     if (!optsObj.allowSynthetic && isSyntheticCall(call.callId, call)) continue;
 
     const callRemoteHostId = call.remoteHostId || optsObj.remoteHostId || undefined;
+    const callRemoteLabel = call.remoteLabel || optsObj.remoteLabel || undefined;
+    const remoteFallbackEmail = callRemoteHostId
+      ? normalizeEmailKey(
+          optsObj.accountEmail ||
+          (!targetDir ? getCachedRemoteHostEmail(callRemoteHostId) : '')
+        )
+      : '';
     const incomingEmail = callRemoteHostId
-      ? ''
+      ? normalizeEmailKey(call.accountEmail || call.email || remoteFallbackEmail)
       : normalizeEmailKey(call.accountEmail || call.email || fallbackEmail);
 
     const existing = draftCalls[call.callId];
@@ -538,7 +545,11 @@ function recordModelCalls(newCalls = [], options = {}) {
         ...call,
         updatedAt: Date.now()
       };
-      if (callRemoteHostId) nextRec.remoteHostId = callRemoteHostId;
+      if (callRemoteHostId) {
+        nextRec.remoteHostId = callRemoteHostId;
+        if (callRemoteLabel) nextRec.remoteLabel = String(callRemoteLabel);
+        if (!nextRec.source || nextRec.source === 'desktop') nextRec.source = 'ssh';
+      }
       if (incomingEmail) nextRec.accountEmail = incomingEmail;
       draftCalls[call.callId] = nextRec;
       changed = true;
@@ -551,13 +562,14 @@ function recordModelCalls(newCalls = [], options = {}) {
     const usageProgressed = (call.outputTokens || 0) > (existing.outputTokens || 0) || (call.totalTokens || 0) > (existing.totalTokens || 0);
     const speedProgressed = !hasSpeedMetrics(existing) && hasSpeedMetrics(call) && isValidSpeedSample(call);
     const modelExactProgressed = !existing.modelExactId && Boolean(call.modelExactId);
-    const accountEmailProgressed = !existing.accountEmail && !existing.remoteHostId && Boolean(incomingEmail);
+    const accountEmailProgressed = !existing.accountEmail && Boolean(incomingEmail);
     const isStaleRollback = (existing.status === 'final' && call.status !== 'final') ||
       (existing.status === 'final' && (call.outputTokens || 0) < (existing.outputTokens || 0));
 
     if (!isStaleRollback && (stateProgressed || usageProgressed || speedProgressed || modelExactProgressed || accountEmailProgressed)) {
-      const preservedEmail = existing.accountEmail || (existing.remoteHostId ? undefined : (incomingEmail || undefined));
+      const preservedEmail = existing.accountEmail || incomingEmail || undefined;
       const preservedRemote = existing.remoteHostId || callRemoteHostId;
+      const preservedRemoteLabel = existing.remoteLabel || callRemoteLabel;
       const existingCreatedMs = existing.created_at ? Date.parse(existing.created_at) : NaN;
       const existingTs = Number.isFinite(Number(existing.timestamp)) && Number(existing.timestamp) > 0 ? Number(existing.timestamp) : null;
       const incomingCreatedMs = call.created_at ? Date.parse(call.created_at) : NaN;
@@ -577,7 +589,11 @@ function recordModelCalls(newCalls = [], options = {}) {
         updatedAt: Date.now()
       };
       if (preservedEmail) mergedRec.accountEmail = preservedEmail;
-      if (preservedRemote) mergedRec.remoteHostId = preservedRemote;
+      if (preservedRemote) {
+        mergedRec.remoteHostId = preservedRemote;
+        if (preservedRemoteLabel) mergedRec.remoteLabel = String(preservedRemoteLabel);
+        if (!mergedRec.source || mergedRec.source === 'desktop') mergedRec.source = 'ssh';
+      }
       draftCalls[call.callId] = mergedRec;
       changed = true;
       if (stateProgressed || call.status !== 'streaming') hasFinalUpdate = true;
@@ -1015,6 +1031,17 @@ function invalidateRemoteAccountCaches(hostId) {
   pendingQuotaForceRefreshHosts.add(key);
 }
 
+function getCachedRemoteHostUserStatus(hostId) {
+  if (!hostId) return null;
+  const key = normalizeQuotaHostKey(hostId);
+  return remoteHostUserStatusCache.get(key)?.data || null;
+}
+
+function getCachedRemoteHostEmail(hostId) {
+  const status = getCachedRemoteHostUserStatus(hostId);
+  return normalizeEmailKey(status?.email || '');
+}
+
 function pickTrimmedString(...values) {
   for (const v of values) {
     if (typeof v === 'string' && v.trim()) return v.trim();
@@ -1288,9 +1315,13 @@ function mergeRemoteStoreIntoHistoryPayload(basePayload, store, localBase) {
   const yearPrefix = todayKey.slice(0, 4);
   const resolvedAgDir = localBase?.agDir;
   const localInstallId = resolvedAgDir ? readLocalInstallationId(resolvedAgDir) : null;
+  const ledgerCalls = Array.isArray(localBase?.ledgerCalls)
+    ? localBase.ledgerCalls
+    : Object.values(loadPricingLedger(localBase?.overrideAgDir ? resolvedAgDir : undefined).calls || {});
   const remoteAgg = aggregateRemoteTokenUsage(store, {
     localInstallationId: localInstallId,
     todayKey,
+    ledgerCalls,
   });
 
   let localDailyMapAll = localBase?.localDailyMapAll || null;
@@ -1504,18 +1535,24 @@ function aggregateRemoteTokenUsage(store, options = {}) {
     ? options.localInstallationId.trim()
     : null;
   const todayKey = typeof options.todayKey === 'string' ? options.todayKey : formatLocalDateKey(new Date());
+  const ledgerCalls = Array.isArray(options.ledgerCalls) ? options.ledgerCalls : [];
 
   // Deduplicate hosts pointing to the same physical remote installation_id (keep latest syncedAt),
   // and skip any host whose installation_id matches this local machine (e.g. ssh localhost / shared NFS HOME).
   const byInstallId = new Map();
+  const hostsByInstallId = new Map();
+  const skippedSelfHostIds = new Set();
   const withoutInstallId = [];
   for (const h of rawHosts) {
     if (!h || typeof h !== 'object' || !h.hostId) continue;
     const inst = typeof h.installationId === 'string' && h.installationId.trim() ? h.installationId.trim() : null;
     if (inst && localInstallId && inst === localInstallId) {
+      skippedSelfHostIds.add(String(h.hostId));
       continue;
     }
     if (inst) {
+      if (!hostsByInstallId.has(inst)) hostsByInstallId.set(inst, []);
+      hostsByInstallId.get(inst).push(String(h.hostId));
       const prev = byInstallId.get(inst);
       const prevMs = prev?.syncedAt ? Date.parse(prev.syncedAt) || 0 : 0;
       const curMs = h.syncedAt ? Date.parse(h.syncedAt) || 0 : 0;
@@ -1527,14 +1564,15 @@ function aggregateRemoteTokenUsage(store, options = {}) {
     }
   }
 
-  const effectiveHosts = [...byInstallId.values(), ...withoutInstallId];
-  const sshDailyMap = {};
-  const dailyMapByHost = {};
-  const hostsMeta = [];
-  let conversationsCount = 0;
-  let transcriptsCount = 0;
-  let earliestDate = null;
+  const aliasToCanonicalHostId = new Map();
+  for (const [inst, canonical] of byInstallId.entries()) {
+    for (const hid of hostsByInstallId.get(inst) || []) {
+      aliasToCanonicalHostId.set(hid, String(canonical.hostId));
+    }
+  }
 
+  const effectiveHosts = [...byInstallId.values(), ...withoutInstallId];
+  const hostEntriesById = new Map();
   for (const h of effectiveHosts) {
     const hostDaily = {};
     if (h.dailyMapBySource && typeof h.dailyMapBySource === 'object') {
@@ -1543,6 +1581,94 @@ function aggregateRemoteTokenUsage(store, options = {}) {
     } else {
       addDailyMapInto(hostDaily, sanitizeDailyMap(h.dailyMap));
     }
+    const syncedAtMs = h.syncedAt ? (Date.parse(h.syncedAt) || 0) : 0;
+    hostEntriesById.set(String(h.hostId), {
+      host: h,
+      hostDaily,
+      syncedAtMs,
+      extraConvs: new Set(),
+      liveCallsAdded: 0,
+    });
+  }
+
+  // Overlay finalized live SSH calls that are either newer than the host's last transcript sync
+  // or belong to an unsynced host (e.g. non-passwordless SSH / missing python3 fallback).
+  for (const call of ledgerCalls) {
+    if (!call || typeof call !== 'object' || !call.remoteHostId) continue;
+    if (call.status && call.status !== 'final') continue;
+    if (isSyntheticCall(call.callId, call)) continue;
+    const rawHostId = String(call.remoteHostId).trim();
+    if (!rawHostId || skippedSelfHostIds.has(rawHostId)) continue;
+    const targetHostId = aliasToCanonicalHostId.get(rawHostId) || rawHostId;
+    let entry = hostEntriesById.get(targetHostId);
+    const callTs = getCallSortTimestamp(call);
+    if (entry && entry.syncedAtMs > 0 && !(callTs > entry.syncedAtMs)) {
+      continue;
+    }
+
+    const inp = Math.max(0, Math.round(Number(call.inputTokens ?? call.input_tokens ?? 0) || 0));
+    const outp = Math.max(0, Math.round(Number(call.outputTokens ?? call.output_tokens ?? 0) || 0));
+    const cap = Math.max(0, Math.round(Number(call.cacheReadTokens ?? call.cacheTokens ?? call.cache_read_tokens ?? 0) || 0));
+    const tot = inp + outp + cap;
+    if (tot <= 0) continue;
+
+    let dateKey = null;
+    if (callTs > 946684800000) {
+      dateKey = formatLocalDateKey(new Date(callTs));
+    } else if (typeof call.date === 'string' && ISO_DATE_KEY_RE.test(call.date.trim())) {
+      dateKey = call.date.trim();
+    }
+    if (!dateKey) continue;
+
+    if (!entry) {
+      entry = {
+        host: {
+          hostId: targetHostId,
+          label: String(call.remoteLabel || targetHostId),
+          hostname: null,
+          syncedAt: null,
+          firstUseDate: dateKey,
+          desktopConversationsCount: 0,
+          desktopTranscriptsCount: 0,
+          cliConversationsCount: 0,
+          cliTranscriptsCount: 0,
+          liveFallback: true,
+        },
+        hostDaily: {},
+        syncedAtMs: 0,
+        extraConvs: new Set(),
+        liveCallsAdded: 0,
+      };
+      hostEntriesById.set(targetHostId, entry);
+    }
+
+    if (!entry.hostDaily[dateKey]) {
+      entry.hostDaily[dateKey] = { total: 0, input: 0, output: 0, cache: 0, steps: 0 };
+    }
+    entry.hostDaily[dateKey].total += tot;
+    entry.hostDaily[dateKey].input += inp;
+    entry.hostDaily[dateKey].output += outp;
+    entry.hostDaily[dateKey].cache += cap;
+    entry.hostDaily[dateKey].steps += 1;
+    entry.liveCallsAdded += 1;
+    if (typeof call.cascadeId === 'string' && call.cascadeId.trim()) {
+      entry.extraConvs.add(call.cascadeId.trim());
+    }
+    if (!entry.host.firstUseDate || dateKey < entry.host.firstUseDate) {
+      entry.host.firstUseDate = dateKey;
+    }
+  }
+
+  const sshDailyMap = {};
+  const dailyMapByHost = {};
+  const hostsMeta = [];
+  let conversationsCount = 0;
+  let transcriptsCount = 0;
+  let earliestDate = null;
+
+  for (const entry of hostEntriesById.values()) {
+    const h = entry.host;
+    const hostDaily = entry.hostDaily;
     addDailyMapInto(sshDailyMap, hostDaily);
     dailyMapByHost[h.hostId] = hostDaily;
 
@@ -1561,10 +1687,12 @@ function aggregateRemoteTokenUsage(store, options = {}) {
       if (!earliestDate || h.firstUseDate < earliestDate) earliestDate = h.firstUseDate;
     }
 
-    const hostConvs = Math.max(
+    const syncedConvs = Math.max(
       (Number(h.desktopConversationsCount) || 0) + (Number(h.cliConversationsCount) || 0),
       (Number(h.desktopTranscriptsCount) || 0) + (Number(h.cliTranscriptsCount) || 0)
     );
+    const liveConvs = entry.extraConvs.size || (entry.liveCallsAdded > 0 ? 1 : 0);
+    const hostConvs = entry.syncedAtMs > 0 ? Math.max(syncedConvs, liveConvs) : liveConvs;
     const hostTr = (Number(h.desktopTranscriptsCount) || 0) + (Number(h.cliTranscriptsCount) || 0);
     conversationsCount += hostConvs;
     transcriptsCount += hostTr;
@@ -1579,10 +1707,11 @@ function aggregateRemoteTokenUsage(store, options = {}) {
       totalTokens: hostTotal,
       todayTokens: hostToday,
       activeDaysCount: hostActiveDays,
+      ...(h.liveFallback ? { liveFallback: true } : {}),
     });
   }
 
-  hostsMeta.sort((a, b) => (Date.parse(b.syncedAt || '') || 0) - (Date.parse(a.syncedAt || '') || 0));
+  hostsMeta.sort((a, b) => (Date.parse(b.syncedAt || '') || 0) - (Date.parse(a.syncedAt || '') || 0) || (b.totalTokens - a.totalTokens));
 
   return {
     dailyMap: sshDailyMap,
@@ -1592,6 +1721,46 @@ function aggregateRemoteTokenUsage(store, options = {}) {
     transcriptsCount,
     earliestDate,
   };
+}
+
+function reconcileAndBuildQuotaCycleSummary({
+  agDir,
+  accountEmail,
+  tierName,
+  liveGroups,
+  liveFetchSucceeded,
+  customSettingsAll,
+  calls,
+  now,
+}) {
+  try {
+    const cycleNow = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const cycleStore = loadQuotaCycleStore(agDir);
+    const knownSettingsAccounts = Object.keys(customSettingsAll?.accounts || {}).filter(k => k && k !== 'default');
+    const knownCycleAccounts = Object.keys(cycleStore.accounts || {}).filter(Boolean);
+    const multiAccountDetected = new Set([...knownSettingsAccounts, ...knownCycleAccounts]).size > 1;
+    const groups = Array.isArray(liveGroups) ? liveGroups : [];
+    if (liveFetchSucceeded && accountEmail && groups.length > 0) {
+      const recRes = reconcileAccountQuotaCycles(cycleStore, accountEmail, groups, {
+        now: cycleNow,
+        multiAccountDetected,
+        calls: Array.isArray(calls) ? calls : [],
+      });
+      if (recRes.changed) {
+        saveQuotaCycleStore(cycleStore, agDir);
+      }
+    }
+    return buildQuotaCycleSummary({
+      accountEmail,
+      tierName: tierName || null,
+      quotaGroups: groups,
+      calls: Array.isArray(calls) ? calls : [],
+      store: cycleStore,
+      now: cycleNow,
+    });
+  } catch {
+    return null;
+  }
 }
 
 let activeScanPromise = null;
@@ -1738,13 +1907,19 @@ async function collectTokenHistoryAsync(options = {}) {
       ...remoteUserStatusOptions,
       force: options.force === true
     }).catch(() => null);
-    const localBaseTask = collectTokenHistoryAsync(localOpts);
+    const localBaseTask = collectTokenHistoryAsync({
+      ...localOpts,
+      skipQuotaCycleReconcile: true,
+    });
 
     const [remoteLive, rawBase] = await Promise.all([statusTask, localBaseTask]);
     let base = rawBase;
     if (bgUpdatedDuringCall) {
       const freshStore = loadRemoteTokenUsageStore(options.agDir ? agDir : undefined);
-      base = mergeRemoteStoreIntoHistoryPayload(rawBase, freshStore, { agDir });
+      base = mergeRemoteStoreIntoHistoryPayload(rawBase, freshStore, {
+        agDir,
+        overrideAgDir: Boolean(options.agDir),
+      });
       if (!options.agDir) {
         refreshCachedTokenHistoryWithRemoteStore(freshStore, agDir);
       }
@@ -1811,6 +1986,42 @@ async function collectTokenHistoryAsync(options = {}) {
       const compactModelConfigs = Array.isArray(remoteLive?.cascadeModelConfigs)
         ? remoteLive.cascadeModelConfigs.map(sanitizeCascadeModelConfig).filter(Boolean)
         : [];
+      const mergedCalls = Object.values(loadPricingLedger(options.agDir ? agDir : undefined).calls || {});
+      const liveGroups = Array.isArray(remoteLive?.modelQuotaGroups) ? remoteLive.modelQuotaGroups : [];
+      const quotaCycleSummary = reconcileAndBuildQuotaCycleSummary({
+        agDir,
+        accountEmail: currentAccountKey,
+        tierName: effectivePlanStatus?.tierName || null,
+        liveGroups,
+        liveFetchSucceeded: true,
+        customSettingsAll,
+        calls: mergedCalls,
+        now: Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now(),
+      });
+      if (!options.agDir && currentAccountKey) {
+        const normRemoteEmail = normalizeEmailKey(currentAccountKey);
+        const remoteCacheEntry = remoteHostUserStatusCache.get(normalizeQuotaHostKey(hostId || 'ssh'));
+        const remoteCachedAt = Number(remoteCacheEntry?.at) || 0;
+        if (
+          cachedHostUserStatus &&
+          normalizeEmailKey(cachedHostUserStatus.email) === normRemoteEmail &&
+          liveGroups.length > 0 &&
+          remoteCachedAt > cachedHostUserStatusAt
+        ) {
+          cachedHostUserStatus = {
+            ...cachedHostUserStatus,
+            modelQuotaGroups: liveGroups,
+          };
+          cachedHostUserStatusAt = remoteCachedAt;
+        }
+        if (
+          quotaCycleSummary &&
+          cachedTokenHistory &&
+          normalizeEmailKey(cachedTokenHistory.planStatus?.email) === normRemoteEmail
+        ) {
+          cachedTokenHistory.quotaCycleSummary = quotaCycleSummary;
+        }
+      }
       return {
         ...base,
         cascadeModelConfigs: compactModelConfigs,
@@ -1819,7 +2030,7 @@ async function collectTokenHistoryAsync(options = {}) {
         rawPlanStatus: remoteLive,
         customPlanSettings: currentCustom,
         remoteTokenSync: remoteSyncMeta,
-        quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
+        quotaCycleSummary
       };
     }
     const emptyRemotePlan = parseUserPlanStatus(null);
@@ -1831,7 +2042,14 @@ async function collectTokenHistoryAsync(options = {}) {
       rawPlanStatus: emptyRemotePlan,
       customPlanSettings: null,
       remoteTokenSync: remoteSyncMeta,
-      quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
+      quotaCycleSummary: buildQuotaCycleSummary({
+        accountEmail: null,
+        tierName: null,
+        quotaGroups: [],
+        calls: [],
+        store: loadQuotaCycleStore(agDir),
+        now: Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now(),
+      })
     };
   }
   const hasPendingLocalQuotaRefresh = !options.agDir && pendingQuotaForceRefreshHosts.has('local');
@@ -2158,9 +2376,11 @@ async function collectTokenHistoryAsync(options = {}) {
   const localEarliestDate = earliestDate || todayKey;
   const localInstallId = readLocalInstallationId(agDir);
   const remoteStore = loadRemoteTokenUsageStore(options.agDir ? agDir : undefined);
+  const preLedgerCalls = Object.values(loadPricingLedger(options.agDir ? agDir : undefined).calls || {});
   const remoteAgg = aggregateRemoteTokenUsage(remoteStore, {
     localInstallationId: localInstallId,
     todayKey,
+    ledgerCalls: preLedgerCalls,
   });
   const mergedSsh = remoteAgg.dailyMap;
   if (remoteAgg.earliestDate) registerDate(remoteAgg.earliestDate);
@@ -2239,36 +2459,33 @@ async function collectTokenHistoryAsync(options = {}) {
   }
   const mergedCalls = Object.values(loadPricingLedger(options.agDir ? agDir : undefined).calls || {});
 
-  // 9. 本机重置周期（周/主额度窗口）自动追踪与拼车对账汇总
-  let quotaCycleSummary = null;
-  try {
-    const cycleNow = Number.isFinite(Number(options.now)) ? Number(options.now) : now.getTime();
-    const cycleStore = loadQuotaCycleStore(agDir);
-    const knownSettingsAccounts = Object.keys(customSettingsAll.accounts || {}).filter(k => k && k !== 'default');
-    const knownCycleAccounts = Object.keys(cycleStore.accounts || {}).filter(Boolean);
-    const multiAccountDetected = new Set([...knownSettingsAccounts, ...knownCycleAccounts]).size > 1;
-    const liveGroups = Array.isArray(livePlanStatus?.modelQuotaGroups) ? livePlanStatus.modelQuotaGroups : [];
-    if (liveFetchSucceeded && currentAccountKey && liveGroups.length > 0) {
-      const recRes = reconcileAccountQuotaCycles(cycleStore, currentAccountKey, liveGroups, {
-        now: cycleNow,
-        multiAccountDetected,
-        calls: mergedCalls
-      });
-      if (recRes.changed) {
-        saveQuotaCycleStore(cycleStore, agDir);
+  // 9. 本机重置周期（周/主额度窗口）自动追踪与拼车对账汇总（包含从本机发起的同账号 SSH 调用）
+  const liveGroups = Array.isArray(livePlanStatus?.modelQuotaGroups) ? livePlanStatus.modelQuotaGroups : [];
+  if (!options.agDir && liveFetchSucceeded && currentAccountKey && liveGroups.length > 0 && cachedHostUserStatusAt > 0) {
+    const normLocalEmail = normalizeEmailKey(currentAccountKey);
+    for (const [k, entry] of remoteHostUserStatusCache.entries()) {
+      if (
+        entry?.data &&
+        normalizeEmailKey(entry.data.email) === normLocalEmail &&
+        (Number(entry.at) || 0) < cachedHostUserStatusAt
+      ) {
+        remoteHostUserStatusCache.set(k, {
+          data: { ...entry.data, modelQuotaGroups: liveGroups },
+          at: cachedHostUserStatusAt,
+        });
       }
     }
-    quotaCycleSummary = buildQuotaCycleSummary({
-      accountEmail: currentAccountKey,
-      tierName: effectivePlanStatus?.tierName || null,
-      quotaGroups: liveGroups,
-      calls: mergedCalls,
-      store: cycleStore,
-      now: cycleNow
-    });
-  } catch {
-    quotaCycleSummary = null;
   }
+  const quotaCycleSummary = reconcileAndBuildQuotaCycleSummary({
+    agDir,
+    accountEmail: currentAccountKey,
+    tierName: effectivePlanStatus?.tierName || null,
+    liveGroups,
+    liveFetchSucceeded: liveFetchSucceeded && options.skipQuotaCycleReconcile !== true,
+    customSettingsAll,
+    calls: mergedCalls,
+    now: Number.isFinite(Number(options.now)) ? Number(options.now) : now.getTime(),
+  });
 
   const speedRecords = mergedCalls
     .filter(c => isValidSpeedSample(c))
@@ -2457,27 +2674,37 @@ function resolveQuotaCycleContext(payload = {}, options = {}) {
   const targetDir = typeof options === 'string'
     ? options
     : (options?.agDir || payload?.agDir || null);
+  const isRemoteScope = options?.isRemoteScope === true || payload?.isRemoteScope === true;
   const home = process.env.USERPROFILE || os.homedir();
   const agDir = targetDir || process.env.AG_DIR || path.join(home, '.gemini', 'antigravity');
   const accountEmail = normalizeEmailKey(
-    payload?.accountEmail ||
-    options?.accountEmail ||
-    (!targetDir ? (cachedHostUserStatus?.email || cachedTokenHistory?.planStatus?.email || '') : '')
+    (isRemoteScope
+      ? (options?.accountEmail || payload?.accountEmail)
+      : (payload?.accountEmail || options?.accountEmail)) ||
+    (!targetDir && !isRemoteScope ? (cachedHostUserStatus?.email || cachedTokenHistory?.planStatus?.email || '') : '')
   );
   const tierName =
     payload?.tierName ||
     options?.tierName ||
-    (!targetDir ? (cachedHostUserStatus?.tierName || cachedTokenHistory?.planStatus?.tierName || null) : null);
+    (!targetDir && !isRemoteScope ? (cachedHostUserStatus?.tierName || cachedTokenHistory?.planStatus?.tierName || null) : null);
   const quotaGroups = Array.isArray(options?.quotaGroups)
     ? options.quotaGroups
     : (Array.isArray(payload?.quotaGroups)
         ? payload.quotaGroups
-        : (!targetDir
+        : (!targetDir && !isRemoteScope
             ? (cachedHostUserStatus?.modelQuotaGroups || cachedTokenHistory?.rawPlanStatus?.modelQuotaGroups || [])
             : []));
   const now = Number.isFinite(Number(options?.now)) ? Number(options.now) : Date.now();
   const ledgerCalls = Object.values(loadPricingLedger(targetDir || undefined).calls || {});
-  return { targetDir, agDir, accountEmail, tierName, quotaGroups, now, ledgerCalls };
+  return { targetDir, isRemoteScope, agDir, accountEmail, tierName, quotaGroups, now, ledgerCalls };
+}
+
+function syncCachedLocalQuotaCycleSummary(ctx, summary) {
+  if (ctx.targetDir) return;
+  if (!ctx.isRemoteScope || normalizeEmailKey(cachedTokenHistory?.planStatus?.email) === ctx.accountEmail) {
+    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = summary;
+    cachedTokenHistoryAt = 0;
+  }
 }
 
 function saveQuotaCycleConfig(payload = {}, options = {}) {
@@ -2500,10 +2727,7 @@ function saveQuotaCycleConfig(payload = {}, options = {}) {
     store,
     now: ctx.now
   });
-  if (!ctx.targetDir) {
-    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = summary;
-    cachedTokenHistoryAt = 0;
-  }
+  syncCachedLocalQuotaCycleSummary(ctx, summary);
   return { ok: true, config: upd.config, summary };
 }
 
@@ -2531,10 +2755,7 @@ function resetQuotaCycleManual(payload = {}, options = {}) {
     store,
     now: ctx.now
   });
-  if (!ctx.targetDir) {
-    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = summary;
-    cachedTokenHistoryAt = 0;
-  }
+  syncCachedLocalQuotaCycleSummary(ctx, summary);
   return { ok: true, resetKeys: resetRes.resetKeys, summary };
 }
 
@@ -2608,10 +2829,7 @@ function calibrateQuotaCycleGroup(payload = {}, options = {}) {
     store,
     now: ctx.now
   });
-  if (!ctx.targetDir) {
-    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = nextSummary;
-    cachedTokenHistoryAt = 0;
-  }
+  syncCachedLocalQuotaCycleSummary(ctx, nextSummary);
   return {
     ok: true,
     groupKey: group.groupKey,
@@ -2637,6 +2855,8 @@ module.exports = {
   scheduleQuotaBaselineRefresh,
   invalidateLocalAccountCaches,
   invalidateRemoteAccountCaches,
+  getCachedRemoteHostUserStatus,
+  getCachedRemoteHostEmail,
   QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS,
   flushPricingLedger,
   loadPricingLedger,

@@ -326,7 +326,7 @@ function deduplicateCycleCalls(calls) {
   const droppedLiveIndices = new Set();
   for (let i = 0; i < calls.length; i++) {
     const call = calls[i];
-    if (!call || typeof call !== 'object' || call.remoteHostId) continue;
+    if (!call || typeof call !== 'object') continue;
     if (isTranscriptCall(call)) continue;
     const convId = extractCallConversationId(call);
     if (!convId) continue;
@@ -411,12 +411,12 @@ function collectGroupWeightedStatsForCycle(calls, email, groupKey, rawGroups, st
   let totalWeighted = 0;
   const byModel = {};
   for (const call of calls) {
-    if (!call || typeof call !== 'object' || call.remoteHostId) continue;
+    if (!call || typeof call !== 'object') continue;
     const ts = getCallTimestampMs(call);
     if (!ts || ts < startedAt) continue;
     const callEmail = normalizeEmailKey(call.accountEmail || call.email || '');
     if (callEmail && callEmail !== email) continue;
-    if (!callEmail && !allowUnassignedLegacy) continue;
+    if (!callEmail && (call.remoteHostId || !allowUnassignedLegacy)) continue;
     const candidates = [call.modelLabel, call.model, call.modelExactId, call.modelKey].filter(Boolean);
     if (!candidates.length) continue;
     const matched = findMatchedQuotaGroup(candidates, rawGroups);
@@ -1090,6 +1090,7 @@ function buildQuotaCycleSummary(options = {}) {
       bySource: {
         desktop: { weightedTokens: 0, totalTokens: 0, callsCount: 0 },
         cli: { weightedTokens: 0, totalTokens: 0, callsCount: 0 },
+        ssh: { weightedTokens: 0, totalTokens: 0, callsCount: 0 },
       },
       modelsMap: new Map(),
     });
@@ -1100,7 +1101,6 @@ function buildQuotaCycleSummary(options = {}) {
 
   for (const call of dedupedCalls) {
     if (!call || typeof call !== 'object') continue;
-    if (call.remoteHostId) continue;
     const ts = getCallTimestampMs(call);
     if (!ts) continue;
 
@@ -1125,8 +1125,9 @@ function buildQuotaCycleSummary(options = {}) {
     const acc = groupStates.get(matchedKey);
     if (!acc) continue;
 
-    // Unassigned legacy records are only included during initial single-account cycle
-    if (!callEmail && !acc.persisted?.allowUnassignedLegacy) continue;
+    // Unassigned legacy records are only included during initial single-account local cycle;
+    // remote SSH calls must always carry a verified matching accountEmail.
+    if (!callEmail && (call.remoteHostId || !acc.persisted?.allowUnassignedLegacy)) continue;
     if (ts < acc.startedAt) continue;
 
     const inp = Math.max(0, Number(call.inputTokens ?? call.input_tokens ?? 0) || 0);
@@ -1148,7 +1149,9 @@ function buildQuotaCycleSummary(options = {}) {
     }
     acc.callsCount += 1;
 
-    const srcKey = call.source === 'cli' ? 'cli' : 'desktop';
+    const srcKey = (call.remoteHostId || call.source === 'ssh')
+      ? 'ssh'
+      : (call.source === 'cli' ? 'cli' : 'desktop');
     acc.bySource[srcKey].weightedTokens += wTok;
     acc.bySource[srcKey].totalTokens += tot;
     acc.bySource[srcKey].callsCount += 1;
