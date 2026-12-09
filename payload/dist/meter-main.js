@@ -35,6 +35,7 @@ const {
   getRemoteSession,
   createRemoteSessionRequester,
   syncRemoteHostTokenUsage,
+  getRemoteTokenSyncState,
   isRemoteAccountSwitchInFlight,
   readRemoteSwitchResult,
   prepareRemoteHostAccountSwitch,
@@ -1834,6 +1835,9 @@ async function handleTokenHistory(event, force, deps = {}) {
   const syncRemoteTokens = typeof deps.syncRemoteHostTokenUsage === 'function'
     ? deps.syncRemoteHostTokenUsage
     : syncRemoteHostTokenUsage;
+  const getSyncState = typeof deps.getRemoteTokenSyncState === 'function'
+    ? deps.getRemoteTokenSyncState
+    : getRemoteTokenSyncState;
   const collectHistory = typeof deps.collectTokenHistoryAsync === 'function'
     ? deps.collectTokenHistoryAsync
     : collectTokenHistoryAsync;
@@ -1859,6 +1863,7 @@ async function handleTokenHistory(event, force, deps = {}) {
                 force: opts?.force === true,
                 sessionInfo,
               }),
+              getRemoteTokenSyncStateFn: (hid) => getSyncState(hid),
             }),
           };
         } catch {}

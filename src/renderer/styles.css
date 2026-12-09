@@ -707,14 +707,19 @@
       border:0;background:transparent;color:var(--ag-text-muted);font-size:11px;font-weight:500;
       padding:2px 8px;border-radius:4px;cursor:pointer;transition:background-color .12s,color .12s;
     }
+    .switch-pill-btn[hidden]{display:none!important}
     .switch-pill-btn:hover{color:var(--ag-text-primary)}
     .switch-pill-btn.active{
       background:var(--ag-unified-bg);color:var(--ag-text-primary);font-weight:600;
       box-shadow:0 1px 3px rgba(0,0,0,0.18);
     }
     .ssh-token-sync-status{
-      display:inline-flex;align-items:center;gap:4px;max-width:340px;
-      font-size:10.5px;color:var(--ag-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+      display:inline-flex;align-items:center;gap:4px;max-width:340px;min-width:0;
+      font-size:10.5px;color:var(--ag-text-muted);overflow:hidden;
+    }
+    .ssh-token-sync-status[hidden]{display:none!important}
+    #ssh-token-sync-text{
+      min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
     }
     .ssh-token-sync-status.is-warn{color:var(--ag-ring-warn,#f59e0b)}
     .plan-summary-bar{

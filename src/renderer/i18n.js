@@ -402,6 +402,7 @@
     'tokens.src.ssh': { 'zh-CN': 'SSH', 'zh-TW': 'SSH', en: 'SSH' },
     'tokens.ssh.syncedHost': { 'zh-CN': 'SSH: {host} · 已同步', 'zh-TW': 'SSH: {host} · 已同步', en: 'SSH: {host} · Synced' },
     'tokens.ssh.syncedMulti': { 'zh-CN': 'SSH: {count} 台主机已同步', 'zh-TW': 'SSH: {count} 台主機已同步', en: 'SSH: {count} hosts synced' },
+    'tokens.ssh.syncing': { 'zh-CN': 'SSH: 正在后台同步…', 'zh-TW': 'SSH: 正在背景同步…', en: 'SSH: Syncing in background…' },
     'tokens.ssh.authRequired': { 'zh-CN': 'SSH 用量同步需免密密钥或复用连接', 'zh-TW': 'SSH 用量同步需免密金鑰或復用連線', en: 'SSH usage sync requires key auth or ControlMaster' },
     'tokens.ssh.pythonMissing': { 'zh-CN': '远端缺少 python3，暂无法同步 SSH 用量', 'zh-TW': '遠端缺少 python3，暫無法同步 SSH 用量', en: 'Remote python3 missing; SSH usage sync unavailable' },
     'tokens.ssh.syncFailed': { 'zh-CN': 'SSH 远端用量同步失败', 'zh-TW': 'SSH 遠端用量同步失敗', en: 'SSH remote usage sync failed' },

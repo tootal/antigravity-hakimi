@@ -1384,7 +1384,7 @@ test('remote Python3 read-only transcript aggregator handles TZ conversion, dedu
       'utf8'
     );
 
-    const run = spawnSync('python3', ['-', '--tz-offset-min', '480', '--home', tmp], {
+    const run = spawnSync('python3', ['-W', 'error::DeprecationWarning', '-', '--tz-offset-min', '480', '--home', tmp], {
       input: sshMod.getRemoteTokenUsagePythonSource(),
       encoding: 'utf8',
     });
@@ -1427,42 +1427,123 @@ test('buildRemoteTokenSyncSshArgs guards option injection and syncRemoteHostToke
   const { EventEmitter } = require('events');
   sshMod.resetRemoteTokenSyncStateForTest();
 
-  // 1. Option injection / whitespace targets rejected
-  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ sshTarget: '-oProxyCommand=id' }).ok, false);
-  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ sshTarget: 'bad host' }).ok, false);
-  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ sshTarget: '' }).ok, false);
+  // 1. Option injection / whitespace targets / relative configFile rejected
+  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ destination: '-oProxyCommand=id' }).ok, false);
+  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ destination: 'ssh://-oProxyCommand=id' }).ok, false);
+  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ destination: 'bad host' }).ok, false);
+  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ destination: '' }).ok, false);
+  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ destination: 'devbox-sg', configFile: 'relative/.ssh/config' }).ok, false);
+
+  // Destination parsing: port split, IPv6 brackets stripped, ssh:// URL, and official toSshTarget delegation
+  const builtPort = sshMod.buildRemoteTokenSyncSshArgs({ destination: 'alice@devbox.internal:2222' }, { tzOffsetMin: 480 });
+  assert.equal(builtPort.ok, true);
+  assert.equal(builtPort.target, 'alice@devbox.internal');
+  assert.equal(builtPort.port, 2222);
+  assert.equal(builtPort.args[builtPort.args.indexOf('-p') + 1], '2222');
+  assert.equal(builtPort.args[builtPort.args.indexOf('--') + 1], 'alice@devbox.internal');
+
+  const builtIpv6 = sshMod.buildRemoteTokenSyncSshArgs({ destination: 'bob@[::1]:2200' }, { tzOffsetMin: 480 });
+  assert.equal(builtIpv6.ok, true);
+  assert.equal(builtIpv6.target, 'bob@::1');
+  assert.equal(builtIpv6.port, 2200);
+  assert.equal(builtIpv6.args[builtIpv6.args.indexOf('-p') + 1], '2200');
+  assert.equal(builtIpv6.args[builtIpv6.args.indexOf('--') + 1], 'bob@::1');
+
+  const builtUrl = sshMod.buildRemoteTokenSyncSshArgs({ destination: 'ssh://carol@[2001:db8::1]:2222/' }, { tzOffsetMin: 480 });
+  assert.equal(builtUrl.ok, true);
+  assert.equal(builtUrl.target, 'carol@2001:db8::1');
+  assert.equal(builtUrl.port, 2222);
+
+  const builtOfficial = sshMod.buildRemoteTokenSyncSshArgs(
+    { destination: 'raw-entry-dest', label: 'Human Label (Not Host)' },
+    {
+      tzOffsetMin: 480,
+      sshDestination: {
+        toSshTarget(dest) {
+          assert.equal(dest, 'raw-entry-dest');
+          return { target: 'official@host.example', port: 2202 };
+        },
+      },
+    }
+  );
+  assert.equal(builtOfficial.ok, true);
+  assert.equal(builtOfficial.target, 'official@host.example');
+  assert.equal(builtOfficial.port, 2202);
 
   const built = sshMod.buildRemoteTokenSyncSshArgs(
-    { sshTarget: 'devbox-sg', configFile: '/Users/dev/.ssh/config' },
+    { destination: 'devbox-sg', label: 'My Friendly Label', configFile: '/Users/dev/.ssh/config' },
     { tzOffsetMin: 480 }
   );
   assert.equal(built.ok, true);
   assert.ok(built.args.includes('BatchMode=yes'));
   assert.ok(built.args.includes('ClearAllForwardings=yes'));
+  assert.ok(built.args.includes('ForwardAgent=no'));
+  assert.ok(built.args.includes('ForwardX11=no'));
+  assert.ok(built.args.includes('ForwardX11Trusted=no'));
+  assert.ok(built.args.includes('RemoteCommand=none'));
+  assert.ok(built.args.includes('ControlMaster=no'));
   assert.ok(built.args.includes('ControlPersist=no'));
   assert.equal(built.args[built.args.indexOf('-F') + 1], '/Users/dev/.ssh/config');
   assert.equal(built.args[built.args.indexOf('--') + 1], 'devbox-sg');
+  assert.match(built.args[built.args.length - 1], /\/opt\/homebrew\/bin\/python3/);
+  assert.match(built.args[built.args.length - 1], /\/usr\/local\/bin\/python3/);
 
-  // 2. Mocked spawn: env sanitization, concurrent coalescing, TTL, force refresh, auth backoff & reconnect reset
+  // 2. Mocked spawn: loginShellEnv + connection env + ANTIGRAVITY_SSH_BIN, coalescing, TTL, backoff, detail, and disconnect/reconnect race safety
   const hostId = 'ssh-sync-host-1';
-  const entry = { hostId, label: 'devbox-sg', configFile: '/Users/dev/.ssh/config' };
+  const entry = {
+    hostId,
+    destination: 'alice@devbox-sg:2222',
+    label: 'Friendly SG Box',
+    configFile: '/Users/dev/.ssh/config',
+    connection: {
+      opts: {
+        env: {
+          SSH_AUTH_SOCK: '/tmp/1password-agent.sock',
+          ANTIGRAVITY_SSH_BIN: '/opt/homebrew/bin/ssh',
+          SSH_ASKPASS: '/bin/ask-conn',
+        },
+      },
+    },
+  };
+  const mockManager = {
+    inputs: {
+      loginShellEnv: async () => ({
+        PATH: '/opt/homebrew/bin:/usr/bin:/bin',
+        SSH_AUTH_SOCK: '/tmp/shell-agent.sock',
+      }),
+    },
+  };
   const sshSession = {
     url: 'https://127.0.0.1:22499/',
     discovery: { pid: 9991, lsVersion: '2.38.0', csrfToken: 'tok-sync' },
   };
-  sshMod.recordRemoteSession(entry, sshSession);
+  const recorded = sshMod.recordRemoteSession(entry, sshSession, mockManager);
+  assert.equal(recorded.destination, 'alice@devbox-sg:2222');
 
   let spawnCount = 0;
+  let lastSpawnBin = null;
+  let lastSpawnArgs = null;
   let lastSpawnOpts = null;
   let nextMockBehavior = 'ok';
-  const mockSpawn = (_bin, _args, spawnOpts) => {
+  let heldChild = null;
+  let heldChildKills = [];
+  const mockSpawn = (bin, args, spawnOpts) => {
     spawnCount++;
+    lastSpawnBin = bin;
+    lastSpawnArgs = args;
     lastSpawnOpts = spawnOpts;
     const child = new EventEmitter();
     child.stdout = new EventEmitter();
     child.stderr = new EventEmitter();
     child.stdin = new EventEmitter();
+    const kills = [];
+    child.kill = (sig) => { kills.push(sig); };
     child.stdin.end = () => {
+      if (nextMockBehavior === 'hold') {
+        heldChild = child;
+        heldChildKills = kills;
+        return;
+      }
       setTimeout(() => {
         if (nextMockBehavior === 'ok') {
           const payload = {
@@ -1476,26 +1557,30 @@ test('buildRemoteTokenSyncSshArgs guards option injection and syncRemoteHostToke
           child.stdout.emit('data', Buffer.from(`HAKIMI_REMOTE_TOKEN_JSON:${JSON.stringify(payload)}\n`));
           child.emit('close', 0);
         } else if (nextMockBehavior === 'auth') {
-          child.stderr.emit('data', Buffer.from('Permission denied (publickey,keyboard-interactive).\n'));
+          child.stderr.emit('data', Buffer.from('Host key verification failed.\n'));
           child.emit('close', 255);
         } else if (nextMockBehavior === 'py127') {
           child.emit('close', 127);
         }
       }, 15);
     };
-    child.kill = () => {};
     return child;
   };
 
   try {
     const baseNow = 1796800000000;
     const [r1, r2] = await Promise.all([
-      sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow, env: { PATH: '/usr/bin', SSH_ASKPASS: '/bin/ask' } }),
-      sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow, env: { PATH: '/usr/bin', SSH_ASKPASS: '/bin/ask' } }),
+      sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow }),
+      sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow }),
     ]);
-    assert.equal(spawnCount, 1, 'concurrent syncs for the same host must coalesce');
+    assert.equal(spawnCount, 1, 'concurrent syncs for the same host must coalesce even across async loginShellEnv');
     assert.equal(r1.ok, true);
     assert.equal(r2.ok, true);
+    assert.equal(lastSpawnBin, '/opt/homebrew/bin/ssh', 'ANTIGRAVITY_SSH_BIN must be respected');
+    assert.equal(lastSpawnArgs[lastSpawnArgs.indexOf('-p') + 1], '2222');
+    assert.equal(lastSpawnArgs[lastSpawnArgs.indexOf('--') + 1], 'alice@devbox-sg');
+    assert.equal(lastSpawnOpts.env.PATH, '/opt/homebrew/bin:/usr/bin:/bin', 'loginShellEnv PATH must be merged');
+    assert.equal(lastSpawnOpts.env.SSH_AUTH_SOCK, '/tmp/1password-agent.sock', 'connection env overrides loginShellEnv');
     assert.equal(lastSpawnOpts.env.SSH_ASKPASS, undefined, 'SSH_ASKPASS must be stripped');
     assert.equal(lastSpawnOpts.env.SSH_ASKPASS_REQUIRE, 'never');
 
@@ -1512,25 +1597,45 @@ test('buildRemoteTokenSyncSshArgs guards option injection and syncRemoteHostToke
     assert.equal(rPy.code, 'PYTHON3_MISSING');
     assert.equal(spawnCount, 2);
 
-    // Auth failure applies failure backoff on non-forced retries
+    // Auth failure preserves sanitized stderr detail and applies backoff on non-forced retries
     nextMockBehavior = 'auth';
     const rAuth = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 40000, force: true });
     assert.equal(rAuth.ok, false);
     assert.equal(rAuth.code, 'AUTH_REQUIRED');
+    assert.match(rAuth.detail || '', /Host key verification failed/);
     assert.equal(spawnCount, 3);
 
     const rBackoff = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 100000, force: false });
     assert.equal(rBackoff.ok, false);
     assert.equal(rBackoff.skipped, true);
     assert.equal(rBackoff.code, 'AUTH_REQUIRED');
+    assert.match(rBackoff.detail || '', /Host key verification failed/);
     assert.equal(spawnCount, 3, 'non-forced sync inside failure backoff must not re-spawn ssh');
 
     // Reconnecting clears failure backoff immediately
-    sshMod.recordRemoteSession(entry, sshSession);
+    sshMod.recordRemoteSession(entry, sshSession, mockManager);
     nextMockBehavior = 'ok';
     const rAfterReconnect = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 100001, force: false });
     assert.equal(rAfterReconnect.ok, true);
     assert.equal(spawnCount, 4);
+
+    // Disconnect race: in-flight SSH child is killed and late exit must NOT pollute session state
+    nextMockBehavior = 'hold';
+    const heldPromise = sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 120000, force: true });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.ok(heldChild, 'expected in-flight ssh child');
+    assert.equal(sshMod.getRemoteTokenSyncState(hostId)?.inFlight, true);
+    sshMod.forgetRemoteSession(hostId);
+    assert.ok(heldChildKills.includes('SIGTERM'), 'forgetRemoteSession must terminate in-flight ssh child');
+    // Simulate late error close after session already reconnected
+    sshMod.recordRemoteSession(entry, sshSession, mockManager);
+    heldChild.stderr.emit('data', Buffer.from('Permission denied (publickey).\n'));
+    heldChild.emit('close', 255);
+    const heldRes = await heldPromise;
+    assert.equal(heldRes.ok, false);
+    assert.equal(heldRes.cancelled, true);
+    assert.equal(heldRes.code, 'SESSION_CHANGED');
+    assert.equal(sshMod.getRemoteTokenSyncState(hostId), null, 'stale child exit must not pollute new session sync state');
   } finally {
     sshMod.forgetRemoteSession(hostId);
     sshMod.resetRemoteTokenSyncStateForTest();
@@ -1617,6 +1722,22 @@ test('meter-collector persists remote SSH token usage without double-counting, d
     // 4. Pricing ledger stays strictly local (zero remote calls written from remote_token_usage_v1.json)
     const ledger = collector.loadPricingLedger(agDir);
     assert.deepEqual(Object.keys(ledger.calls), ['local-call-1']);
+
+    // 5. Corrupted remote_token_usage_v1.json without backup must NOT be overwritten
+    const corruptDir = path.join(tmp, 'corrupt-ag');
+    fs.mkdirSync(corruptDir, { recursive: true });
+    const corruptPath = path.join(corruptDir, 'remote_token_usage_v1.json');
+    fs.writeFileSync(corruptPath, '{corrupted json', 'utf8');
+    const corruptLoaded = collector.loadRemoteTokenUsageStore(corruptDir);
+    assert.equal(corruptLoaded.__corrupted, true);
+    const corruptUp = collector.upsertRemoteHostTokenUsage({
+      hostId: 'host-corrupt',
+      label: 'devbox',
+      desktop: { dailyMap: { [todayKey]: { total: 100, input: 100, output: 0, cache: 0, steps: 1 } } },
+    }, corruptDir);
+    assert.equal(corruptUp.ok, false);
+    assert.equal(corruptUp.code, 'STORE_CORRUPTED');
+    assert.equal(fs.readFileSync(corruptPath, 'utf8'), '{corrupted json', 'corrupted file must remain intact');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
@@ -1647,47 +1768,87 @@ test('meter-main handleTokenHistory syncs remote SSH tokens and renderer switche
       'utf8'
     );
 
+    collector.resetRemoteTokenSyncCollectorStateForTest();
+    let releaseDeferredSync = null;
+    const deferredSyncPromise = new Promise((resolve) => {
+      releaseDeferredSync = resolve;
+    });
+    let syncInvocationCount = 0;
+
+    const commonDeps = {
+      isLocalMainFrameSender: () => new URL('https://127.0.0.1:22401/'),
+      getRemoteBackendForSender: () => ({ kind: 'ssh', hostId: 'ssh-devbox', label: 'devbox-sg' }),
+      getRemoteSession: () => ({ hostId: 'ssh-devbox', destination: 'devbox-sg', label: 'devbox-sg', origin: 'https://127.0.0.1:22401', csrfToken: 'tok-ssh' }),
+      createRemoteSessionRequester: () => ({
+        call: async (method) => {
+          if (method === 'GetUserStatus') {
+            return {
+              userStatus: {
+                email: 'dev@example.com',
+                userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' },
+                cascadeModelConfigData: {
+                  clientModelConfigs: [{ label: 'Gemini 4', modelOrAlias: { model: 'MODEL_GEMINI_4' }, maxTokens: 1000000 }],
+                },
+              },
+            };
+          }
+          return {};
+        },
+      }),
+      syncRemoteHostTokenUsage: async () => {
+        syncInvocationCount++;
+        return deferredSyncPromise;
+      },
+      getRemoteTokenSyncState: () => null,
+      collectorOptions: { agDir, agCliDir: cliDir },
+    };
+
+    // Stale-while-revalidate: handleTokenHistory must return IMMEDIATELY without awaiting slow SSH sync
+    const firstRes = await meterMain.handleTokenHistory({ sender: { id: 1 } }, true, commonDeps);
+    assert.equal(firstRes.ok, true);
+    assert.equal(syncInvocationCount, 1, 'background SSH sync must have been triggered');
+    assert.equal(firstRes.data.remoteTokenSync.syncing, true, 'immediate response must report background syncing');
+    assert.equal(firstRes.data.cascadeModelConfigs.length, 1, 'remote cascadeModelConfigs must not be blocked by slow SSH');
+    assert.equal(firstRes.data.planStatus.email, 'dev@example.com', 'remote planStatus must not be blocked by slow SSH');
+    assert.equal(firstRes.data.summary.grandTotalTokens, 10000, 'before SSH sync settles, local tokens return immediately');
+
+    // Now resolve the slow background SSH sync and wait for persistence
+    releaseDeferredSync({
+      ok: true,
+      hostId: 'ssh-devbox',
+      label: 'devbox-sg',
+      syncedAt: new Date().toISOString(),
+      data: {
+        hostname: 'devbox-sg',
+        installationId: 'remote-uuid-sg',
+        desktop: {
+          conversationsCount: 15,
+          transcriptsCount: 15,
+          earliestDate: '2026-11-18',
+          dailyMap: { [todayKey]: { total: 500000, input: 100000, output: 50000, cache: 350000, steps: 25 } },
+        },
+        cli: { dirExists: false, conversationsCount: 0, transcriptsCount: 0, dailyMap: {} },
+      },
+    });
+    await collector.waitForRemoteTokenSyncsForTest();
+
+    // Next non-forced read returns freshly persisted SSH totals without re-blocking
     const res = await meterMain.handleTokenHistory(
       { sender: { id: 1 } },
-      true,
+      false,
       {
-        isLocalMainFrameSender: () => new URL('https://127.0.0.1:22401/'),
-        getRemoteBackendForSender: () => ({ kind: 'ssh', hostId: 'ssh-devbox', label: 'devbox-sg' }),
-        getRemoteSession: () => ({ hostId: 'ssh-devbox', label: 'devbox-sg', origin: 'https://127.0.0.1:22401', csrfToken: 'tok-ssh' }),
-        createRemoteSessionRequester: () => ({
-          call: async (method) => {
-            if (method === 'GetUserStatus') {
-              return { userStatus: { email: 'dev@example.com', userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' } } };
-            }
-            return {};
-          },
-        }),
-        syncRemoteHostTokenUsage: async () => ({
-          ok: true,
-          hostId: 'ssh-devbox',
-          label: 'devbox-sg',
-          syncedAt: new Date().toISOString(),
-          data: {
-            hostname: 'devbox-sg',
-            installationId: 'remote-uuid-sg',
-            desktop: {
-              conversationsCount: 15,
-              transcriptsCount: 15,
-              earliestDate: '2026-11-18',
-              dailyMap: { [todayKey]: { total: 500000, input: 100000, output: 50000, cache: 350000, steps: 25 } },
-            },
-            cli: { dirExists: false, conversationsCount: 0, transcriptsCount: 0, dailyMap: {} },
-          },
-        }),
-        collectorOptions: { agDir, agCliDir: cliDir },
+        ...commonDeps,
+        syncRemoteHostTokenUsage: async () => ({ ok: true, skipped: true, reason: 'fresh', hostId: 'ssh-devbox', label: 'devbox-sg' }),
       }
     );
+    await collector.waitForRemoteTokenSyncsForTest();
 
     assert.equal(res.ok, true);
     assert.equal(res.data.summary.grandTotalTokens, 510000);
     assert.equal(res.data.dailyMapBySource.desktop[todayKey].total, 10000);
     assert.equal(res.data.dailyMapBySource.ssh[todayKey].total, 500000);
     assert.equal(res.data.remoteTokenSync.ok, true);
+    assert.equal(res.data.remoteTokenSync.syncing, false);
     assert.equal(res.data.sources.ssh.hostsCount, 1);
 
     // normalizeTokenHistoryPayload isolates sources cleanly
@@ -1817,16 +1978,40 @@ test('meter-main handleTokenHistory syncs remote SSH tokens and renderer switche
     api.switchTokenSourceForTest('desktop');
     assert.equal(byId.get('t-total-val').textContent, '10.0K');
 
-    // Warning state when SSH sync fails with AUTH_REQUIRED
+    // CSS guards: [hidden] overrides and ellipsis on #ssh-token-sync-text
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'styles.css'), 'utf8');
+    assert.match(cssSrc, /\.ssh-token-sync-status\[hidden\]\{display:none!important\}/);
+    assert.match(cssSrc, /\.switch-pill-btn\[hidden\]\{display:none!important\}/);
+    assert.match(cssSrc, /#ssh-token-sync-text\{[^}]*text-overflow:ellipsis/);
+
+    // Panel language switch must preserve rawPayload and keep #ssh-token-sync-status visible
+    await api.setPanelLanguage('en', { persist: false });
+    assert.equal(byId.get('ssh-token-sync-status').hidden, false, 'language switch must not hide #ssh-token-sync-status');
+    assert.match(byId.get('ssh-token-sync-text').textContent, /Synced/);
+    assert.equal(byId.get('panel-tokens-title').textContent, 'Recorded Usage (incl. SSH)');
+    await api.setPanelLanguage('zh-CN', { persist: false });
+    assert.equal(byId.get('ssh-token-sync-status').hidden, false);
+
+    // Warning state when SSH sync fails with AUTH_REQUIRED + diagnostic stderr tooltip
     api.setTokenHistoryForTest({
       ...res.data,
-      remoteTokenSync: { ok: false, hostId: 'ssh-devbox', label: 'devbox-sg', code: 'AUTH_REQUIRED', error: 'BatchMode failed' },
+      remoteTokenSync: {
+        ok: false,
+        syncing: false,
+        hostId: 'ssh-devbox',
+        label: 'devbox-sg',
+        code: 'AUTH_REQUIRED',
+        error: 'BatchMode 认证失败',
+        detail: 'Host key verification failed.',
+      },
     });
     assert.equal(byId.get('ssh-token-sync-status').hidden, false);
     assert.equal(byId.get('ssh-token-sync-status').classList.contains('is-warn'), true);
     assert.match(byId.get('ssh-token-sync-text').textContent, /免密/);
+    assert.match(byId.get('ssh-token-sync-status').title, /Host key verification failed/);
 
     api.dispose();
+    collector.resetRemoteTokenSyncCollectorStateForTest();
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

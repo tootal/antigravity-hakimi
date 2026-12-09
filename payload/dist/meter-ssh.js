@@ -1533,6 +1533,41 @@ const remoteAccountSwitchInFlight = new Set();
 const remoteLastSwitchResults = new Map();
 const inFlightRemoteTokenSyncs = new Map();
 const remoteTokenSyncState = new Map();
+const remoteTokenSyncGeneration = new Map();
+const activeRemoteTokenSyncChildren = new Map();
+
+function terminateChildSafely(child) {
+  if (!child || typeof child.kill !== 'function') return;
+  try { child.kill('SIGTERM'); } catch {}
+  let killTimer = setTimeout(() => {
+    killTimer = null;
+    try { child.kill('SIGKILL'); } catch {}
+  }, 1500);
+  if (typeof killTimer.unref === 'function') killTimer.unref();
+  const clearKill = () => {
+    if (killTimer) {
+      clearTimeout(killTimer);
+      killTimer = null;
+    }
+  };
+  if (typeof child.once === 'function') {
+    child.once('close', clearKill);
+    child.once('exit', clearKill);
+  }
+}
+
+function bumpRemoteTokenSyncGeneration(key) {
+  const nextGen = (remoteTokenSyncGeneration.get(key) || 0) + 1;
+  remoteTokenSyncGeneration.set(key, nextGen);
+  const active = activeRemoteTokenSyncChildren.get(key);
+  if (active) {
+    activeRemoteTokenSyncChildren.delete(key);
+    terminateChildSafely(active.child);
+  }
+  inFlightRemoteTokenSyncs.delete(key);
+  remoteTokenSyncState.delete(key);
+  return nextGen;
+}
 
 const REMOTE_TOKEN_SYNC_TTL_MS = 180000;
 const REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS = 15000;
@@ -1653,12 +1688,18 @@ function recordRemoteSession(entry, sshSession, manager = null) {
     const key = String(hostId);
     const origin = normalizeHttpsLoopbackOrigin(sshSession.url);
     const csrfToken = String(sshSession?.discovery?.csrfToken || '').trim();
-    const rawTarget = entry?.sshTarget || entry?.host || entry?.sshHost || entry?.target || entry?.label || '';
+    const destination = entry?.destination !== undefined && entry?.destination !== null
+      ? entry.destination
+      : null;
+    const rawTarget = (typeof destination === 'string' && destination.trim())
+      ? destination
+      : (entry?.sshTarget || entry?.host || entry?.sshHost || entry?.target || entry?.label || '');
     const sshTarget = typeof rawTarget === 'string' ? rawTarget.trim() : '';
     const configFile = typeof entry?.configFile === 'string' && entry.configFile.trim() ? entry.configFile.trim() : null;
     const info = {
       hostId: key,
       label: String(entry?.label || hostId),
+      destination,
       sshTarget,
       configFile,
       origin,
@@ -1674,7 +1715,7 @@ function recordRemoteSession(entry, sshSession, manager = null) {
       manager: manager || prevRuntime?.manager || null,
       entry: entry || prevRuntime?.entry || null,
     });
-    remoteTokenSyncState.delete(key);
+    bumpRemoteTokenSyncGeneration(key);
     return info;
   } catch {
     return null;
@@ -1686,8 +1727,7 @@ function forgetRemoteSession(hostId) {
   const key = String(hostId);
   remoteSessionRuntime.delete(key);
   remoteAccountSwitchInFlight.delete(key);
-  inFlightRemoteTokenSyncs.delete(key);
-  remoteTokenSyncState.delete(key);
+  bumpRemoteTokenSyncGeneration(key);
   for (const [swapId, item] of pendingRemoteAccountSwaps.entries()) {
     if (item?.hostId === key) pendingRemoteAccountSwaps.delete(swapId);
   }
@@ -2019,7 +2059,7 @@ function createRemoteSessionRequester(sender, sessionInfo, expectedOrigin = null
 
 function getRemoteTokenUsagePythonSource() {
   return `import json, os, re, socket, sys
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 SKIP_DIRS = {"steps", "scratch", "media", "artifacts", "node_modules", ".git", "__pycache__"}
 COMPANION_EXTS = ("-wal", "-shm", "-journal", ".tmp", ".lock", ".bak")
@@ -2050,7 +2090,7 @@ def ts_to_client_date(ts, tz_offset_min):
     try:
         if not ts or ts <= 946684800:
             return None
-        dt = datetime.utcfromtimestamp(ts) + timedelta(minutes=tz_offset_min)
+        dt = datetime.fromtimestamp(ts, timezone.utc) + timedelta(minutes=tz_offset_min)
         return dt.strftime("%Y-%m-%d")
     except Exception:
         return None
@@ -2267,13 +2307,207 @@ if __name__ == "__main__":
 `;
 }
 
-function buildRemoteTokenSyncSshArgs(sessionInfo, options = {}) {
-  const target = String(sessionInfo?.sshTarget || sessionInfo?.label || '').trim();
-  if (!target || target.startsWith('-') || /[\s\0\r\n]/.test(target)) {
+function parseValidSshPort(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const str = String(raw).trim();
+  if (!/^\d+$/.test(str)) return NaN;
+  const n = Number(str);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : NaN;
+}
+
+function stripIpv6Brackets(host) {
+  const s = String(host || '').trim();
+  if (s.startsWith('[') && s.endsWith(']') && s.length > 2) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+function isSafeSshToken(val) {
+  if (typeof val !== 'string') return false;
+  const s = val.trim();
+  if (!s || s.startsWith('-') || /[\s\0\r\n]/.test(s)) return false;
+  return true;
+}
+
+function parseSshDestinationFallback(rawDest) {
+  if (rawDest && typeof rawDest === 'object' && !Array.isArray(rawDest)) {
+    const rawHost = stripIpv6Brackets(rawDest.host || rawDest.hostname || '');
+    const rawUser = rawDest.user || rawDest.username ? String(rawDest.user || rawDest.username).trim() : '';
+    const port = parseValidSshPort(rawDest.port);
+    if (Number.isNaN(port) || !isSafeSshToken(rawHost) || /[\\/]/.test(rawHost)) {
+      return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+    }
+    if (rawUser && (!isSafeSshToken(rawUser) || /[\\/]/.test(rawUser))) {
+      return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端用户名' };
+    }
+    const target = rawUser ? `${rawUser}@${rawHost}` : rawHost;
+    return { ok: true, target, port };
+  }
+
+  const raw = String(rawDest || '').trim();
+  if (!raw || /[\s\0\r\n]/.test(raw)) {
     return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
   }
+
+  let user = '';
+  let host = '';
+  let port = null;
+
+  if (/^ssh:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'ssh:') {
+        return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端协议' };
+      }
+      if ((u.pathname && u.pathname !== '/') || u.search || u.hash || u.password) {
+        return { ok: false, code: 'INVALID_TARGET', error: '不支持带路径或查询参数的 SSH 目标' };
+      }
+      user = u.username ? decodeURIComponent(u.username) : '';
+      host = stripIpv6Brackets(u.hostname);
+      port = parseValidSshPort(u.port);
+    } catch {
+      return { ok: false, code: 'INVALID_TARGET', error: '无法解析 ssh:// 远端主机地址' };
+    }
+  } else {
+    const atIdx = raw.lastIndexOf('@');
+    let hostPart = raw;
+    if (atIdx >= 0) {
+      user = raw.slice(0, atIdx);
+      hostPart = raw.slice(atIdx + 1);
+      if (!user) {
+        return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端用户名' };
+      }
+    }
+    const bracketMatch = hostPart.match(/^\[([^\]]+)\](?::([^:]+))?$/);
+    if (bracketMatch) {
+      host = bracketMatch[1];
+      port = parseValidSshPort(bracketMatch[2]);
+    } else {
+      const colonCount = (hostPart.match(/:/g) || []).length;
+      if (colonCount === 1) {
+        const idx = hostPart.lastIndexOf(':');
+        host = hostPart.slice(0, idx);
+        port = parseValidSshPort(hostPart.slice(idx + 1));
+      } else {
+        host = hostPart;
+      }
+    }
+  }
+
+  if (Number.isNaN(port) || !isSafeSshToken(host) || /[\\/]/.test(host)) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+  }
+  if (user && (!isSafeSshToken(user) || /[\\/]/.test(user))) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端用户名' };
+  }
+  const target = user ? `${user}@${host}` : host;
+  if (!isSafeSshToken(target)) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+  }
+  return { ok: true, target, port };
+}
+
+function resolveRemoteSshTarget(sessionInfo, options = {}) {
+  const hasDest = sessionInfo && sessionInfo.destination !== undefined && sessionInfo.destination !== null && sessionInfo.destination !== '';
+  const rawDest = hasDest
+    ? sessionInfo.destination
+    : (sessionInfo?.sshTarget || sessionInfo?.label || '');
+  if (!rawDest || (typeof rawDest === 'string' && !rawDest.trim())) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+  }
+
+  let sshDestMod = options.sshDestination || null;
+  if (!sshDestMod) {
+    try {
+      sshDestMod = require('./remote/sshDestination');
+    } catch {}
+  }
+
+  if (sshDestMod && typeof sshDestMod.toSshTarget === 'function') {
+    try {
+      const res = sshDestMod.toSshTarget(rawDest);
+      if (Array.isArray(res) && res.length > 0) {
+        let port = null;
+        let target = '';
+        for (let i = 0; i < res.length; i++) {
+          const tok = String(res[i] || '').trim();
+          if (tok === '-p' && i + 1 < res.length) {
+            port = parseValidSshPort(res[++i]);
+          } else if (tok === '--') {
+            continue;
+          } else if (!target) {
+            target = tok;
+          } else {
+            return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+          }
+        }
+        const normalizedTarget = target.includes('@')
+          ? (() => {
+              const idx = target.lastIndexOf('@');
+              return `${target.slice(0, idx)}@${stripIpv6Brackets(target.slice(idx + 1))}`;
+            })()
+          : stripIpv6Brackets(target);
+        if (!Number.isNaN(port) && isSafeSshToken(normalizedTarget)) {
+          return { ok: true, target: normalizedTarget, port };
+        }
+      } else if (res && typeof res === 'object') {
+        let port = parseValidSshPort(
+          res.port !== undefined ? res.port : (typeof rawDest === 'object' ? rawDest.port : null)
+        );
+        if (port === null && Array.isArray(res.args)) {
+          const pIdx = res.args.indexOf('-p');
+          if (pIdx >= 0 && pIdx + 1 < res.args.length) {
+            port = parseValidSshPort(res.args[pIdx + 1]);
+          }
+        }
+        const rawTarget = typeof res.target === 'string' && res.target.trim()
+          ? res.target.trim()
+          : (typeof res.sshTarget === 'string' && res.sshTarget.trim()
+              ? res.sshTarget.trim()
+              : (typeof res.destination === 'string' && res.destination.trim()
+                  ? res.destination.trim()
+                  : (res.host
+                      ? `${res.user ? `${String(res.user).trim()}@` : ''}${stripIpv6Brackets(res.host)}`
+                      : '')));
+        const normalizedTarget = rawTarget.includes('@')
+          ? (() => {
+              const idx = rawTarget.lastIndexOf('@');
+              return `${rawTarget.slice(0, idx)}@${stripIpv6Brackets(rawTarget.slice(idx + 1))}`;
+            })()
+          : stripIpv6Brackets(rawTarget);
+        if (!Number.isNaN(port) && isSafeSshToken(normalizedTarget)) {
+          return { ok: true, target: normalizedTarget, port };
+        }
+      } else if (typeof res === 'string' && res.trim()) {
+        const s = res.trim();
+        if (/^ssh:\/\//i.test(s) || /^\[[^\]]+\](?::\d+)?$/.test(s) || /^[^@:]+@\[[^\]]+\](?::\d+)?$/.test(s)) {
+          return parseSshDestinationFallback(s);
+        }
+        let port = typeof rawDest === 'object' ? parseValidSshPort(rawDest.port) : null;
+        if (port === null && typeof rawDest === 'string') {
+          const fb = parseSshDestinationFallback(rawDest);
+          if (fb.ok && fb.port && fb.target === s) {
+            port = fb.port;
+          }
+        }
+        if (!Number.isNaN(port) && isSafeSshToken(s)) {
+          return { ok: true, target: s, port };
+        }
+      }
+    } catch {}
+  }
+
+  return parseSshDestinationFallback(rawDest);
+}
+
+function buildRemoteTokenSyncSshArgs(sessionInfo, options = {}) {
+  const resolved = resolveRemoteSshTarget(sessionInfo, options);
+  if (!resolved.ok) {
+    return resolved;
+  }
   const rawConfigFile = typeof sessionInfo?.configFile === 'string' ? sessionInfo.configFile.trim() : '';
-  if (rawConfigFile && /[\0\r\n]/.test(rawConfigFile)) {
+  if (rawConfigFile && (/[\0\r\n]/.test(rawConfigFile) || !path.isAbsolute(rawConfigFile))) {
     return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 配置文件路径' };
   }
   const rawOffset = Number.isFinite(Number(options.tzOffsetMin))
@@ -2288,31 +2522,61 @@ function buildRemoteTokenSyncSshArgs(sessionInfo, options = {}) {
     '-o', 'ServerAliveInterval=10',
     '-o', 'ServerAliveCountMax=2',
     '-o', 'ClearAllForwardings=yes',
+    '-o', 'ForwardAgent=no',
+    '-o', 'ForwardX11=no',
+    '-o', 'ForwardX11Trusted=no',
+    '-o', 'RemoteCommand=none',
+    '-o', 'ControlMaster=no',
     '-o', 'ControlPersist=no',
   ];
+  if (resolved.port) {
+    args.push('-p', String(resolved.port));
+  }
   if (rawConfigFile) {
     args.push('-F', rawConfigFile);
   }
-  const remoteCmd = `sh -c 'if command -v python3 >/dev/null 2>&1; then exec python3 - --tz-offset-min ${tzOffsetMin}; elif [ -x /usr/bin/python3 ]; then exec /usr/bin/python3 - --tz-offset-min ${tzOffsetMin}; else exit 127; fi'`;
-  args.push('--', target, remoteCmd);
-  return { ok: true, target, configFile: rawConfigFile || null, tzOffsetMin, args };
+  const remoteCmd = `sh -c 'for py in "$(command -v python3 2>/dev/null || true)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do [ -n "$py" ] && [ -x "$py" ] && "$py" -c "import sys" >/dev/null 2>&1 && exec "$py" - --tz-offset-min ${tzOffsetMin}; done; exit 127'`;
+  args.push('--', resolved.target, remoteCmd);
+  return {
+    ok: true,
+    target: resolved.target,
+    port: resolved.port || null,
+    configFile: rawConfigFile || null,
+    tzOffsetMin,
+    args,
+  };
+}
+
+function sanitizeRemoteSyncDetail(stderr) {
+  return String(stderr || '')
+    .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
+    .replace(/(bearer\s+|token[=:]\s*)\S+/gi, '$1[REDACTED]')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 200);
 }
 
 function classifyRemoteTokenSyncError(exitCode, stderr, timedOut = false) {
   const rawErr = String(stderr || '').trim();
+  const detail = sanitizeRemoteSyncDetail(rawErr) || null;
   if (timedOut) {
-    return { code: 'TIMEOUT', message: 'SSH 同步远端历史用量超时' };
+    return { code: 'TIMEOUT', message: 'SSH 同步远端历史用量超时', detail };
   }
   if (exitCode === 127) {
-    return { code: 'PYTHON3_MISSING', message: '远端主机未安装 python3，无法聚合历史用量' };
+    return { code: 'PYTHON3_MISSING', message: '远端主机未安装 python3，无法聚合历史用量', detail };
   }
   if (/permission denied|publickey|password|authentication|passphrase|host key verification failed|batchmode/i.test(rawErr)) {
-    return { code: 'AUTH_REQUIRED', message: 'SSH 远端用量同步需免密密钥或已复用连接（BatchMode 认证失败）' };
+    return {
+      code: 'AUTH_REQUIRED',
+      message: 'SSH 远端用量同步需免密密钥或已复用连接（BatchMode 认证失败）',
+      detail,
+    };
   }
-  const shortErr = rawErr.replace(/[\r\n]+/g, ' ').slice(0, 160);
   return {
     code: 'SSH_FAILED',
-    message: shortErr || `SSH 同步远端用量失败（退出码 ${exitCode ?? 'unknown'}）`,
+    message: detail || `SSH 同步远端用量失败（退出码 ${exitCode ?? 'unknown'}）`,
+    detail,
   };
 }
 
@@ -2344,13 +2608,60 @@ function parseRemoteTokenUsageOutput(stdout) {
 
 function getRemoteTokenSyncState(hostId) {
   if (!hostId) return null;
-  const st = remoteTokenSyncState.get(String(hostId));
-  return st ? { ...st } : null;
+  const key = String(hostId);
+  const st = remoteTokenSyncState.get(key);
+  const inFlight = inFlightRemoteTokenSyncs.has(key);
+  if (!st && !inFlight) return null;
+  return {
+    ...(st || {
+      hostId: key,
+      label: remoteSessions.get(key)?.label || key,
+      lastSuccessAt: 0,
+      syncedAt: null,
+      lastErrorAt: 0,
+      lastErrorCode: null,
+      lastError: null,
+      lastErrorDetail: null,
+    }),
+    inFlight,
+  };
 }
 
 function resetRemoteTokenSyncStateForTest() {
+  for (const [, active] of activeRemoteTokenSyncChildren.entries()) {
+    terminateChildSafely(active.child);
+  }
+  activeRemoteTokenSyncChildren.clear();
   inFlightRemoteTokenSyncs.clear();
   remoteTokenSyncState.clear();
+  remoteTokenSyncGeneration.clear();
+}
+
+async function resolveRemoteTokenSyncEnv(key, options = {}) {
+  let merged;
+  if (options.env && typeof options.env === 'object') {
+    merged = { ...options.env };
+  } else {
+    merged = { ...process.env };
+    const manager = options.manager || getRemoteManagerForHost(key);
+    const entry = options.entry || getRemoteEntryForHost(key);
+    if (manager?.inputs && typeof manager.inputs.loginShellEnv === 'function') {
+      try {
+        const shellEnv = await manager.inputs.loginShellEnv();
+        if (shellEnv && typeof shellEnv === 'object' && !Array.isArray(shellEnv)) {
+          Object.assign(merged, shellEnv);
+        }
+      } catch {}
+    }
+    const connEnv = entry?.connection?.opts?.env;
+    if (connEnv && typeof connEnv === 'object' && !Array.isArray(connEnv)) {
+      Object.assign(merged, connEnv);
+    }
+  }
+  delete merged.SSH_ASKPASS;
+  merged.SSH_ASKPASS_REQUIRE = 'never';
+  merged.LC_ALL = 'C';
+  return merged;
 }
 
 async function syncRemoteHostTokenUsage(hostId, options = {}) {
@@ -2378,6 +2689,7 @@ async function syncRemoteHostTokenUsage(hostId, options = {}) {
           label,
           code: prev.lastErrorCode || 'SSH_FAILED',
           error: prev.lastError || 'SSH 同步远端用量暂不可用',
+          detail: prev.lastErrorDetail || null,
         };
       }
     } else if (prev.lastSuccessAt > 0) {
@@ -2410,142 +2722,175 @@ async function syncRemoteHostTokenUsage(hostId, options = {}) {
       lastErrorAt: now,
       lastErrorCode: argRes.code,
       lastError: argRes.error,
+      lastErrorDetail: null,
     };
     remoteTokenSyncState.set(key, failState);
-    return { ok: false, hostId: key, label, code: argRes.code, error: argRes.error };
+    return { ok: false, hostId: key, label, code: argRes.code, error: argRes.error, detail: null };
   }
 
+  const myGen = remoteTokenSyncGeneration.get(key) || 0;
   const spawnImpl = typeof options.spawn === 'function' ? options.spawn : spawn;
-  const sshBin = typeof options.sshBin === 'string' && options.sshBin.trim() ? options.sshBin.trim() : 'ssh';
   const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : REMOTE_TOKEN_SYNC_TIMEOUT_MS;
   const pySource = getRemoteTokenUsagePythonSource();
 
-  const childEnv = { ...(options.env || process.env) };
-  delete childEnv.SSH_ASKPASS;
-  childEnv.SSH_ASKPASS_REQUIRE = 'never';
-  childEnv.LC_ALL = 'C';
-
-  const runPromise = new Promise((resolve) => {
-    let settled = false;
-    let timedOut = false;
-    let stdoutBytes = 0;
-    let stderrBytes = 0;
-    const stdoutChunks = [];
-    const stderrChunks = [];
-    let timeoutTimer = null;
-    let killTimer = null;
-
-    const finish = (result) => {
-      if (settled) return;
-      settled = true;
-      if (timeoutTimer) {
-        clearTimeout(timeoutTimer);
-        timeoutTimer = null;
-      }
-      if (killTimer) {
-        clearTimeout(killTimer);
-        killTimer = null;
-      }
-      const doneAt = typeof options.now === 'number' ? options.now : Date.now();
-      if (result.ok) {
-        const syncedAt = new Date(doneAt).toISOString();
-        remoteTokenSyncState.set(key, {
-          hostId: key,
-          label,
-          lastSuccessAt: doneAt,
-          syncedAt,
-          lastErrorAt: 0,
-          lastErrorCode: null,
-          lastError: null,
-        });
-        resolve({ ...result, hostId: key, label, syncedAt });
-      } else {
-        remoteTokenSyncState.set(key, {
-          hostId: key,
-          label,
-          lastSuccessAt: prev?.lastSuccessAt || 0,
-          syncedAt: prev?.syncedAt || null,
-          lastErrorAt: doneAt,
-          lastErrorCode: result.code || 'SSH_FAILED',
-          lastError: result.error || 'SSH 同步远端用量失败',
-        });
-        resolve({ ...result, hostId: key, label });
-      }
-    };
-
-    let child;
-    try {
-      child = spawnImpl(sshBin, argRes.args, {
-        stdio: ['pipe', 'pipe', 'pipe'],
-        env: childEnv,
-      });
-    } catch (err) {
-      finish({ ok: false, code: 'SPAWN_FAILED', error: err?.message || String(err) });
-      return;
+  const runPromise = (async () => {
+    const childEnv = await resolveRemoteTokenSyncEnv(key, options);
+    if ((remoteTokenSyncGeneration.get(key) || 0) !== myGen) {
+      return {
+        ok: false,
+        cancelled: true,
+        hostId: key,
+        label,
+        code: 'SESSION_CHANGED',
+        error: '远端 SSH 会话已变更，已取消旧同步',
+      };
     }
 
-    timeoutTimer = setTimeout(() => {
-      if (settled) return;
-      timedOut = true;
-      try { child.kill('SIGTERM'); } catch {}
-      killTimer = setTimeout(() => {
-        try { child.kill('SIGKILL'); } catch {}
-      }, 1500);
-      if (typeof killTimer.unref === 'function') killTimer.unref();
-    }, timeoutMs);
-    if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+    const envSshBin = typeof childEnv.ANTIGRAVITY_SSH_BIN === 'string' && childEnv.ANTIGRAVITY_SSH_BIN.trim()
+      ? childEnv.ANTIGRAVITY_SSH_BIN.trim()
+      : '';
+    const sshBin = (typeof options.sshBin === 'string' && options.sshBin.trim())
+      ? options.sshBin.trim()
+      : (envSshBin || 'ssh');
 
-    if (child.stdout) {
-      child.stdout.on('data', (chunk) => {
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
-        if (stdoutBytes + buf.length > REMOTE_TOKEN_MAX_STDOUT_BYTES) {
-          try { child.kill('SIGTERM'); } catch {}
-          finish({ ok: false, code: 'OUTPUT_TOO_LARGE', error: '远端用量同步输出超出上限' });
+    return new Promise((resolve) => {
+      let settled = false;
+      let timedOut = false;
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
+      const stdoutChunks = [];
+      const stderrChunks = [];
+      let timeoutTimer = null;
+      let child = null;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer);
+          timeoutTimer = null;
+        }
+        const active = activeRemoteTokenSyncChildren.get(key);
+        if (active && (!child || active.child === child)) {
+          activeRemoteTokenSyncChildren.delete(key);
+        }
+        if ((remoteTokenSyncGeneration.get(key) || 0) !== myGen) {
+          resolve({
+            ok: false,
+            cancelled: true,
+            hostId: key,
+            label,
+            code: 'SESSION_CHANGED',
+            error: '远端 SSH 会话已断开或重连，忽略过期同步结果',
+          });
           return;
         }
-        stdoutBytes += buf.length;
-        stdoutChunks.push(buf);
-      });
-    }
+        const doneAt = typeof options.now === 'number' ? options.now : Date.now();
+        if (result.ok) {
+          const syncedAt = new Date(doneAt).toISOString();
+          remoteTokenSyncState.set(key, {
+            hostId: key,
+            label,
+            lastSuccessAt: doneAt,
+            syncedAt,
+            lastErrorAt: 0,
+            lastErrorCode: null,
+            lastError: null,
+            lastErrorDetail: null,
+          });
+          resolve({ ...result, hostId: key, label, syncedAt });
+        } else {
+          remoteTokenSyncState.set(key, {
+            hostId: key,
+            label,
+            lastSuccessAt: prev?.lastSuccessAt || 0,
+            syncedAt: prev?.syncedAt || null,
+            lastErrorAt: doneAt,
+            lastErrorCode: result.code || 'SSH_FAILED',
+            lastError: result.error || 'SSH 同步远端用量失败',
+            lastErrorDetail: result.detail || null,
+          });
+          resolve({ ...result, hostId: key, label });
+        }
+      };
 
-    if (child.stderr) {
-      child.stderr.on('data', (chunk) => {
-        if (stderrBytes >= REMOTE_TOKEN_MAX_STDERR_BYTES) return;
-        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
-        const keep = buf.subarray(0, Math.max(0, REMOTE_TOKEN_MAX_STDERR_BYTES - stderrBytes));
-        stderrBytes += keep.length;
-        stderrChunks.push(keep);
-      });
-    }
-
-    child.on('error', (err) => {
-      finish({ ok: false, code: 'SPAWN_FAILED', error: err?.message || String(err) });
-    });
-
-    child.on('close', (code) => {
-      if (settled) return;
-      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
-      const stderr = Buffer.concat(stderrChunks).toString('utf8');
-      if (timedOut || code !== 0) {
-        const classified = classifyRemoteTokenSyncError(code, stderr, timedOut);
-        finish({ ok: false, code: classified.code, error: classified.message });
-        return;
-      }
-      const parsed = parseRemoteTokenUsageOutput(stdout);
-      if (!parsed.ok) {
-        finish({ ok: false, code: parsed.code, error: parsed.error });
-        return;
-      }
-      finish({ ok: true, data: parsed.data });
-    });
-
-    if (child.stdin) {
-      child.stdin.on('error', () => {});
       try {
-        child.stdin.end(pySource);
-      } catch {}
-    }
-  });
+        child = spawnImpl(sshBin, argRes.args, {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: childEnv,
+        });
+      } catch (err) {
+        finish({ ok: false, code: 'SPAWN_FAILED', error: err?.message || String(err) });
+        return;
+      }
+
+      activeRemoteTokenSyncChildren.set(key, { child, gen: myGen });
+
+      timeoutTimer = setTimeout(() => {
+        if (settled) return;
+        timedOut = true;
+        terminateChildSafely(child);
+      }, timeoutMs);
+      if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+
+      if (child.stdout) {
+        child.stdout.on('data', (chunk) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+          if (stdoutBytes + buf.length > REMOTE_TOKEN_MAX_STDOUT_BYTES) {
+            terminateChildSafely(child);
+            finish({ ok: false, code: 'OUTPUT_TOO_LARGE', error: '远端用量同步输出超出上限' });
+            return;
+          }
+          stdoutBytes += buf.length;
+          stdoutChunks.push(buf);
+        });
+      }
+
+      if (child.stderr) {
+        child.stderr.on('data', (chunk) => {
+          if (settled || stderrBytes >= REMOTE_TOKEN_MAX_STDERR_BYTES) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+          const keep = buf.subarray(0, Math.max(0, REMOTE_TOKEN_MAX_STDERR_BYTES - stderrBytes));
+          stderrBytes += keep.length;
+          stderrChunks.push(keep);
+        });
+      }
+
+      child.on('error', (err) => {
+        finish({ ok: false, code: 'SPAWN_FAILED', error: err?.message || String(err) });
+      });
+
+      child.on('close', (code) => {
+        if (settled) return;
+        const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+        const stderr = Buffer.concat(stderrChunks).toString('utf8');
+        if (timedOut || code !== 0) {
+          const classified = classifyRemoteTokenSyncError(code, stderr, timedOut);
+          finish({
+            ok: false,
+            code: classified.code,
+            error: classified.message,
+            detail: classified.detail || null,
+          });
+          return;
+        }
+        const parsed = parseRemoteTokenUsageOutput(stdout);
+        if (!parsed.ok) {
+          finish({ ok: false, code: parsed.code, error: parsed.error });
+          return;
+        }
+        finish({ ok: true, data: parsed.data });
+      });
+
+      if (child.stdin) {
+        child.stdin.on('error', () => {});
+        try {
+          child.stdin.end(pySource);
+        } catch {}
+      }
+    });
+  })();
 
   const tracked = runPromise.finally(() => {
     if (inFlightRemoteTokenSyncs.get(key) === tracked) {

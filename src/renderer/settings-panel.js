@@ -543,7 +543,7 @@
     } catch {}
     try {
       if (typeof applyTokenHistoryPayload === 'function' && ANTIGRAVITY_TOKEN_DATA) {
-        applyTokenHistoryPayload(ANTIGRAVITY_TOKEN_DATA);
+        applyTokenHistoryPayload(ANTIGRAVITY_TOKEN_DATA.rawPayload || ANTIGRAVITY_TOKEN_DATA);
       }
     } catch {}
     try {

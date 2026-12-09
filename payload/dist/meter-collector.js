@@ -220,7 +220,10 @@ function sanitizeCascadeModelConfig(c) {
 
 let cachedTokenHistory = null;
 let cachedTokenHistoryAt = 0;
+let cachedLocalTokenBase = null;
 const archiveFileCache = new Map();
+const activeRemoteTokenSyncTasks = new Map();
+const lastRemoteTokenSyncMetaByHost = new Map();
 
 function readArchiveJsonCached(filePath, backupPath) {
   try {
@@ -1000,6 +1003,7 @@ function invalidateLocalAccountCaches() {
   cachedHostUserStatus = null;
   cachedHostUserStatusAt = 0;
   cachedTokenHistoryAt = 0;
+  cachedLocalTokenBase = null;
   lastQuotaForceRefreshAtByHost.delete('local');
   pendingQuotaForceRefreshHosts.add('local');
 }
@@ -1214,21 +1218,48 @@ function loadRemoteTokenUsageStore(overridePathOrDir) {
   const p = getRemoteTokenUsagePath(overridePathOrDir);
   const bakPath = p.replace(/\.json$/i, '') + '.bak.json';
   const def = { version: '1.0.0', updatedAt: '', hosts: {} };
-  const readRes = readArchiveJsonCached(p, bakPath);
-  if (!readRes.exists || !readRes.ok || !readRes.data || typeof readRes.data !== 'object') {
+  const readRes = safeReadJsonSync(p, null, {
+    backupPath: bakPath,
+    validate: (data) => data && typeof data === 'object' && data.hosts && typeof data.hosts === 'object' && !Array.isArray(data.hosts),
+  });
+  if (!readRes.exists) {
     return def;
   }
-  const hosts = readRes.data.hosts && typeof readRes.data.hosts === 'object' && !Array.isArray(readRes.data.hosts)
-    ? readRes.data.hosts
-    : {};
+  if (readRes.corrupted && !readRes.recoveredFromBackup) {
+    // 文件存在但损坏且无备份可恢复，绝不能当作正常空数据覆盖
+    return {
+      version: '1.0.0',
+      updatedAt: '',
+      hosts: {},
+      __corrupted: true,
+      __corruptedPath: p,
+      __error: readRes.error,
+    };
+  }
+  const raw = readRes.data && typeof readRes.data === 'object' ? readRes.data : def;
+  const hosts = raw.hosts && typeof raw.hosts === 'object' && !Array.isArray(raw.hosts) ? raw.hosts : {};
+  if (!readRes.corrupted && fs.existsSync(p)) {
+    try {
+      if (!fs.existsSync(bakPath) || Math.random() < 0.1) {
+        fs.copyFileSync(p, bakPath);
+      }
+    } catch {}
+  }
   return {
-    version: readRes.data.version || '1.0.0',
-    updatedAt: typeof readRes.data.updatedAt === 'string' ? readRes.data.updatedAt : '',
+    version: raw.version || '1.0.0',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
     hosts,
   };
 }
 
 function saveRemoteTokenUsageStore(store, overridePathOrDir) {
+  if (store?.__corrupted) {
+    return {
+      ok: false,
+      code: 'STORE_CORRUPTED',
+      error: `远端用量缓存文件已损坏且无可用备份，已中止写入以防覆盖: ${store.__corruptedPath || ''}`.trim(),
+    };
+  }
   const p = getRemoteTokenUsagePath(overridePathOrDir);
   const bakPath = p.replace(/\.json$/i, '') + '.bak.json';
   const payload = {
@@ -1237,7 +1268,7 @@ function saveRemoteTokenUsageStore(store, overridePathOrDir) {
     hosts: store?.hosts && typeof store.hosts === 'object' ? store.hosts : {},
   };
   const res = safeWriteJsonSync(p, payload, {
-    validate: (d) => d && typeof d === 'object' && d.hosts && typeof d.hosts === 'object',
+    validate: (d) => d && typeof d === 'object' && d.hosts && typeof d.hosts === 'object' && !Array.isArray(d.hosts),
   });
   if (res.ok) {
     archiveFileCache.delete(p);
@@ -1250,12 +1281,137 @@ function saveRemoteTokenUsageStore(store, overridePathOrDir) {
   return res;
 }
 
+function mergeRemoteStoreIntoHistoryPayload(basePayload, store, localBase) {
+  const now = new Date();
+  const todayKey = formatLocalDateKey(now);
+  const monthPrefix = todayKey.slice(0, 7);
+  const yearPrefix = todayKey.slice(0, 4);
+  const resolvedAgDir = localBase?.agDir;
+  const localInstallId = resolvedAgDir ? readLocalInstallationId(resolvedAgDir) : null;
+  const remoteAgg = aggregateRemoteTokenUsage(store, {
+    localInstallationId: localInstallId,
+    todayKey,
+  });
+
+  let localDailyMapAll = localBase?.localDailyMapAll || null;
+  if (!localDailyMapAll) {
+    localDailyMapAll = {};
+    addDailyMapInto(localDailyMapAll, basePayload?.dailyMapBySource?.desktop || {});
+    addDailyMapInto(localDailyMapAll, basePayload?.dailyMapBySource?.cli || {});
+    addDailyMapInto(localDailyMapAll, basePayload?.dailyMapBySource?.legacyUnallocated || {});
+  }
+  const dailyMapAll = {};
+  addDailyMapInto(dailyMapAll, localDailyMapAll);
+  addDailyMapInto(dailyMapAll, remoteAgg.dailyMap);
+
+  let earliestDate = localBase?.localEarliestDate || null;
+  if (!earliestDate) {
+    for (const k of Object.keys(localDailyMapAll)) {
+      if (ISO_DATE_KEY_RE.test(k) && (!earliestDate || k < earliestDate)) earliestDate = k;
+    }
+  }
+  if (remoteAgg.earliestDate && (!earliestDate || remoteAgg.earliestDate < earliestDate)) {
+    earliestDate = remoteAgg.earliestDate;
+  }
+  if (!earliestDate) earliestDate = basePayload?.firstUseDate || todayKey;
+
+  let grandTotalTokens = 0, totalInputTokens = 0, totalOutputTokens = 0, totalCacheTokens = 0, totalSteps = 0;
+  let todayTokens = 0, monthTokens = 0, yearTokens = 0;
+  let currentMonthInput = 0, currentMonthOutput = 0, currentMonthCache = 0, currentMonthSteps = 0;
+  for (const [k, v] of Object.entries(dailyMapAll)) {
+    if (!v) continue;
+    grandTotalTokens += v.total || 0;
+    totalInputTokens += v.input || 0;
+    totalOutputTokens += v.output || 0;
+    totalCacheTokens += v.cache || 0;
+    totalSteps += v.steps || 0;
+    if (k === todayKey) todayTokens += v.total || 0;
+    if (k.startsWith(monthPrefix)) {
+      monthTokens += v.total || 0;
+      currentMonthInput += v.input || 0;
+      currentMonthOutput += v.output || 0;
+      currentMonthCache += v.cache || 0;
+      currentMonthSteps += v.steps || 0;
+    }
+    if (k.startsWith(yearPrefix)) yearTokens += v.total || 0;
+  }
+
+  const prevSshConvs = Number(basePayload?.sources?.ssh?.conversationsCount) || 0;
+  const localTotalConvs = Number.isFinite(localBase?.localTotalConversations)
+    ? localBase.localTotalConversations
+    : Math.max(0, (Number(basePayload?.summary?.totalConversations) || 0) - prevSshConvs);
+  const totalConversations = localTotalConvs + (remoteAgg.conversationsCount || 0);
+
+  return {
+    ...basePayload,
+    updatedAt: `${todayKey} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`,
+    firstUseDate: earliestDate,
+    sources: {
+      ...(basePayload.sources || {}),
+      ssh: {
+        hostsCount: remoteAgg.hosts.length,
+        conversationsCount: remoteAgg.conversationsCount,
+        transcriptsCount: remoteAgg.transcriptsCount,
+        hosts: remoteAgg.hosts,
+      },
+    },
+    summary: {
+      ...(basePayload.summary || {}),
+      grandTotalTokens,
+      totalInputTokens,
+      totalOutputTokens,
+      totalCacheTokens,
+      todayTokens,
+      monthTokens,
+      yearTokens,
+      currentMonthInput,
+      currentMonthOutput,
+      currentMonthCache,
+      totalSteps,
+      totalConversations,
+      firstUseDate: earliestDate,
+      activeDaysCount: Object.keys(dailyMapAll).length,
+    },
+    dailyMap: dailyMapAll,
+    dailyMapBySource: {
+      ...(basePayload.dailyMapBySource || {}),
+      all: dailyMapAll,
+      ssh: remoteAgg.dailyMap,
+    },
+    dailyMapByRemoteHost: remoteAgg.dailyMapByHost,
+  };
+}
+
+function refreshCachedTokenHistoryWithRemoteStore(store, agDir) {
+  if (!cachedTokenHistory || !cachedLocalTokenBase) {
+    cachedTokenHistoryAt = 0;
+    return false;
+  }
+  try {
+    cachedTokenHistory = mergeRemoteStoreIntoHistoryPayload(cachedTokenHistory, store, {
+      ...cachedLocalTokenBase,
+      agDir: agDir || cachedLocalTokenBase.agDir,
+    });
+    return true;
+  } catch {
+    cachedTokenHistoryAt = 0;
+    return false;
+  }
+}
+
 function upsertRemoteHostTokenUsage(hostPayload = {}, overridePathOrDir) {
   const hostId = String(hostPayload?.hostId || '').trim();
   if (!hostId) {
     return { ok: false, error: '缺少远端主机标识' };
   }
   const store = loadRemoteTokenUsageStore(overridePathOrDir);
+  if (store.__corrupted) {
+    return {
+      ok: false,
+      code: 'STORE_CORRUPTED',
+      error: `远端用量缓存文件已损坏且无可用备份，已中止写入以防覆盖: ${store.__corruptedPath || ''}`.trim(),
+    };
+  }
   const prev = store.hosts[hostId] && typeof store.hosts[hostId] === 'object' ? store.hosts[hostId] : null;
 
   const freshDesktop = sanitizeDailyMap(hostPayload?.desktop?.dailyMap || hostPayload?.dailyMapBySource?.desktop);
@@ -1321,9 +1477,10 @@ function upsertRemoteHostTokenUsage(hostPayload = {}, overridePathOrDir) {
     },
   };
 
-  const saveRes = saveRemoteTokenUsageStore({ ...store, hosts: nextHosts }, overridePathOrDir);
+  const nextStore = { ...store, hosts: nextHosts };
+  const saveRes = saveRemoteTokenUsageStore(nextStore, overridePathOrDir);
   if (saveRes.ok && !overridePathOrDir) {
-    cachedTokenHistoryAt = 0;
+    refreshCachedTokenHistoryWithRemoteStore(nextStore);
   }
   return saveRes.ok
     ? { ok: true, host: nextHosts[hostId] }
@@ -1442,75 +1599,185 @@ let currentScanSequence = 0;
 const TRANSCRIPT_SKIP_DIRS = new Set(['steps', 'scratch', 'media', 'artifacts', 'node_modules', '.git', '__pycache__']);
 const transcriptFileCache = new Map();
 
+function waitForRemoteTokenSyncsForTest() {
+  return Promise.allSettled([...activeRemoteTokenSyncTasks.values()]);
+}
+
+function resetRemoteTokenSyncCollectorStateForTest() {
+  activeRemoteTokenSyncTasks.clear();
+  lastRemoteTokenSyncMetaByHost.clear();
+  cachedLocalTokenBase = null;
+}
+
 async function collectTokenHistoryAsync(options = {}) {
   if (options && options.remoteUserStatusOptions && typeof options.remoteUserStatusOptions.requestFn === 'function') {
-    const { remoteUserStatusOptions, remoteTokenSyncFn, ...localOpts } = options;
+    const {
+      remoteUserStatusOptions,
+      remoteTokenSyncFn,
+      getRemoteTokenSyncStateFn,
+      onRemoteTokenSyncComplete,
+      ...localOpts
+    } = options;
     const home = process.env.USERPROFILE || os.homedir();
     const agDir = options.agDir || process.env.AG_DIR || path.join(home, '.gemini', 'antigravity');
     const hostId = String(remoteUserStatusOptions.remoteHostId || '').trim();
     const hostLabel = String(remoteUserStatusOptions.remoteLabel || hostId || 'SSH');
 
-    const syncTask = (typeof remoteTokenSyncFn === 'function' && hostId)
-      ? Promise.resolve()
-          .then(() => remoteTokenSyncFn({ hostId, label: hostLabel, force: options.force === true }))
-          .then((syncRes) => {
-            if (syncRes && syncRes.ok && syncRes.data && !syncRes.skipped) {
-              const saved = upsertRemoteHostTokenUsage({
-                hostId,
-                label: syncRes.label || hostLabel,
-                syncedAt: syncRes.syncedAt || new Date().toISOString(),
-                ...syncRes.data,
-              }, options.agDir ? agDir : undefined);
-              if (!saved.ok) {
-                return {
-                  ok: false,
+    // Stale-while-revalidate：后台异步触发远端 SSH 聚合，绝不阻塞本机额度卡片与 cascadeModelConfigs 返回
+    let bgUpdatedDuringCall = false;
+    if (typeof remoteTokenSyncFn === 'function' && hostId && !activeRemoteTokenSyncTasks.has(hostId)) {
+      const bgTask = Promise.resolve()
+        .then(() => remoteTokenSyncFn({ hostId, label: hostLabel, force: options.force === true }))
+        .then((syncRes) => {
+          if (!syncRes || syncRes.cancelled) {
+            return syncRes || null;
+          }
+          if (syncRes.ok && syncRes.data && !syncRes.skipped) {
+            const saved = upsertRemoteHostTokenUsage({
+              hostId,
+              label: syncRes.label || hostLabel,
+              syncedAt: syncRes.syncedAt || new Date().toISOString(),
+              ...syncRes.data,
+            }, options.agDir ? agDir : undefined);
+            if (saved.ok) bgUpdatedDuringCall = true;
+            const doneMeta = saved.ok
+              ? {
+                  ok: true,
+                  syncing: false,
+                  skipped: false,
                   hostId,
                   label: syncRes.label || hostLabel,
-                  code: 'WRITE_FAILED',
+                  syncedAt: syncRes.syncedAt || saved.host?.syncedAt || null,
+                  code: null,
+                  error: null,
+                  detail: null,
+                  updated: true,
+                }
+              : {
+                  ok: false,
+                  syncing: false,
+                  skipped: false,
+                  hostId,
+                  label: syncRes.label || hostLabel,
+                  syncedAt: null,
+                  code: saved.code || 'WRITE_FAILED',
                   error: saved.error || '保存远端用量缓存失败',
+                  detail: null,
                 };
-              }
-              return {
-                ok: true,
-                hostId,
-                label: syncRes.label || hostLabel,
-                syncedAt: syncRes.syncedAt || saved.host?.syncedAt || null,
-                updated: true,
-              };
+            lastRemoteTokenSyncMetaByHost.set(hostId, doneMeta);
+            if (typeof onRemoteTokenSyncComplete === 'function') {
+              try { onRemoteTokenSyncComplete(doneMeta); } catch {}
             }
-            return syncRes || null;
-          })
-          .catch((err) => ({
+            return doneMeta;
+          }
+          const meta = {
+            ok: Boolean(syncRes.ok),
+            syncing: false,
+            skipped: Boolean(syncRes.skipped),
+            hostId: syncRes.hostId || hostId,
+            label: syncRes.label || hostLabel,
+            syncedAt: syncRes.syncedAt || null,
+            code: syncRes.code || null,
+            error: syncRes.error || null,
+            detail: syncRes.detail || null,
+          };
+          lastRemoteTokenSyncMetaByHost.set(hostId, meta);
+          if (!syncRes.skipped && typeof onRemoteTokenSyncComplete === 'function') {
+            try { onRemoteTokenSyncComplete(meta); } catch {}
+          }
+          return meta;
+        })
+        .catch((err) => {
+          const failMeta = {
             ok: false,
+            syncing: false,
+            skipped: false,
             hostId,
             label: hostLabel,
+            syncedAt: null,
             code: 'SYNC_ERROR',
             error: err?.message || String(err),
-          }))
-      : Promise.resolve(null);
+            detail: null,
+          };
+          lastRemoteTokenSyncMetaByHost.set(hostId, failMeta);
+          if (typeof onRemoteTokenSyncComplete === 'function') {
+            try { onRemoteTokenSyncComplete(failMeta); } catch {}
+          }
+          return failMeta;
+        });
+      const trackedBg = bgTask.finally(() => {
+        if (activeRemoteTokenSyncTasks.get(hostId) === trackedBg) {
+          activeRemoteTokenSyncTasks.delete(hostId);
+        }
+      });
+      activeRemoteTokenSyncTasks.set(hostId, trackedBg);
+      void trackedBg;
+    }
 
     const statusTask = fetchUserStatusFromHost({
       ...remoteUserStatusOptions,
       force: options.force === true
     }).catch(() => null);
+    const localBaseTask = collectTokenHistoryAsync(localOpts);
 
-    const [remoteTokenSync, remoteLive] = await Promise.all([syncTask, statusTask]);
-    const base = await collectTokenHistoryAsync({
-      ...localOpts,
-      force: Boolean(localOpts.force || (remoteTokenSync && remoteTokenSync.updated)),
-    });
+    const [remoteLive, rawBase] = await Promise.all([statusTask, localBaseTask]);
+    const base = bgUpdatedDuringCall
+      ? mergeRemoteStoreIntoHistoryPayload(
+          rawBase,
+          loadRemoteTokenUsageStore(options.agDir ? agDir : undefined),
+          { agDir }
+        )
+      : rawBase;
 
-    const remoteSyncMeta = remoteTokenSync
-      ? {
-          ok: Boolean(remoteTokenSync.ok),
-          skipped: Boolean(remoteTokenSync.skipped),
-          hostId: remoteTokenSync.hostId || hostId,
-          label: remoteTokenSync.label || hostLabel,
-          syncedAt: remoteTokenSync.syncedAt || null,
-          code: remoteTokenSync.code || null,
-          error: remoteTokenSync.error || null,
+    let remoteSyncMeta = null;
+    if (hostId && (typeof remoteTokenSyncFn === 'function' || typeof getRemoteTokenSyncStateFn === 'function')) {
+      const sshState = typeof getRemoteTokenSyncStateFn === 'function'
+        ? getRemoteTokenSyncStateFn(hostId)
+        : null;
+      const prevMeta = lastRemoteTokenSyncMetaByHost.get(hostId) || null;
+      const isSyncing = Boolean(activeRemoteTokenSyncTasks.has(hostId) || sshState?.inFlight);
+      if (isSyncing) {
+        remoteSyncMeta = {
+          ok: true,
+          syncing: true,
+          skipped: false,
+          hostId,
+          label: sshState?.label || prevMeta?.label || hostLabel,
+          syncedAt: sshState?.syncedAt || prevMeta?.syncedAt || null,
+          code: null,
+          error: null,
+          detail: null,
+        };
+      } else if (sshState) {
+        if (sshState.lastErrorAt > sshState.lastSuccessAt) {
+          remoteSyncMeta = {
+            ok: false,
+            syncing: false,
+            skipped: false,
+            hostId,
+            label: sshState.label || hostLabel,
+            syncedAt: sshState.syncedAt || null,
+            code: sshState.lastErrorCode || 'SSH_FAILED',
+            error: sshState.lastError || 'SSH 同步远端用量失败',
+            detail: sshState.lastErrorDetail || null,
+          };
+        } else if (sshState.lastSuccessAt > 0) {
+          remoteSyncMeta = {
+            ok: true,
+            syncing: false,
+            skipped: false,
+            hostId,
+            label: sshState.label || hostLabel,
+            syncedAt: sshState.syncedAt || null,
+            code: null,
+            error: null,
+            detail: null,
+          };
         }
-      : null;
+      } else if (prevMeta && !prevMeta.cancelled) {
+        remoteSyncMeta = { ...prevMeta, syncing: false };
+      }
+    }
 
     if (remoteLive) {
       const customSettingsAll = loadCustomPlanSettings(agDir);
@@ -2124,6 +2391,12 @@ async function collectTokenHistoryAsync(options = {}) {
   if (!options.agDir) {
     cachedTokenHistory = out;
     cachedTokenHistoryAt = Date.now();
+    cachedLocalTokenBase = {
+      agDir,
+      localDailyMapAll,
+      localTotalConversations,
+      localEarliestDate,
+    };
   }
   return out;
   })();
@@ -2369,4 +2642,6 @@ module.exports = {
   saveRemoteTokenUsageStore,
   upsertRemoteHostTokenUsage,
   aggregateRemoteTokenUsage,
+  waitForRemoteTokenSyncsForTest,
+  resetRemoteTokenSyncCollectorStateForTest,
 };

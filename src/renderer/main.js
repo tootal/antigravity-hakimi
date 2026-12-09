@@ -1109,7 +1109,9 @@
       if (syncInfo.code === 'AUTH_REQUIRED') msgKey = 'tokens.ssh.authRequired';
       else if (syncInfo.code === 'PYTHON3_MISSING') msgKey = 'tokens.ssh.pythonMissing';
       statusText.textContent = t(msgKey);
-      statusBox.title = syncInfo.error || t(msgKey);
+      const primaryTip = syncInfo.error || t(msgKey);
+      const detailTip = typeof syncInfo.detail === 'string' ? syncInfo.detail.trim() : '';
+      statusBox.title = detailTip && detailTip !== primaryTip ? `${primaryTip}\n${detailTip}` : primaryTip;
       addClass(statusBox, 'is-warn');
       statusBox.hidden = false;
       return;
@@ -1120,13 +1122,21 @@
       statusText.textContent = sshHosts.length === 1
         ? t('tokens.ssh.syncedHost', { host: sshHosts[0].label || sshHosts[0].hostId })
         : t('tokens.ssh.syncedMulti', { count: sshHosts.length });
-      statusBox.title = sshHosts
+      const hostTips = sshHosts
         .map((h) => t('tokens.ssh.hostTip', {
           host: h.label || h.hostId,
           tokens: fmtYi(h.totalTokens || 0),
           convs: Number(h.conversationsCount) || 0,
         }))
         .join('\n');
+      statusBox.title = syncInfo?.syncing ? `${t('tokens.ssh.syncing')}\n${hostTips}` : hostTips;
+      statusBox.hidden = false;
+      return;
+    }
+
+    if (syncInfo && syncInfo.syncing) {
+      statusText.textContent = t('tokens.ssh.syncing');
+      statusBox.title = t('tokens.ssh.syncing');
       statusBox.hidden = false;
       return;
     }
@@ -1134,6 +1144,34 @@
     statusText.textContent = '';
     statusBox.title = '';
     statusBox.hidden = true;
+  }
+
+  let sshSyncFollowUpTimer = null;
+  let sshSyncFollowUpAttempts = 0;
+  const MAX_SSH_SYNC_FOLLOWUP_ATTEMPTS = 8;
+  const SSH_SYNC_FOLLOWUP_DELAY_MS = 2500;
+
+  function clearSshSyncFollowUpTimer() {
+    if (sshSyncFollowUpTimer) {
+      clearTimeout(sshSyncFollowUpTimer);
+      sshSyncFollowUpTimer = null;
+    }
+  }
+
+  function reconcileSshSyncFollowUp(payload) {
+    if (payload?.remoteTokenSync?.syncing === true) {
+      if (!state.disposed && !sshSyncFollowUpTimer && sshSyncFollowUpAttempts < MAX_SSH_SYNC_FOLLOWUP_ATTEMPTS) {
+        sshSyncFollowUpAttempts++;
+        sshSyncFollowUpTimer = setTimeout(() => {
+          sshSyncFollowUpTimer = null;
+          if (state.disposed || (typeof document !== 'undefined' && document.hidden)) return;
+          void syncTokenHistoryFromHost(false);
+        }, SSH_SYNC_FOLLOWUP_DELAY_MS);
+      }
+      return;
+    }
+    sshSyncFollowUpAttempts = 0;
+    clearSshSyncFollowUpTimer();
   }
 
   function applyTokenHistoryPayload(payload, opts = {}) {
@@ -1189,8 +1227,14 @@
       return false;
     }
 
-    ANTIGRAVITY_TOKEN_DATA.rawPayload = payload;
-    renderSshTokenSyncMeta(payload);
+    const effectiveRawPayload = payload !== ANTIGRAVITY_TOKEN_DATA
+      ? payload
+      : (ANTIGRAVITY_TOKEN_DATA.rawPayload || payload);
+    if (payload !== ANTIGRAVITY_TOKEN_DATA) {
+      ANTIGRAVITY_TOKEN_DATA.rawPayload = payload;
+    }
+    renderSshTokenSyncMeta(effectiveRawPayload);
+    reconcileSshSyncFollowUp(effectiveRawPayload);
 
     const core = typeof __AGContextMeterCore !== 'undefined' ? __AGContextMeterCore : null;
     const todayStr = formatLocalYmd(new Date());
@@ -2356,6 +2400,7 @@
         clearTimeout(topbarTipFeedbackTimer);
         topbarTipFeedbackTimer = null;
       }
+      clearSshSyncFollowUpTimer();
       if (layoutRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRaf);
       hideAllTopLayerPopovers();
       syncHostStackingElevation(false);

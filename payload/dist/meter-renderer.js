@@ -765,14 +765,19 @@
       border:0;background:transparent;color:var(--ag-text-muted);font-size:11px;font-weight:500;
       padding:2px 8px;border-radius:4px;cursor:pointer;transition:background-color .12s,color .12s;
     }
+    .switch-pill-btn[hidden]{display:none!important}
     .switch-pill-btn:hover{color:var(--ag-text-primary)}
     .switch-pill-btn.active{
       background:var(--ag-unified-bg);color:var(--ag-text-primary);font-weight:600;
       box-shadow:0 1px 3px rgba(0,0,0,0.18);
     }
     .ssh-token-sync-status{
-      display:inline-flex;align-items:center;gap:4px;max-width:340px;
-      font-size:10.5px;color:var(--ag-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+      display:inline-flex;align-items:center;gap:4px;max-width:340px;min-width:0;
+      font-size:10.5px;color:var(--ag-text-muted);overflow:hidden;
+    }
+    .ssh-token-sync-status[hidden]{display:none!important}
+    #ssh-token-sync-text{
+      min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
     }
     .ssh-token-sync-status.is-warn{color:var(--ag-ring-warn,#f59e0b)}
     .plan-summary-bar{
@@ -3281,6 +3286,7 @@
     'tokens.src.ssh': { 'zh-CN': 'SSH', 'zh-TW': 'SSH', en: 'SSH' },
     'tokens.ssh.syncedHost': { 'zh-CN': 'SSH: {host} · 已同步', 'zh-TW': 'SSH: {host} · 已同步', en: 'SSH: {host} · Synced' },
     'tokens.ssh.syncedMulti': { 'zh-CN': 'SSH: {count} 台主机已同步', 'zh-TW': 'SSH: {count} 台主機已同步', en: 'SSH: {count} hosts synced' },
+    'tokens.ssh.syncing': { 'zh-CN': 'SSH: 正在后台同步…', 'zh-TW': 'SSH: 正在背景同步…', en: 'SSH: Syncing in background…' },
     'tokens.ssh.authRequired': { 'zh-CN': 'SSH 用量同步需免密密钥或复用连接', 'zh-TW': 'SSH 用量同步需免密金鑰或復用連線', en: 'SSH usage sync requires key auth or ControlMaster' },
     'tokens.ssh.pythonMissing': { 'zh-CN': '远端缺少 python3，暂无法同步 SSH 用量', 'zh-TW': '遠端缺少 python3，暫無法同步 SSH 用量', en: 'Remote python3 missing; SSH usage sync unavailable' },
     'tokens.ssh.syncFailed': { 'zh-CN': 'SSH 远端用量同步失败', 'zh-TW': 'SSH 遠端用量同步失敗', en: 'SSH remote usage sync failed' },
@@ -17391,7 +17397,7 @@
     } catch {}
     try {
       if (typeof applyTokenHistoryPayload === 'function' && ANTIGRAVITY_TOKEN_DATA) {
-        applyTokenHistoryPayload(ANTIGRAVITY_TOKEN_DATA);
+        applyTokenHistoryPayload(ANTIGRAVITY_TOKEN_DATA.rawPayload || ANTIGRAVITY_TOKEN_DATA);
       }
     } catch {}
     try {
@@ -19092,7 +19098,9 @@
       if (syncInfo.code === 'AUTH_REQUIRED') msgKey = 'tokens.ssh.authRequired';
       else if (syncInfo.code === 'PYTHON3_MISSING') msgKey = 'tokens.ssh.pythonMissing';
       statusText.textContent = t(msgKey);
-      statusBox.title = syncInfo.error || t(msgKey);
+      const primaryTip = syncInfo.error || t(msgKey);
+      const detailTip = typeof syncInfo.detail === 'string' ? syncInfo.detail.trim() : '';
+      statusBox.title = detailTip && detailTip !== primaryTip ? `${primaryTip}\n${detailTip}` : primaryTip;
       addClass(statusBox, 'is-warn');
       statusBox.hidden = false;
       return;
@@ -19103,13 +19111,21 @@
       statusText.textContent = sshHosts.length === 1
         ? t('tokens.ssh.syncedHost', { host: sshHosts[0].label || sshHosts[0].hostId })
         : t('tokens.ssh.syncedMulti', { count: sshHosts.length });
-      statusBox.title = sshHosts
+      const hostTips = sshHosts
         .map((h) => t('tokens.ssh.hostTip', {
           host: h.label || h.hostId,
           tokens: fmtYi(h.totalTokens || 0),
           convs: Number(h.conversationsCount) || 0,
         }))
         .join('\n');
+      statusBox.title = syncInfo?.syncing ? `${t('tokens.ssh.syncing')}\n${hostTips}` : hostTips;
+      statusBox.hidden = false;
+      return;
+    }
+
+    if (syncInfo && syncInfo.syncing) {
+      statusText.textContent = t('tokens.ssh.syncing');
+      statusBox.title = t('tokens.ssh.syncing');
       statusBox.hidden = false;
       return;
     }
@@ -19117,6 +19133,34 @@
     statusText.textContent = '';
     statusBox.title = '';
     statusBox.hidden = true;
+  }
+
+  let sshSyncFollowUpTimer = null;
+  let sshSyncFollowUpAttempts = 0;
+  const MAX_SSH_SYNC_FOLLOWUP_ATTEMPTS = 8;
+  const SSH_SYNC_FOLLOWUP_DELAY_MS = 2500;
+
+  function clearSshSyncFollowUpTimer() {
+    if (sshSyncFollowUpTimer) {
+      clearTimeout(sshSyncFollowUpTimer);
+      sshSyncFollowUpTimer = null;
+    }
+  }
+
+  function reconcileSshSyncFollowUp(payload) {
+    if (payload?.remoteTokenSync?.syncing === true) {
+      if (!state.disposed && !sshSyncFollowUpTimer && sshSyncFollowUpAttempts < MAX_SSH_SYNC_FOLLOWUP_ATTEMPTS) {
+        sshSyncFollowUpAttempts++;
+        sshSyncFollowUpTimer = setTimeout(() => {
+          sshSyncFollowUpTimer = null;
+          if (state.disposed || (typeof document !== 'undefined' && document.hidden)) return;
+          void syncTokenHistoryFromHost(false);
+        }, SSH_SYNC_FOLLOWUP_DELAY_MS);
+      }
+      return;
+    }
+    sshSyncFollowUpAttempts = 0;
+    clearSshSyncFollowUpTimer();
   }
 
   function applyTokenHistoryPayload(payload, opts = {}) {
@@ -19172,8 +19216,14 @@
       return false;
     }
 
-    ANTIGRAVITY_TOKEN_DATA.rawPayload = payload;
-    renderSshTokenSyncMeta(payload);
+    const effectiveRawPayload = payload !== ANTIGRAVITY_TOKEN_DATA
+      ? payload
+      : (ANTIGRAVITY_TOKEN_DATA.rawPayload || payload);
+    if (payload !== ANTIGRAVITY_TOKEN_DATA) {
+      ANTIGRAVITY_TOKEN_DATA.rawPayload = payload;
+    }
+    renderSshTokenSyncMeta(effectiveRawPayload);
+    reconcileSshSyncFollowUp(effectiveRawPayload);
 
     const core = typeof __AGContextMeterCore !== 'undefined' ? __AGContextMeterCore : null;
     const todayStr = formatLocalYmd(new Date());
@@ -21073,6 +21123,7 @@
         clearTimeout(topbarTipFeedbackTimer);
         topbarTipFeedbackTimer = null;
       }
+      clearSshSyncFollowUpTimer();
       if (layoutRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRaf);
       hideAllTopLayerPopovers();
       syncHostStackingElevation(false);
