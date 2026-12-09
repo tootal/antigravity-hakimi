@@ -1461,7 +1461,7 @@ test('buildRemoteTokenSyncSshArgs guards option injection and syncRemoteHostToke
       sshDestination: {
         toSshTarget(dest) {
           assert.equal(dest, 'raw-entry-dest');
-          return { target: 'official@host.example', port: 2202 };
+          return { options: ['-p', '2202'], destination: 'official@host.example' };
         },
       },
     }
@@ -1469,6 +1469,8 @@ test('buildRemoteTokenSyncSshArgs guards option injection and syncRemoteHostToke
   assert.equal(builtOfficial.ok, true);
   assert.equal(builtOfficial.target, 'official@host.example');
   assert.equal(builtOfficial.port, 2202);
+  assert.equal(builtOfficial.args[builtOfficial.args.indexOf('-p') + 1], '2202');
+  assert.equal(builtOfficial.args[builtOfficial.args.indexOf('--') + 1], 'official@host.example');
 
   const built = sshMod.buildRemoteTokenSyncSshArgs(
     { destination: 'devbox-sg', label: 'My Friendly Label', configFile: '/Users/dev/.ssh/config' },
@@ -1487,6 +1489,7 @@ test('buildRemoteTokenSyncSshArgs guards option injection and syncRemoteHostToke
   assert.equal(built.args[built.args.indexOf('--') + 1], 'devbox-sg');
   assert.match(built.args[built.args.length - 1], /\/opt\/homebrew\/bin\/python3/);
   assert.match(built.args[built.args.length - 1], /\/usr\/local\/bin\/python3/);
+  assert.match(built.args[built.args.length - 1], /<\/dev\/null/);
 
   // 2. Mocked spawn: loginShellEnv + connection env + ANTIGRAVITY_SSH_BIN, coalescing, TTL, backoff, detail, and disconnect/reconnect race safety
   const hostId = 'ssh-sync-host-1';
@@ -2012,6 +2015,68 @@ test('meter-main handleTokenHistory syncs remote SSH tokens and renderer switche
 
     api.dispose();
     collector.resetRemoteTokenSyncCollectorStateForTest();
+
+    // Warm-cache (<60s, no options.agDir override): skipped TTL/backoff sync must NEVER falsely report syncing: true
+    const prevAgDirEnv = process.env.AG_DIR;
+    const prevAgCliDirEnv = process.env.AG_CLI_DIR;
+    try {
+      process.env.AG_DIR = agDir;
+      process.env.AG_CLI_DIR = cliDir;
+      collector.invalidateLocalAccountCaches();
+      collector.invalidateRemoteAccountCaches('ssh-warm-host');
+
+      const warmAuthErr = {
+        ok: false,
+        skipped: true,
+        hostId: 'ssh-warm-host',
+        label: 'warm-box',
+        code: 'AUTH_REQUIRED',
+        error: 'SSH 远端用量同步需免密密钥或已复用连接（BatchMode 认证失败）',
+        detail: 'Permission denied (publickey).',
+      };
+      const warmAuthState = {
+        hostId: 'ssh-warm-host',
+        label: 'warm-box',
+        inFlight: false,
+        lastSuccessAt: 0,
+        syncedAt: null,
+        lastErrorAt: Date.now(),
+        lastErrorCode: 'AUTH_REQUIRED',
+        lastError: warmAuthErr.error,
+        lastErrorDetail: warmAuthErr.detail,
+      };
+      const warmDeps = {
+        ...commonDeps,
+        getRemoteBackendForSender: () => ({ kind: 'ssh', hostId: 'ssh-warm-host', label: 'warm-box' }),
+        getRemoteSession: () => ({ hostId: 'ssh-warm-host', label: 'warm-box', origin: 'https://127.0.0.1:22443', csrfToken: 'tok-warm' }),
+        syncRemoteHostTokenUsage: async () => warmAuthErr,
+        getRemoteTokenSyncState: () => warmAuthState,
+        collectorOptions: {},
+      };
+
+      // Prime both local cachedTokenHistory and remoteHostUserStatusCache
+      const warmPrime = await meterMain.handleTokenHistory({ sender: { id: 1 } }, false, warmDeps);
+      assert.equal(warmPrime.ok, true);
+      assert.equal(warmPrime.data.remoteTokenSync.syncing, false, 'skipped backoff sync must not report syncing on cold prime');
+      assert.equal(warmPrime.data.remoteTokenSync.ok, false);
+      assert.equal(warmPrime.data.remoteTokenSync.code, 'AUTH_REQUIRED');
+
+      // Second call hits both 60s memory caches synchronously; must still surface AUTH_REQUIRED rather than syncing: true
+      const warmHit = await meterMain.handleTokenHistory({ sender: { id: 1 } }, false, warmDeps);
+      assert.equal(warmHit.ok, true);
+      assert.equal(warmHit.data.remoteTokenSync.syncing, false, 'warm-cache call must not race into false syncing: true');
+      assert.equal(warmHit.data.remoteTokenSync.ok, false);
+      assert.equal(warmHit.data.remoteTokenSync.code, 'AUTH_REQUIRED');
+      assert.equal(warmHit.data.remoteTokenSync.detail, 'Permission denied (publickey).');
+    } finally {
+      if (prevAgDirEnv === undefined) delete process.env.AG_DIR;
+      else process.env.AG_DIR = prevAgDirEnv;
+      if (prevAgCliDirEnv === undefined) delete process.env.AG_CLI_DIR;
+      else process.env.AG_CLI_DIR = prevAgCliDirEnv;
+      collector.invalidateLocalAccountCaches();
+      collector.invalidateRemoteAccountCaches('ssh-warm-host');
+      collector.resetRemoteTokenSyncCollectorStateForTest();
+    }
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

@@ -2455,10 +2455,13 @@ function resolveRemoteSshTarget(sessionInfo, options = {}) {
         let port = parseValidSshPort(
           res.port !== undefined ? res.port : (typeof rawDest === 'object' ? rawDest.port : null)
         );
-        if (port === null && Array.isArray(res.args)) {
-          const pIdx = res.args.indexOf('-p');
-          if (pIdx >= 0 && pIdx + 1 < res.args.length) {
-            port = parseValidSshPort(res.args[pIdx + 1]);
+        const optList = Array.isArray(res.options)
+          ? res.options
+          : (Array.isArray(res.args) ? res.args : null);
+        if (port === null && optList) {
+          const pIdx = optList.indexOf('-p');
+          if (pIdx >= 0 && pIdx + 1 < optList.length) {
+            port = parseValidSshPort(optList[pIdx + 1]);
           }
         }
         const rawTarget = typeof res.target === 'string' && res.target.trim()
@@ -2535,7 +2538,7 @@ function buildRemoteTokenSyncSshArgs(sessionInfo, options = {}) {
   if (rawConfigFile) {
     args.push('-F', rawConfigFile);
   }
-  const remoteCmd = `sh -c 'for py in "$(command -v python3 2>/dev/null || true)" /opt/homebrew/bin/python3 /usr/local/bin/python3 /usr/bin/python3; do [ -n "$py" ] && [ -x "$py" ] && "$py" -c "import sys" >/dev/null 2>&1 && exec "$py" - --tz-offset-min ${tzOffsetMin}; done; exit 127'`;
+  const remoteCmd = `sh -c 'for py in /opt/homebrew/bin/python3 "$(command -v python3 2>/dev/null || true)" /usr/local/bin/python3 /usr/bin/python3; do [ -n "$py" ] && [ -x "$py" ] && "$py" -c "import sys" </dev/null >/dev/null 2>&1 && exec "$py" - --tz-offset-min ${tzOffsetMin}; done; exit 127'`;
   args.push('--', resolved.target, remoteCmd);
   return {
     ok: true,
