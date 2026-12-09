@@ -46,6 +46,7 @@ function buildRenderer() {
   const fileContextMenu = readUtf8(path.join(SRC_DIR, 'file-context-menu.js'));
   const modelVisibility = readUtf8(path.join(SRC_DIR, 'model-visibility.js'));
   const conversationActions = readUtf8(path.join(SRC_DIR, 'conversation-actions.js'));
+  const sideQuestionUnread = readUtf8(path.join(SRC_DIR, 'side-question-unread.js'));
   const speedPanel = readUtf8(path.join(SRC_DIR, 'speed-panel.js'));
   const settingsPanel = readUtf8(path.join(SRC_DIR, 'settings-panel.js'));
   const heatmap = readUtf8(path.join(SRC_DIR, 'heatmap.js'));
@@ -73,6 +74,7 @@ function buildRenderer() {
   main = replaceOnce(main, '  /* @INSERT_FILE_CONTEXT_MENU_MODULE */', fileContextMenu, 'file-context-menu');
   main = replaceOnce(main, '  /* @INSERT_MODEL_VISIBILITY_MODULE */', modelVisibility, 'model-visibility');
   main = replaceOnce(main, '  /* @INSERT_CONVERSATION_ACTIONS_MODULE */', conversationActions, 'conversation-actions');
+  main = replaceOnce(main, '  /* @INSERT_SIDE_QUESTION_UNREAD_MODULE */', sideQuestionUnread, 'side-question-unread');
   main = replaceOnce(main, '  /* @INSERT_SPEED_PANEL_MODULE */', speedPanel, 'speed-panel');
   main = replaceOnce(main, '  /* @INSERT_SETTINGS_PANEL_MODULE */', settingsPanel, 'settings-panel');
   main = replaceOnce(main, '  /* @INSERT_HEATMAP_MODULE */', heatmap, 'heatmap');

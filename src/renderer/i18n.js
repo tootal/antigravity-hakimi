@@ -1202,6 +1202,17 @@
       'settings.convActions.archiveSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的封存圖示，避免點擊或懸停時誤觸封存', en: 'Hide the inline Archive icon on sidebar conversation rows to avoid accidental archiving' },
       'settings.convActions.pinTitle': { 'zh-CN': '显示置顶按钮', 'zh-TW': '顯示置頂按鈕', en: 'Show Pin Button' },
       'settings.convActions.pinSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的置頂圖示，介面更清爽', en: 'Hide the inline Pin icon on sidebar conversation rows for a cleaner sidebar' },
+
+      // Side Question 完成未读提示与直达
+      'sq.unread.single': { 'zh-CN': '旁路提问已完成', 'zh-TW': '旁路提問已完成', en: 'Side question finished' },
+      'sq.unread.singleWithTitle': { 'zh-CN': '旁路提问已完成：{title}', 'zh-TW': '旁路提問已完成：{title}', en: 'Side question finished: {title}' },
+      'sq.unread.multiple': { 'zh-CN': '{count} 个旁路提问已完成', 'zh-TW': '{count} 個旁路提問已完成', en: '{count} side questions finished' },
+      'sq.unread.jumpSingle': { 'zh-CN': '旁路提问已完成（点击直达）', 'zh-TW': '旁路提問已完成（點擊直達）', en: 'Side question finished (click to open)' },
+      'sq.unread.jumpSingleWithTitle': { 'zh-CN': '旁路提问已完成：{title}（点击直达）', 'zh-TW': '旁路提問已完成：{title}（點擊直達）', en: 'Side question finished: {title} (click to open)' },
+      'sq.unread.jumpMultiple': { 'zh-CN': '{count} 个旁路提问已完成（点击直达最新）', 'zh-TW': '{count} 個旁路提問已完成（點擊直達最新）', en: '{count} side questions finished (click to open latest)' },
+      'sq.running.single': { 'zh-CN': '旁路提问运行中', 'zh-TW': '旁路提問執行中', en: 'Side question running' },
+      'sq.running.singleWithTitle': { 'zh-CN': '旁路提问运行中：{title}', 'zh-TW': '旁路提問執行中：{title}', en: 'Side question running: {title}' },
+      'sq.running.multiple': { 'zh-CN': '{count} 个旁路提问运行中', 'zh-TW': '{count} 個旁路提問執行中', en: '{count} side questions running' },
       'settings.quotaShare.title': { 'zh-CN': '🚗 拼车本机占比', 'zh-TW': '🚗 拼車本機佔比', en: '🚗 Shared-Account Local Share' },
       'settings.quotaShare.badgeOff': { 'zh-CN': '已关闭', 'zh-TW': '已關閉', en: 'Off' },
       'settings.quotaShare.badgeOn': { 'zh-CN': '已开启', 'zh-TW': '已開啟', en: 'On' },

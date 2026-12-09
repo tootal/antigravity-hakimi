@@ -279,6 +279,7 @@
   /* @INSERT_FILE_CONTEXT_MENU_MODULE */
   /* @INSERT_MODEL_VISIBILITY_MODULE */
   /* @INSERT_CONVERSATION_ACTIONS_MODULE */
+  /* @INSERT_SIDE_QUESTION_UNREAD_MODULE */
 
   function renderPlanDetail(ps) {
     if (!ps) return;
@@ -2109,6 +2110,7 @@
         reportedFinalCallOutputs: state.reportedFinalCallOutputs || new Map()
       });
       toggle(false); hideContextTooltip(); hideTopbarActionTooltip(true); render();
+      if (typeof notifySideQuestionRouteChange === 'function') notifySideQuestionRouteChange();
       if (!state.quotaSynced || Date.now() - lastHistorySync >= HISTORY_RESUME_STALE_MS) {
         void syncTokenHistoryFromHost(false);
       }
@@ -2230,6 +2232,13 @@
     getConvActionPrefsForTest: () => getConvActionPrefs(),
     setConvActionPrefsForTest: (patch) => setConvActionPrefs(patch),
     syncConvActionButtonsForTest: () => syncConversationActionButtons(),
+    getSideQuestionUnreadSnapshotForTest: () => getSideQuestionUnreadSnapshotForTest(),
+    syncSideQuestionUnreadForTest: () => {
+      discoverHostRuntime();
+      onHostStoreChange();
+      syncSideQuestionUnreadDom();
+    },
+    jumpSideQuestionUnreadForTest: (parentId, sqId) => jumpToUnreadSideQuestion(parentId, null, sqId),
     refreshSleepBlockerForTest: () => refreshSleepBlockerSettings(),
     toggleSettingsCardForTest: (cardId, forceExpanded) => toggleSettingsCard(cardId, forceExpanded),
     getSettingsCardsCollapsedStateForTest: () => getSettingsCardsCollapsedState(),
@@ -2295,6 +2304,7 @@
       if (typeof disposeFileContextMenu === 'function') disposeFileContextMenu();
       if (typeof disposeModelVisibility === 'function') disposeModelVisibility();
       if (typeof disposeConversationActions === 'function') disposeConversationActions();
+      if (typeof disposeSideQuestionUnread === 'function') disposeSideQuestionUnread();
       try { if (typeof unsubscribeHakimiUpgradeChanged === 'function') unsubscribeHakimiUpgradeChanged(); } catch {}
       host.remove();
     }
@@ -2313,6 +2323,7 @@
   if (typeof initFileContextMenu === 'function') initFileContextMenu();
   if (typeof initModelVisibility === 'function') initModelVisibility();
   if (typeof initConversationActions === 'function') initConversationActions();
+  if (typeof initSideQuestionUnread === 'function') initSideQuestionUnread();
   if (typeof renderQuotaCycleSettingsUI === 'function') renderQuotaCycleSettingsUI();
   tick();
 })();
