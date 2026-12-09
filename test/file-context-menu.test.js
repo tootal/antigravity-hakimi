@@ -861,6 +861,64 @@ test('renderer file context menu detects file links & inline paths, ignores web/
   }
 });
 
+test('inline workspace filenames resolve through the main process with their line and column', async () => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-inline-'));
+  const deps = {
+    isLocalMainFrameSender: () => new URL('https://127.0.0.1:41234/'),
+    getRemoteBackendForSender: () => null,
+    callRpc: async () => ({
+      trajectorySummaries: {
+        [ACTIVE_ID]: { workspaces: [{ workspaceFolderAbsoluteUri: pathToFileURL(workspace).href }] },
+      },
+    }),
+  };
+  let resolution;
+  const env = bootRendererForFileMenuTest({
+    onResolve(payload) {
+      resolution = meterMain.handleFileResolve({}, payload, deps);
+      return resolution;
+    },
+  });
+  try {
+    const { doc, El, meter, copiedTexts } = env;
+    const main = new El('main');
+    const code = new El('code');
+    main.appendChild(code);
+    doc.body.appendChild(main);
+
+    for (const [text, name, line, column] of [
+      ['package.json:12:3', 'package.json', 12, 3],
+      ['Makefile:7', 'Makefile', 7, null],
+      ['说明.md:2-5', '说明.md', 2, null],
+      ['文档/示例.js#L4C2', '文档/示例.js', 4, 2],
+    ]) {
+      const file = path.join(workspace, name);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, '');
+      code.textContent = text;
+      const evt = doc.dispatch('contextmenu', { target: code, clientX: 160, clientY: 180 });
+      assert.equal(evt.defaultPrevented, true, text);
+      doc.getElementById('ag-file-context-menu').querySelector('[data-action="copy-path"]').click();
+      const result = await resolution;
+      assert.equal(result.ok, true, `${text}: ${result.reason}`);
+      assert.equal(result.targetPath, file);
+      assert.equal(result.exists, true);
+      assert.equal(result.line, line);
+      assert.equal(result.column, column);
+      await new Promise(setImmediate);
+      assert.equal(copiedTexts.pop(), file);
+    }
+
+    for (const text of ['https://example.com/说明.md', 'javascript:12', 'custom:42', '打开 说明.md']) {
+      code.textContent = text;
+      assert.equal(meter.extractFileTargetForTest(code), null, text);
+    }
+  } finally {
+    env.cleanup();
+    fs.rmSync(workspace, { recursive: true, force: true });
+  }
+});
+
 test('renderer file context menu stays disabled in Remote SSH windows', () => {
   const env = bootRendererForFileMenuTest({
     remote: { kind: 'ssh', hostId: 'dev-linux', label: 'dev-linux' },

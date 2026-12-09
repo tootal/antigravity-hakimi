@@ -37,7 +37,7 @@
 
 6. **Shell 代码块一键运行、文件路径右键定位与打开、简体中文界面与 Markdown 单波浪线修复**
    - **Shell 代码块一键 `▶ 运行`**：自动识别聊天区 `bash` / `sh` / `zsh` / `shell` / `console` / `terminal` 代码块（适配宿主 `div.code-block` 卡片与 `<pre>`，优先从 React Fiber 读取完整原始 `codeSnippet`，排除非 Shell 代码块、终端卡片与编辑器），在代码块头部操作栏挂载 **`▶ 运行`** 按钮。**单击直接执行（零二次确认）**，自动按当前会话 `cascadeId` 对齐项目工作区根目录作为 `cwd`（兼顾相对与绝对路径并保留登录 Shell `PATH`），在代码块下方展开可折叠流式输出抽屉（实时 stdout/stderr、生效目录、耗时、退出码、停止/重跑/复制输出）；检测到会重启宿主 `哈基米.app` 的命令或 **`Shift + 点击` / 右键菜单** 时自动在独立系统 Terminal 窗口执行。仅限本机桌面窗口生效，Remote SSH 窗口自动隐藏并拦截。
-   - **文件路径右键定位与打开（Finder / 「打开方式 >」）**：右键点击聊天区的本地 `file://` 链接、文件芯片或行内路径（支持工作区相对路径、`~/...` 及 `#L:C` / `:行:列` 锚点，严格排除网页链接、代码块、图片与编辑器）即可弹出原生风格菜单，支持 **在 Finder 中显示**（文件已删除时自动回退打开父目录）、**打开方式 ▸**（自动探测本机 VS Code / Cursor / Windsurf / Trae / Zed / Sublime Text / Xcode / JetBrains IDE 及 iTerm / Ghostty / Warp / Terminal，编辑器支持行号列号跳转，系统默认打开自动拦截 `.command`/`.app`/`.pkg` 等可执行/安装包防误触）、**复制路径**与**复制文件**。仅限本机桌面窗口，Remote SSH 窗口自动禁用并拦截 IPC。
+   - **文件路径右键定位与打开（Finder / 「打开方式 >」）**：右键点击聊天区的本地 `file://` 链接、文件芯片或行内路径（支持 `~/...` 和工作区相对路径，可带行列号，如 `package.json:12:3`、`文档/示例.js#L4C2`，严格排除网页链接、代码块、图片与编辑器）即可弹出原生风格菜单，支持 **在 Finder 中显示**（文件已删除时自动回退打开父目录）、**打开方式 ▸**（自动探测本机 VS Code / Cursor / Windsurf / Trae / Zed / Sublime Text / Xcode / JetBrains IDE 及 iTerm / Ghostty / Warp / Terminal，编辑器支持行号列号跳转，系统默认打开自动拦截 `.command`/`.app`/`.pkg` 等可执行/安装包防误触）、**复制路径**与**复制文件**。仅限本机桌面窗口，Remote SSH 窗口自动禁用并拦截 IPC。
    - **全量简体中文界面**：通过 `app.asar` 预加载注入全量简体中文词库（`zh-CN.json`）与 DOM 翻译引擎（`i18n-runtime.js`），严格限定于本地 Electron DOM 界面渲染，不触碰聊天正文、代码块或外发请求，支持在面板中随时切回英文界面。
    - **Markdown `remark-gfm` 单波浪线修复**：在 `dist/preload.js` 注入本地回环主框架作用域的预加载钩子，将 `remark-gfm` 默认配置设为 `singleTilde: false`，防止数值范围或路径中的单 `~` 被误渲染为删除线，同时保留标准 `~~删除线~~`。
 

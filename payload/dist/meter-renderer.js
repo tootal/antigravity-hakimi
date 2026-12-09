@@ -12640,7 +12640,7 @@
   const FILE_EXPLICIT_LINK_SEL = '[data-uri^="file://"], a[href^="file://"], [data-file-path], [data-local-path]';
 
   const FILE_ABS_PATH_RE = /^(?:file:\/\/|\/(?:Users|Applications|System|Library|Volumes|opt|var|etc|tmp|private|home|mnt|srv|usr)\/|~\/)/i;
-  const FILE_KNOWN_BARE_EXT_RE = /^[A-Za-z0-9._-]+\.(?:js|mjs|cjs|ts|tsx|jsx|json|jsonc|md|mdx|sh|zsh|bash|py|go|rs|java|kt|swift|c|h|cc|cpp|hpp|css|scss|sass|less|html|htm|xml|svg|yml|yaml|toml|ini|conf|cfg|txt|sql|graphql|proto|plist|icns|png|jpg|jpeg|webp|gif|pdf|csv|tsv|lock|rb|php|lua|dart|gradle|cmake|dockerfile|gitignore|editorconfig)(?:(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?)|(?:#L?\d+(?:(?:C|:)\d+)?(?:-L?\d+(?:(?:C|:)\d+)?)?))?$/i;
+  const FILE_KNOWN_BARE_EXT_RE = /^[\p{L}\p{M}\p{N}._-]+\.(?:js|mjs|cjs|ts|tsx|jsx|json|jsonc|md|mdx|sh|zsh|bash|py|go|rs|java|kt|swift|c|h|cc|cpp|hpp|css|scss|sass|less|html|htm|xml|svg|yml|yaml|toml|ini|conf|cfg|txt|sql|graphql|proto|plist|icns|png|jpg|jpeg|webp|gif|pdf|csv|tsv|lock|rb|php|lua|dart|gradle|cmake|dockerfile|gitignore|editorconfig)(?:(?::\d+(?::\d+)?(?:-\d+(?::\d+)?)?)|(?:#L?\d+(?:(?:C|:)\d+)?(?:-L?\d+(?:(?:C|:)\d+)?)?))?$/iu;
   const FILE_KNOWN_BARE_NAMES = new Set([
     'Makefile', 'Dockerfile', 'LICENSE', 'README', 'CHANGELOG', 'Gemfile', 'Podfile', 'Procfile', 'Brewfile'
   ]);
@@ -12802,7 +12802,7 @@
     // Relative path containing a directory separator, e.g. src/renderer/main.js or ./build-hakimi.sh
     if (clean.includes('/')) {
       if (clean.includes('//') || clean.startsWith('http:') || clean.startsWith('https:')) return false;
-      if (!/^[A-Za-z0-9._~/@+-]+$/.test(clean)) return false;
+      if (!/^[\p{L}\p{M}\p{N}._~/@+-]+$/u.test(clean)) return false;
       const segs = clean.split('/').filter(Boolean);
       if (segs.length < 2) return false;
       const last = segs[segs.length - 1];
@@ -12942,8 +12942,12 @@
     const workspaceUriHint = typeof readWorkspaceUriHintFromLocation === 'function'
       ? readWorkspaceUriHintFromLocation()
       : '';
+    const uri = target?.rawUri || '';
+    // Disambiguate inline locations like package.json:12:3 from URI schemes.
+    // Keep the original suffix so the main process can still detect literal filenames.
+    const bareLocation = target?.isRelative && target.line && /^[a-z][a-z0-9+.-]*:\d/i.test(uri);
     return {
-      uri: target?.rawUri || '',
+      uri: bareLocation ? `./${uri}` : uri,
       cascadeId: cascadeId || '',
       workspaceUriHint: workspaceUriHint || '',
       line: target?.line ?? null,
