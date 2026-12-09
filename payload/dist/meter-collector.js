@@ -1157,6 +1157,286 @@ async function fetchUserStatusFromHost(options = {}) {
   }
 }
 
+const REMOTE_TOKEN_USAGE_FILE = 'remote_token_usage_v1.json';
+const ISO_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function getRemoteTokenUsagePath(overridePathOrDir) {
+  if (overridePathOrDir) {
+    if (String(overridePathOrDir).endsWith('.json')) return overridePathOrDir;
+    return path.join(overridePathOrDir, REMOTE_TOKEN_USAGE_FILE);
+  }
+  if (process.env.AG_DIR) {
+    return path.join(process.env.AG_DIR, REMOTE_TOKEN_USAGE_FILE);
+  }
+  const home = process.env.USERPROFILE || os.homedir();
+  return path.join(home, '.gemini', 'antigravity', REMOTE_TOKEN_USAGE_FILE);
+}
+
+function sanitizeDailyMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, rec] of Object.entries(raw)) {
+    if (!ISO_DATE_KEY_RE.test(k) || !rec || typeof rec !== 'object') continue;
+    const input = Math.max(0, Math.round(Number(rec.input) || 0));
+    const output = Math.max(0, Math.round(Number(rec.output) || 0));
+    const cache = Math.max(0, Math.round(Number(rec.cache) || 0));
+    const total = Math.max(input + output + cache, Math.round(Number(rec.total) || 0));
+    const steps = Math.max(0, Math.round(Number(rec.steps) || 0));
+    if (total <= 0) continue;
+    out[k] = { total, input, output, cache, steps };
+  }
+  return out;
+}
+
+function addDailyMapInto(target, src) {
+  if (!src || typeof src !== 'object') return target;
+  for (const [k, rec] of Object.entries(src)) {
+    if (!ISO_DATE_KEY_RE.test(k) || !rec || typeof rec !== 'object') continue;
+    const total = Math.max(0, Math.round(Number(rec.total) || 0));
+    const input = Math.max(0, Math.round(Number(rec.input) || 0));
+    const output = Math.max(0, Math.round(Number(rec.output) || 0));
+    const cache = Math.max(0, Math.round(Number(rec.cache) || 0));
+    const steps = Math.max(0, Math.round(Number(rec.steps) || 0));
+    if (total <= 0 && input <= 0 && output <= 0 && cache <= 0) continue;
+    if (!target[k]) {
+      target[k] = { total: 0, input: 0, output: 0, cache: 0, steps: 0 };
+    }
+    target[k].total += total;
+    target[k].input += input;
+    target[k].output += output;
+    target[k].cache += cache;
+    target[k].steps += steps;
+  }
+  return target;
+}
+
+function loadRemoteTokenUsageStore(overridePathOrDir) {
+  const p = getRemoteTokenUsagePath(overridePathOrDir);
+  const bakPath = p.replace(/\.json$/i, '') + '.bak.json';
+  const def = { version: '1.0.0', updatedAt: '', hosts: {} };
+  const readRes = readArchiveJsonCached(p, bakPath);
+  if (!readRes.exists || !readRes.ok || !readRes.data || typeof readRes.data !== 'object') {
+    return def;
+  }
+  const hosts = readRes.data.hosts && typeof readRes.data.hosts === 'object' && !Array.isArray(readRes.data.hosts)
+    ? readRes.data.hosts
+    : {};
+  return {
+    version: readRes.data.version || '1.0.0',
+    updatedAt: typeof readRes.data.updatedAt === 'string' ? readRes.data.updatedAt : '',
+    hosts,
+  };
+}
+
+function saveRemoteTokenUsageStore(store, overridePathOrDir) {
+  const p = getRemoteTokenUsagePath(overridePathOrDir);
+  const bakPath = p.replace(/\.json$/i, '') + '.bak.json';
+  const payload = {
+    version: '1.0.0',
+    updatedAt: new Date().toISOString(),
+    hosts: store?.hosts && typeof store.hosts === 'object' ? store.hosts : {},
+  };
+  const res = safeWriteJsonSync(p, payload, {
+    validate: (d) => d && typeof d === 'object' && d.hosts && typeof d.hosts === 'object',
+  });
+  if (res.ok) {
+    archiveFileCache.delete(p);
+    try {
+      if (!fs.existsSync(bakPath) || Math.random() < 0.25) {
+        fs.copyFileSync(p, bakPath);
+      }
+    } catch {}
+  }
+  return res;
+}
+
+function upsertRemoteHostTokenUsage(hostPayload = {}, overridePathOrDir) {
+  const hostId = String(hostPayload?.hostId || '').trim();
+  if (!hostId) {
+    return { ok: false, error: '缺少远端主机标识' };
+  }
+  const store = loadRemoteTokenUsageStore(overridePathOrDir);
+  const prev = store.hosts[hostId] && typeof store.hosts[hostId] === 'object' ? store.hosts[hostId] : null;
+
+  const freshDesktop = sanitizeDailyMap(hostPayload?.desktop?.dailyMap || hostPayload?.dailyMapBySource?.desktop);
+  const freshCli = sanitizeDailyMap(hostPayload?.cli?.dailyMap || hostPayload?.dailyMapBySource?.cli);
+  const mergedDesktop = { ...sanitizeDailyMap(prev?.dailyMapBySource?.desktop), ...freshDesktop };
+  const mergedCli = { ...sanitizeDailyMap(prev?.dailyMapBySource?.cli), ...freshCli };
+  const combinedDaily = {};
+  addDailyMapInto(combinedDaily, mergedDesktop);
+  addDailyMapInto(combinedDaily, mergedCli);
+
+  const dateCandidates = [
+    prev?.firstUseDate,
+    hostPayload?.firstUseDate,
+    hostPayload?.desktop?.earliestDate,
+    hostPayload?.cli?.earliestDate,
+    ...Object.keys(combinedDaily),
+  ].filter((d) => typeof d === 'string' && ISO_DATE_KEY_RE.test(d));
+  dateCandidates.sort();
+  const firstUseDate = dateCandidates[0] || null;
+
+  const desktopConvs = Math.max(
+    Number(prev?.desktopConversationsCount) || 0,
+    Math.max(0, Math.round(Number(hostPayload?.desktop?.conversationsCount) || 0))
+  );
+  const desktopTr = Math.max(
+    Number(prev?.desktopTranscriptsCount) || 0,
+    Math.max(0, Math.round(Number(hostPayload?.desktop?.transcriptsCount) || 0))
+  );
+  const cliConvs = Math.max(
+    Number(prev?.cliConversationsCount) || 0,
+    Math.max(0, Math.round(Number(hostPayload?.cli?.conversationsCount) || 0))
+  );
+  const cliTr = Math.max(
+    Number(prev?.cliTranscriptsCount) || 0,
+    Math.max(0, Math.round(Number(hostPayload?.cli?.transcriptsCount) || 0))
+  );
+
+  const syncedAt = typeof hostPayload?.syncedAt === 'string' && hostPayload.syncedAt
+    ? hostPayload.syncedAt
+    : new Date().toISOString();
+  const nextHosts = {
+    ...store.hosts,
+    [hostId]: {
+      hostId,
+      label: String(hostPayload?.label || prev?.label || hostId),
+      hostname: typeof hostPayload?.hostname === 'string' && hostPayload.hostname.trim()
+        ? hostPayload.hostname.trim()
+        : (prev?.hostname || null),
+      installationId: typeof hostPayload?.installationId === 'string' && hostPayload.installationId.trim()
+        ? hostPayload.installationId.trim()
+        : (prev?.installationId || null),
+      syncedAt,
+      firstUseDate,
+      desktopConversationsCount: desktopConvs,
+      desktopTranscriptsCount: desktopTr,
+      cliConversationsCount: cliConvs,
+      cliTranscriptsCount: cliTr,
+      dailyMapBySource: {
+        desktop: mergedDesktop,
+        cli: mergedCli,
+      },
+      dailyMap: combinedDaily,
+    },
+  };
+
+  const saveRes = saveRemoteTokenUsageStore({ ...store, hosts: nextHosts }, overridePathOrDir);
+  if (saveRes.ok && !overridePathOrDir) {
+    cachedTokenHistoryAt = 0;
+  }
+  return saveRes.ok
+    ? { ok: true, host: nextHosts[hostId] }
+    : { ok: false, error: saveRes.error || '保存远端用量缓存失败' };
+}
+
+function readLocalInstallationId(agDir) {
+  try {
+    const p = path.join(agDir, 'installation_id');
+    if (!fs.existsSync(p)) return null;
+    const raw = fs.readFileSync(p, 'utf8').trim();
+    return raw || null;
+  } catch {
+    return null;
+  }
+}
+
+function aggregateRemoteTokenUsage(store, options = {}) {
+  const rawHosts = store?.hosts && typeof store.hosts === 'object' ? Object.values(store.hosts) : [];
+  const localInstallId = typeof options.localInstallationId === 'string' && options.localInstallationId.trim()
+    ? options.localInstallationId.trim()
+    : null;
+  const todayKey = typeof options.todayKey === 'string' ? options.todayKey : formatLocalDateKey(new Date());
+
+  // Deduplicate hosts pointing to the same physical remote installation_id (keep latest syncedAt),
+  // and skip any host whose installation_id matches this local machine (e.g. ssh localhost / shared NFS HOME).
+  const byInstallId = new Map();
+  const withoutInstallId = [];
+  for (const h of rawHosts) {
+    if (!h || typeof h !== 'object' || !h.hostId) continue;
+    const inst = typeof h.installationId === 'string' && h.installationId.trim() ? h.installationId.trim() : null;
+    if (inst && localInstallId && inst === localInstallId) {
+      continue;
+    }
+    if (inst) {
+      const prev = byInstallId.get(inst);
+      const prevMs = prev?.syncedAt ? Date.parse(prev.syncedAt) || 0 : 0;
+      const curMs = h.syncedAt ? Date.parse(h.syncedAt) || 0 : 0;
+      if (!prev || curMs >= prevMs) {
+        byInstallId.set(inst, h);
+      }
+    } else {
+      withoutInstallId.push(h);
+    }
+  }
+
+  const effectiveHosts = [...byInstallId.values(), ...withoutInstallId];
+  const sshDailyMap = {};
+  const dailyMapByHost = {};
+  const hostsMeta = [];
+  let conversationsCount = 0;
+  let transcriptsCount = 0;
+  let earliestDate = null;
+
+  for (const h of effectiveHosts) {
+    const hostDaily = {};
+    if (h.dailyMapBySource && typeof h.dailyMapBySource === 'object') {
+      addDailyMapInto(hostDaily, sanitizeDailyMap(h.dailyMapBySource.desktop));
+      addDailyMapInto(hostDaily, sanitizeDailyMap(h.dailyMapBySource.cli));
+    } else {
+      addDailyMapInto(hostDaily, sanitizeDailyMap(h.dailyMap));
+    }
+    addDailyMapInto(sshDailyMap, hostDaily);
+    dailyMapByHost[h.hostId] = hostDaily;
+
+    let hostTotal = 0;
+    let hostToday = 0;
+    let hostActiveDays = 0;
+    for (const [k, rec] of Object.entries(hostDaily)) {
+      if (rec.total > 0) {
+        hostActiveDays++;
+        hostTotal += rec.total;
+        if (k === todayKey) hostToday += rec.total;
+        if (!earliestDate || k < earliestDate) earliestDate = k;
+      }
+    }
+    if (h.firstUseDate && ISO_DATE_KEY_RE.test(h.firstUseDate)) {
+      if (!earliestDate || h.firstUseDate < earliestDate) earliestDate = h.firstUseDate;
+    }
+
+    const hostConvs = Math.max(
+      (Number(h.desktopConversationsCount) || 0) + (Number(h.cliConversationsCount) || 0),
+      (Number(h.desktopTranscriptsCount) || 0) + (Number(h.cliTranscriptsCount) || 0)
+    );
+    const hostTr = (Number(h.desktopTranscriptsCount) || 0) + (Number(h.cliTranscriptsCount) || 0);
+    conversationsCount += hostConvs;
+    transcriptsCount += hostTr;
+
+    hostsMeta.push({
+      hostId: h.hostId,
+      label: String(h.label || h.hostId),
+      hostname: h.hostname || null,
+      syncedAt: h.syncedAt || null,
+      conversationsCount: hostConvs,
+      transcriptsCount: hostTr,
+      totalTokens: hostTotal,
+      todayTokens: hostToday,
+      activeDaysCount: hostActiveDays,
+    });
+  }
+
+  hostsMeta.sort((a, b) => (Date.parse(b.syncedAt || '') || 0) - (Date.parse(a.syncedAt || '') || 0));
+
+  return {
+    dailyMap: sshDailyMap,
+    dailyMapByHost,
+    hosts: hostsMeta,
+    conversationsCount,
+    transcriptsCount,
+    earliestDate,
+  };
+}
+
 let activeScanPromise = null;
 let currentScanSequence = 0;
 const TRANSCRIPT_SKIP_DIRS = new Set(['steps', 'scratch', 'media', 'artifacts', 'node_modules', '.git', '__pycache__']);
@@ -1164,37 +1444,96 @@ const transcriptFileCache = new Map();
 
 async function collectTokenHistoryAsync(options = {}) {
   if (options && options.remoteUserStatusOptions && typeof options.remoteUserStatusOptions.requestFn === 'function') {
-    const { remoteUserStatusOptions, ...localOpts } = options;
-    const base = await collectTokenHistoryAsync(localOpts);
-    try {
-      const remoteLive = await fetchUserStatusFromHost({
-        ...remoteUserStatusOptions,
-        force: options.force === true
+    const { remoteUserStatusOptions, remoteTokenSyncFn, ...localOpts } = options;
+    const home = process.env.USERPROFILE || os.homedir();
+    const agDir = options.agDir || process.env.AG_DIR || path.join(home, '.gemini', 'antigravity');
+    const hostId = String(remoteUserStatusOptions.remoteHostId || '').trim();
+    const hostLabel = String(remoteUserStatusOptions.remoteLabel || hostId || 'SSH');
+
+    const syncTask = (typeof remoteTokenSyncFn === 'function' && hostId)
+      ? Promise.resolve()
+          .then(() => remoteTokenSyncFn({ hostId, label: hostLabel, force: options.force === true }))
+          .then((syncRes) => {
+            if (syncRes && syncRes.ok && syncRes.data && !syncRes.skipped) {
+              const saved = upsertRemoteHostTokenUsage({
+                hostId,
+                label: syncRes.label || hostLabel,
+                syncedAt: syncRes.syncedAt || new Date().toISOString(),
+                ...syncRes.data,
+              }, options.agDir ? agDir : undefined);
+              if (!saved.ok) {
+                return {
+                  ok: false,
+                  hostId,
+                  label: syncRes.label || hostLabel,
+                  code: 'WRITE_FAILED',
+                  error: saved.error || '保存远端用量缓存失败',
+                };
+              }
+              return {
+                ok: true,
+                hostId,
+                label: syncRes.label || hostLabel,
+                syncedAt: syncRes.syncedAt || saved.host?.syncedAt || null,
+                updated: true,
+              };
+            }
+            return syncRes || null;
+          })
+          .catch((err) => ({
+            ok: false,
+            hostId,
+            label: hostLabel,
+            code: 'SYNC_ERROR',
+            error: err?.message || String(err),
+          }))
+      : Promise.resolve(null);
+
+    const statusTask = fetchUserStatusFromHost({
+      ...remoteUserStatusOptions,
+      force: options.force === true
+    }).catch(() => null);
+
+    const [remoteTokenSync, remoteLive] = await Promise.all([syncTask, statusTask]);
+    const base = await collectTokenHistoryAsync({
+      ...localOpts,
+      force: Boolean(localOpts.force || (remoteTokenSync && remoteTokenSync.updated)),
+    });
+
+    const remoteSyncMeta = remoteTokenSync
+      ? {
+          ok: Boolean(remoteTokenSync.ok),
+          skipped: Boolean(remoteTokenSync.skipped),
+          hostId: remoteTokenSync.hostId || hostId,
+          label: remoteTokenSync.label || hostLabel,
+          syncedAt: remoteTokenSync.syncedAt || null,
+          code: remoteTokenSync.code || null,
+          error: remoteTokenSync.error || null,
+        }
+      : null;
+
+    if (remoteLive) {
+      const customSettingsAll = loadCustomPlanSettings(agDir);
+      const currentAccountKey = remoteLive?.email || null;
+      const currentCustom = resolveAccountCustomPlan(customSettingsAll, currentAccountKey);
+      const effectivePlanStatus = resolveEffectivePlanStatus(remoteLive, currentCustom, {
+        cachedLivePlan: null,
+        currentEmail: currentAccountKey
       });
-      if (remoteLive) {
-        const home = process.env.USERPROFILE || os.homedir();
-        const agDir = options.agDir || process.env.AG_DIR || path.join(home, '.gemini', 'antigravity');
-        const customSettingsAll = loadCustomPlanSettings(agDir);
-        const currentAccountKey = remoteLive?.email || null;
-        const currentCustom = resolveAccountCustomPlan(customSettingsAll, currentAccountKey);
-        const effectivePlanStatus = resolveEffectivePlanStatus(remoteLive, currentCustom, {
-          cachedLivePlan: null,
-          currentEmail: currentAccountKey
-        });
-        const compactModelConfigs = Array.isArray(remoteLive?.cascadeModelConfigs)
-          ? remoteLive.cascadeModelConfigs.map(sanitizeCascadeModelConfig).filter(Boolean)
-          : [];
-        return {
-          ...base,
-          cascadeModelConfigs: compactModelConfigs,
-          modelCapabilitiesById: remoteLive?.availableModelDetails || null,
-          planStatus: effectivePlanStatus,
-          rawPlanStatus: remoteLive,
-          customPlanSettings: currentCustom,
-          quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
-        };
-      }
-    } catch {}
+      const compactModelConfigs = Array.isArray(remoteLive?.cascadeModelConfigs)
+        ? remoteLive.cascadeModelConfigs.map(sanitizeCascadeModelConfig).filter(Boolean)
+        : [];
+      return {
+        ...base,
+        cascadeModelConfigs: compactModelConfigs,
+        modelCapabilitiesById: remoteLive?.availableModelDetails || null,
+        planStatus: effectivePlanStatus,
+        rawPlanStatus: remoteLive,
+        customPlanSettings: currentCustom,
+        remoteTokenSync: remoteSyncMeta,
+        quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
+      };
+    }
     const emptyRemotePlan = parseUserPlanStatus(null);
     return {
       ...base,
@@ -1203,6 +1542,7 @@ async function collectTokenHistoryAsync(options = {}) {
       planStatus: emptyRemotePlan,
       rawPlanStatus: emptyRemotePlan,
       customPlanSettings: null,
+      remoteTokenSync: remoteSyncMeta,
       quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
     };
   }
@@ -1493,7 +1833,7 @@ async function collectTokenHistoryAsync(options = {}) {
     ...Object.keys(mergedCli)
   ]);
 
-  const dailyMapAll = {};
+  const localDailyMapAll = {};
   for (const k of Array.from(allDateKeys).sort()) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
     registerDate(k);
@@ -1515,7 +1855,7 @@ async function collectTokenHistoryAsync(options = {}) {
     }
 
     const unRec = mergedLegacyUnallocated[k] || { total: 0, input: 0, output: 0, cache: 0, steps: 0 };
-    dailyMapAll[k] = {
+    localDailyMapAll[k] = {
       total: (dRec.total || 0) + (cRec.total || 0) + (unRec.total || 0),
       input: (dRec.input || 0) + (cRec.input || 0) + (unRec.input || 0),
       output: (dRec.output || 0) + (cRec.output || 0) + (unRec.output || 0),
@@ -1524,9 +1864,24 @@ async function collectTokenHistoryAsync(options = {}) {
     };
   }
 
-  // 7. 计算各项聚合统计指标
+  // 6.5 读取并合并 SSH 远端主机已同步的按天用量缓存（独立文件存储，不污染本机 v1/v2 归档与本机周期占比）
   const now = new Date();
   const todayKey = formatLocalDateKey(now);
+  const localEarliestDate = earliestDate || todayKey;
+  const localInstallId = readLocalInstallationId(agDir);
+  const remoteStore = loadRemoteTokenUsageStore(options.agDir ? agDir : undefined);
+  const remoteAgg = aggregateRemoteTokenUsage(remoteStore, {
+    localInstallationId: localInstallId,
+    todayKey,
+  });
+  const mergedSsh = remoteAgg.dailyMap;
+  if (remoteAgg.earliestDate) registerDate(remoteAgg.earliestDate);
+
+  const dailyMapAll = {};
+  addDailyMapInto(dailyMapAll, localDailyMapAll);
+  addDailyMapInto(dailyMapAll, mergedSsh);
+
+  // 7. 计算各项聚合统计指标
   const monthPrefix = todayKey.slice(0, 7);
   const yearPrefix = todayKey.slice(0, 4);
   if (!earliestDate) earliestDate = todayKey;
@@ -1557,11 +1912,12 @@ async function collectTokenHistoryAsync(options = {}) {
     }
   }
 
-  const totalConversations = Math.max(
+  const localTotalConversations = Math.max(
     legacyV1Archive.maxConversations || 0,
     transcriptJobs.length,
     desktopPbCount + cliPbCount
   );
+  const totalConversations = localTotalConversations + (remoteAgg.conversationsCount || 0);
 
   // 8. 自动识别套餐与用户自定义设置合并（实际读取优先于自定义优先于未知）
   const fetchedLivePlanStatus = await fetchUserStatusFromHost(options);
@@ -1675,6 +2031,12 @@ async function collectTokenHistoryAsync(options = {}) {
         dirExists: fs.existsSync(agCliDir),
         conversationsCount: cliPbCount,
         transcriptsCount: transcriptJobs.filter(j => j.source === 'cli').length
+      },
+      ssh: {
+        hostsCount: remoteAgg.hosts.length,
+        conversationsCount: remoteAgg.conversationsCount,
+        transcriptsCount: remoteAgg.transcriptsCount,
+        hosts: remoteAgg.hosts
       }
     },
     planStatus: effectivePlanStatus,
@@ -1703,8 +2065,10 @@ async function collectTokenHistoryAsync(options = {}) {
       all: dailyMapAll,
       desktop: mergedDesktop,
       cli: mergedCli,
+      ssh: mergedSsh,
       legacyUnallocated: mergedLegacyUnallocated
-    }
+    },
+    dailyMapByRemoteHost: remoteAgg.dailyMapByHost
   };
 
   // 检查是否已被后续强制并发采集超越：若已过时，放弃写盘与更新全局缓存
@@ -1712,9 +2076,16 @@ async function collectTokenHistoryAsync(options = {}) {
     return out;
   }
 
-  // 持久化保存到 v2 与 v1 归档（仅在数据变化或文件不存在时原子写入，减少高频磁盘 I/O）
+  // 持久化保存到 v2 与 v1 归档（严格仅落盘本机用量，防止 SSH 远端用量混入 legacyUnallocated 导致重复累加）
   try {
-    const archiveSig = `${agDir}|${earliestDate}|${totalConversations}|${grandTotalTokens}|${totalSteps}|${effectivePlanStatus?.tierKey || ''}|${effectivePlanStatus?.tierName || ''}|${effectivePlanStatus?.email || ''}`;
+    let localGrandTotal = 0;
+    let localSteps = 0;
+    for (const v of Object.values(localDailyMapAll)) {
+      if (!v) continue;
+      localGrandTotal += v.total || 0;
+      localSteps += v.steps || 0;
+    }
+    const archiveSig = `${agDir}|${localEarliestDate}|${localTotalConversations}|${localGrandTotal}|${localSteps}|${effectivePlanStatus?.tierKey || ''}|${effectivePlanStatus?.tierName || ''}|${effectivePlanStatus?.email || ''}`;
     const shouldWriteArchive = options.agDir || archiveSig !== collectTokenHistoryAsync._lastArchiveSig || !fs.existsSync(archivePathV2) || !fs.existsSync(archivePathV1);
     if (shouldWriteArchive) {
       collectTokenHistoryAsync._lastArchiveSig = archiveSig;
@@ -1726,20 +2097,25 @@ async function collectTokenHistoryAsync(options = {}) {
       }
       const v2Payload = {
         version: '2.0.0',
-        firstUseDate: earliestDate,
+        firstUseDate: localEarliestDate,
         updatedAt: out.updatedAt,
-        maxConversations: totalConversations,
+        maxConversations: localTotalConversations,
         planStatus: persistedPlanStatus,
-        dailyMapBySource: out.dailyMapBySource
+        dailyMapBySource: {
+          all: localDailyMapAll,
+          desktop: mergedDesktop,
+          cli: mergedCli,
+          legacyUnallocated: mergedLegacyUnallocated
+        }
       };
       safeWriteJsonSync(archivePathV2, v2Payload);
 
-      // 同时写回 v1 格式以保持向下完全兼容
+      // 同时写回 v1 格式以保持向下完全兼容（仅包含本机用量）
       const v1Payload = {
-        firstUseDate: earliestDate,
-        maxConversations: totalConversations,
+        firstUseDate: localEarliestDate,
+        maxConversations: localTotalConversations,
         updatedAt: out.updatedAt,
-        dailyMap: dailyMapAll
+        dailyMap: localDailyMapAll
       };
       safeWriteJsonSync(archivePathV1, v1Payload);
     }
@@ -1779,7 +2155,7 @@ function collectTokenHistory(options = {}) {
     planStatus: parseUserPlanStatus(null),
     summary: { grandTotalTokens: 0, todayTokens: 0, monthTokens: 0, yearTokens: 0, totalConversations: 0, activeDaysCount: 0 },
     dailyMap: {},
-    dailyMapBySource: { all: {}, desktop: {}, cli: {} }
+    dailyMapBySource: { all: {}, desktop: {}, cli: {}, ssh: {} }
   };
 }
 
@@ -1987,5 +2363,10 @@ module.exports = {
   savePluginSettings,
   saveQuotaCycleConfig,
   resetQuotaCycleManual,
-  calibrateQuotaCycleGroup
+  calibrateQuotaCycleGroup,
+  getRemoteTokenUsagePath,
+  loadRemoteTokenUsageStore,
+  saveRemoteTokenUsageStore,
+  upsertRemoteHostTokenUsage,
+  aggregateRemoteTokenUsage,
 };

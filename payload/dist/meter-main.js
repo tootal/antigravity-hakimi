@@ -34,6 +34,7 @@ const {
   getRemoteBackendForWindow,
   getRemoteSession,
   createRemoteSessionRequester,
+  syncRemoteHostTokenUsage,
   isRemoteAccountSwitchInFlight,
   readRemoteSwitchResult,
   prepareRemoteHostAccountSwitch,
@@ -355,33 +356,7 @@ function registerIpcOnce() {
     }
   });
 
-  ipcMain.handle('context-meter:token-history', async (event, force) => {
-    const url = isLocalMainFrameSender(event);
-    if (!url) throw new Error('仅允许本机主聊天窗口');
-    try {
-      const remote = getRemoteBackendForSender(event?.sender);
-      if (remote) {
-        const sessionInfo = getRemoteSession(remote.hostId);
-        if (sessionInfo && sessionInfo.csrfToken) {
-          try {
-            const requester = createRemoteSessionRequester(event.sender, sessionInfo, url.origin);
-            return {
-              ok: true,
-              data: await collectTokenHistoryAsync({
-                force: force === true,
-                remoteUserStatusOptions: {
-                  remoteHostId: remote.hostId,
-                  requestFn: requester.call,
-                },
-              }),
-            };
-          } catch {}
-        }
-      }
-      return { ok: true, data: await collectTokenHistoryAsync({ force: force === true }) };
-    }
-    catch (e) { return { ok: false, error: e.message }; }
-  });
+  ipcMain.handle('context-meter:token-history', (event, force) => handleTokenHistory(event, force));
 
   ipcMain.handle('context-meter:get-settings', async (event, options) => {
     const url = isLocalMainFrameSender(event);
@@ -1841,6 +1816,67 @@ async function handleFileCopy(event, payload = {}, deps = {}) {
   }
 }
 
+async function handleTokenHistory(event, force, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  const getSess = typeof deps.getRemoteSession === 'function'
+    ? deps.getRemoteSession
+    : getRemoteSession;
+  const createReq = typeof deps.createRemoteSessionRequester === 'function'
+    ? deps.createRemoteSessionRequester
+    : createRemoteSessionRequester;
+  const syncRemoteTokens = typeof deps.syncRemoteHostTokenUsage === 'function'
+    ? deps.syncRemoteHostTokenUsage
+    : syncRemoteHostTokenUsage;
+  const collectHistory = typeof deps.collectTokenHistoryAsync === 'function'
+    ? deps.collectTokenHistoryAsync
+    : collectTokenHistoryAsync;
+
+  try {
+    const remote = getRemote(event?.sender);
+    if (remote) {
+      const sessionInfo = getSess(remote.hostId);
+      if (sessionInfo && sessionInfo.csrfToken) {
+        try {
+          const requester = createReq(event.sender, sessionInfo, url.origin);
+          return {
+            ok: true,
+            data: await collectHistory({
+              ...(deps.collectorOptions || {}),
+              force: force === true,
+              remoteUserStatusOptions: {
+                remoteHostId: remote.hostId,
+                remoteLabel: remote.label || sessionInfo.label || remote.hostId,
+                requestFn: requester.call,
+              },
+              remoteTokenSyncFn: (opts) => syncRemoteTokens(remote.hostId, {
+                force: opts?.force === true,
+                sessionInfo,
+              }),
+            }),
+          };
+        } catch {}
+      }
+    }
+    return {
+      ok: true,
+      data: await collectHistory({
+        ...(deps.collectorOptions || {}),
+        force: force === true,
+      }),
+    };
+  } catch (e) {
+    return { ok: false, error: e.message };
+  }
+}
+
+exports.handleTokenHistory = handleTokenHistory;
 exports.handleModulesStatus = handleModulesStatus;
 exports.handleNetworkSettings = handleNetworkSettings;
 exports.handleSleepBlockerSettings = handleSleepBlockerSettings;

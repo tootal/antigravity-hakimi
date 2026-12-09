@@ -11,6 +11,7 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const {
   REGION_FUNC_CANDIDATES,
   sha256Buffer,
@@ -1530,6 +1531,16 @@ const remoteSessionRuntime = new Map();
 const pendingRemoteAccountSwaps = new Map();
 const remoteAccountSwitchInFlight = new Set();
 const remoteLastSwitchResults = new Map();
+const inFlightRemoteTokenSyncs = new Map();
+const remoteTokenSyncState = new Map();
+
+const REMOTE_TOKEN_SYNC_TTL_MS = 180000;
+const REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS = 15000;
+const REMOTE_TOKEN_FAILURE_BACKOFF_MS = 300000;
+const REMOTE_TOKEN_SYNC_TIMEOUT_MS = 20000;
+const REMOTE_TOKEN_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+const REMOTE_TOKEN_MAX_STDERR_BYTES = 16 * 1024;
+const REMOTE_TOKEN_JSON_SENTINEL = 'HAKIMI_REMOTE_TOKEN_JSON:';
 
 function purgeExpiredRemoteAccountSwaps(now = Date.now()) {
   for (const [id, item] of pendingRemoteAccountSwaps.entries()) {
@@ -1642,9 +1653,14 @@ function recordRemoteSession(entry, sshSession, manager = null) {
     const key = String(hostId);
     const origin = normalizeHttpsLoopbackOrigin(sshSession.url);
     const csrfToken = String(sshSession?.discovery?.csrfToken || '').trim();
+    const rawTarget = entry?.sshTarget || entry?.host || entry?.sshHost || entry?.target || entry?.label || '';
+    const sshTarget = typeof rawTarget === 'string' ? rawTarget.trim() : '';
+    const configFile = typeof entry?.configFile === 'string' && entry.configFile.trim() ? entry.configFile.trim() : null;
     const info = {
       hostId: key,
       label: String(entry?.label || hostId),
+      sshTarget,
+      configFile,
       origin,
       csrfToken,
       pid: Number(sshSession?.discovery?.pid || 0) || null,
@@ -1658,6 +1674,7 @@ function recordRemoteSession(entry, sshSession, manager = null) {
       manager: manager || prevRuntime?.manager || null,
       entry: entry || prevRuntime?.entry || null,
     });
+    remoteTokenSyncState.delete(key);
     return info;
   } catch {
     return null;
@@ -1669,6 +1686,8 @@ function forgetRemoteSession(hostId) {
   const key = String(hostId);
   remoteSessionRuntime.delete(key);
   remoteAccountSwitchInFlight.delete(key);
+  inFlightRemoteTokenSyncs.delete(key);
+  remoteTokenSyncState.delete(key);
   for (const [swapId, item] of pendingRemoteAccountSwaps.entries()) {
     if (item?.hostId === key) pendingRemoteAccountSwaps.delete(swapId);
   }
@@ -1994,6 +2013,549 @@ function createRemoteSessionRequester(sender, sessionInfo, expectedOrigin = null
   };
 }
 
+// ============================================================================
+// 4. Remote SSH Read-Only Transcript Daily Token Aggregator (Non-Interactive)
+// ============================================================================
+
+function getRemoteTokenUsagePythonSource() {
+  return `import json, os, re, socket, sys
+from datetime import datetime, timedelta
+
+SKIP_DIRS = {"steps", "scratch", "media", "artifacts", "node_modules", ".git", "__pycache__"}
+COMPANION_EXTS = ("-wal", "-shm", "-journal", ".tmp", ".lock", ".bak")
+ISO_RE = re.compile(r"^(\\d{4})-(\\d{2})-(\\d{2})[T ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})?$")
+SENTINEL = "${REMOTE_TOKEN_JSON_SENTINEL}"
+
+def parse_args(argv):
+    tz_offset_min = 0
+    home_override = None
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--tz-offset-min" and i + 1 < len(argv):
+            try:
+                v = int(argv[i + 1])
+                if -840 <= v <= 840:
+                    tz_offset_min = v
+            except Exception:
+                pass
+            i += 2
+        elif argv[i] == "--home" and i + 1 < len(argv):
+            home_override = argv[i + 1]
+            i += 2
+        else:
+            i += 1
+    return tz_offset_min, home_override
+
+def ts_to_client_date(ts, tz_offset_min):
+    try:
+        if not ts or ts <= 946684800:
+            return None
+        dt = datetime.utcfromtimestamp(ts) + timedelta(minutes=tz_offset_min)
+        return dt.strftime("%Y-%m-%d")
+    except Exception:
+        return None
+
+def iso_to_client_date(raw, tz_offset_min):
+    if not isinstance(raw, str):
+        return None
+    m = ISO_RE.match(raw.strip())
+    if not m:
+        return None
+    y, mo, d, h, mi, s, tz = m.groups()
+    try:
+        dt = datetime(int(y), int(mo), int(d), int(h), int(mi), int(s))
+        if tz:
+            if tz == "Z":
+                off = 0
+            else:
+                sign = 1 if tz[0] == "+" else -1
+                clean = tz[1:].replace(":", "")
+                off = sign * (int(clean[:2]) * 60 + int(clean[2:4]))
+            dt = dt - timedelta(minutes=off) + timedelta(minutes=tz_offset_min)
+        return dt.strftime("%Y-%m-%d")
+    except Exception:
+        return None
+
+def count_conversations(conv_dir, tz_offset_min):
+    count = 0
+    earliest = None
+    if not os.path.isdir(conv_dir):
+        return count, earliest
+    try:
+        names = os.listdir(conv_dir)
+    except OSError:
+        return count, earliest
+    for name in names:
+        low = name.lower()
+        if low.endswith(COMPANION_EXTS):
+            continue
+        if not (low.endswith(".pb") or low.endswith(".db")):
+            continue
+        p = os.path.join(conv_dir, name)
+        try:
+            st = os.stat(p)
+            if not os.path.isfile(p):
+                continue
+            count += 1
+            bt = getattr(st, "st_birthtime", 0) or 0
+            ts = min(bt, st.st_mtime) if bt > 946684800 else st.st_mtime
+            dk = ts_to_client_date(ts, tz_offset_min)
+            if dk and (earliest is None or dk < earliest):
+                earliest = dk
+        except OSError:
+            pass
+    return count, earliest
+
+def find_transcripts(brain_dir):
+    out = []
+    if not os.path.isdir(brain_dir):
+        return out
+    visited = set()
+    def walk(cur, depth):
+        if depth > 4:
+            return
+        try:
+            rp = os.path.realpath(cur)
+        except OSError:
+            return
+        if rp in visited:
+            return
+        visited.add(rp)
+        try:
+            entries = list(os.scandir(cur))
+        except OSError:
+            return
+        for e in entries:
+            if e.name in SKIP_DIRS:
+                continue
+            p = e.path
+            try:
+                is_dir = e.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                if depth == 0:
+                    std_p = os.path.join(p, ".system_generated", "logs", "transcript.jsonl")
+                    dir_p = os.path.join(p, "transcript.jsonl")
+                    matched = False
+                    if os.path.isfile(std_p):
+                        out.append(std_p)
+                        matched = True
+                    if os.path.isfile(dir_p):
+                        out.append(dir_p)
+                        matched = True
+                    if matched:
+                        continue
+                walk(p, depth + 1)
+            elif e.name == "transcript.jsonl":
+                try:
+                    if os.path.isfile(p):
+                        out.append(p)
+                except OSError:
+                    pass
+    walk(brain_dir, 0)
+    return out
+
+def to_nonneg_int(val):
+    if val is None or val == "":
+        return 0
+    try:
+        n = int(val)
+        return n if n > 0 else 0
+    except Exception:
+        try:
+            n = int(float(val))
+            return n if n > 0 else 0
+        except Exception:
+            return 0
+
+def scan_source(ag_dir, tz_offset_min):
+    dir_exists = os.path.isdir(ag_dir)
+    convs, earliest = count_conversations(os.path.join(ag_dir, "conversations"), tz_offset_min)
+    files = find_transcripts(os.path.join(ag_dir, "brain"))
+    daily = {}
+    seen = set()
+    for fp in files:
+        try:
+            with open(fp, "rb") as fh:
+                for idx, raw in enumerate(fh):
+                    if b"tokens" not in raw and b"usage" not in raw:
+                        continue
+                    try:
+                        ev = json.loads(raw.decode("utf-8", "replace"))
+                    except Exception:
+                        continue
+                    if not isinstance(ev, dict):
+                        continue
+                    dk = iso_to_client_date(ev.get("created_at"), tz_offset_min)
+                    if not dk:
+                        continue
+                    if earliest is None or dk < earliest:
+                        earliest = dk
+                    inp = outp = cap = 0
+                    cm = ev.get("chatModel")
+                    u = cm.get("usage") if isinstance(cm, dict) else None
+                    if ev.get("input_tokens") is not None or ev.get("output_tokens") is not None or ev.get("cache_read_tokens") is not None:
+                        inp = to_nonneg_int(ev.get("input_tokens"))
+                        outp = to_nonneg_int(ev.get("output_tokens"))
+                        cap = to_nonneg_int(ev.get("cache_read_tokens"))
+                    elif isinstance(u, dict):
+                        inp = to_nonneg_int(u.get("inputTokens"))
+                        outp = to_nonneg_int(u.get("outputTokens"))
+                        cap = to_nonneg_int(u.get("cacheReadTokens"))
+                    tot = inp + outp + cap
+                    if tot <= 0:
+                        continue
+                    step_idx = ev.get("step_index")
+                    if step_idx is None:
+                        step_idx = idx
+                    resp_id = u.get("responseId") if isinstance(u, dict) else None
+                    eid = ev.get("callId") or ev.get("responseId") or resp_id or ("%s#%s" % (fp, step_idx))
+                    if eid in seen:
+                        continue
+                    seen.add(eid)
+                    rec = daily.get(dk)
+                    if rec is None:
+                        rec = {"total": 0, "input": 0, "output": 0, "cache": 0, "steps": 0}
+                        daily[dk] = rec
+                    rec["total"] += tot
+                    rec["input"] += inp
+                    rec["output"] += outp
+                    rec["cache"] += cap
+                    rec["steps"] += 1
+        except OSError:
+            pass
+    return {
+        "dirExists": dir_exists,
+        "conversationsCount": convs,
+        "transcriptsCount": len(files),
+        "earliestDate": earliest,
+        "dailyMap": daily,
+    }
+
+def main():
+    tz_offset_min, home_override = parse_args(sys.argv[1:])
+    home = os.path.abspath(home_override) if home_override else os.path.expanduser("~")
+    ag_dir = os.path.join(home, ".gemini", "antigravity")
+    cli_dir = os.path.join(home, ".gemini", "antigravity-cli")
+    install_id = None
+    id_file = os.path.join(ag_dir, "installation_id")
+    if os.path.isfile(id_file):
+        try:
+            with open(id_file, "r", encoding="utf-8", errors="replace") as f:
+                val = f.read(128).strip()
+                if val:
+                    install_id = val
+        except OSError:
+            pass
+    try:
+        hostname = socket.gethostname() or None
+    except Exception:
+        hostname = None
+    payload = {
+        "ok": True,
+        "schemaVersion": "1.0.0",
+        "hostname": hostname,
+        "installationId": install_id,
+        "desktop": scan_source(ag_dir, tz_offset_min),
+        "cli": scan_source(cli_dir, tz_offset_min),
+    }
+    sys.stdout.write(SENTINEL + json.dumps(payload, separators=(",", ":")) + "\\n")
+
+if __name__ == "__main__":
+    main()
+`;
+}
+
+function buildRemoteTokenSyncSshArgs(sessionInfo, options = {}) {
+  const target = String(sessionInfo?.sshTarget || sessionInfo?.label || '').trim();
+  if (!target || target.startsWith('-') || /[\s\0\r\n]/.test(target)) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+  }
+  const rawConfigFile = typeof sessionInfo?.configFile === 'string' ? sessionInfo.configFile.trim() : '';
+  if (rawConfigFile && /[\0\r\n]/.test(rawConfigFile)) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 配置文件路径' };
+  }
+  const rawOffset = Number.isFinite(Number(options.tzOffsetMin))
+    ? Math.trunc(Number(options.tzOffsetMin))
+    : -new Date().getTimezoneOffset();
+  const tzOffsetMin = Math.max(-840, Math.min(840, rawOffset));
+
+  const args = [
+    '-T',
+    '-o', 'BatchMode=yes',
+    '-o', 'ConnectTimeout=8',
+    '-o', 'ServerAliveInterval=10',
+    '-o', 'ServerAliveCountMax=2',
+    '-o', 'ClearAllForwardings=yes',
+    '-o', 'ControlPersist=no',
+  ];
+  if (rawConfigFile) {
+    args.push('-F', rawConfigFile);
+  }
+  const remoteCmd = `sh -c 'if command -v python3 >/dev/null 2>&1; then exec python3 - --tz-offset-min ${tzOffsetMin}; elif [ -x /usr/bin/python3 ]; then exec /usr/bin/python3 - --tz-offset-min ${tzOffsetMin}; else exit 127; fi'`;
+  args.push('--', target, remoteCmd);
+  return { ok: true, target, configFile: rawConfigFile || null, tzOffsetMin, args };
+}
+
+function classifyRemoteTokenSyncError(exitCode, stderr, timedOut = false) {
+  const rawErr = String(stderr || '').trim();
+  if (timedOut) {
+    return { code: 'TIMEOUT', message: 'SSH 同步远端历史用量超时' };
+  }
+  if (exitCode === 127) {
+    return { code: 'PYTHON3_MISSING', message: '远端主机未安装 python3，无法聚合历史用量' };
+  }
+  if (/permission denied|publickey|password|authentication|passphrase|host key verification failed|batchmode/i.test(rawErr)) {
+    return { code: 'AUTH_REQUIRED', message: 'SSH 远端用量同步需免密密钥或已复用连接（BatchMode 认证失败）' };
+  }
+  const shortErr = rawErr.replace(/[\r\n]+/g, ' ').slice(0, 160);
+  return {
+    code: 'SSH_FAILED',
+    message: shortErr || `SSH 同步远端用量失败（退出码 ${exitCode ?? 'unknown'}）`,
+  };
+}
+
+function parseRemoteTokenUsageOutput(stdout) {
+  const text = String(stdout || '');
+  const lines = text.split(/\r?\n/);
+  let jsonLine = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    const idx = line.indexOf(REMOTE_TOKEN_JSON_SENTINEL);
+    if (idx >= 0) {
+      jsonLine = line.slice(idx + REMOTE_TOKEN_JSON_SENTINEL.length).trim();
+      break;
+    }
+  }
+  if (!jsonLine) {
+    return { ok: false, code: 'INVALID_PAYLOAD', error: '远端未返回有效的用量聚合数据' };
+  }
+  try {
+    const parsed = JSON.parse(jsonLine);
+    if (!parsed || typeof parsed !== 'object' || parsed.ok !== true) {
+      return { ok: false, code: 'INVALID_PAYLOAD', error: '远端用量聚合返回异常状态' };
+    }
+    return { ok: true, data: parsed };
+  } catch {
+    return { ok: false, code: 'INVALID_PAYLOAD', error: '解析远端用量聚合 JSON 失败' };
+  }
+}
+
+function getRemoteTokenSyncState(hostId) {
+  if (!hostId) return null;
+  const st = remoteTokenSyncState.get(String(hostId));
+  return st ? { ...st } : null;
+}
+
+function resetRemoteTokenSyncStateForTest() {
+  inFlightRemoteTokenSyncs.clear();
+  remoteTokenSyncState.clear();
+}
+
+async function syncRemoteHostTokenUsage(hostId, options = {}) {
+  const key = String(hostId || '').trim();
+  if (!key) {
+    return { ok: false, code: 'NO_HOST', error: '未指定 SSH 远端主机标识' };
+  }
+  const sessionInfo = options.sessionInfo || getRemoteSession(key);
+  if (!sessionInfo) {
+    return { ok: false, hostId: key, code: 'NO_SESSION', error: 'SSH 远端会话未就绪' };
+  }
+  const label = String(sessionInfo.label || key);
+  const now = typeof options.now === 'number' ? options.now : Date.now();
+  const force = options.force === true;
+  const prev = remoteTokenSyncState.get(key) || null;
+
+  if (!options.skipCooldown && prev) {
+    if (prev.lastErrorAt > prev.lastSuccessAt) {
+      const minErrorGap = force ? REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS : REMOTE_TOKEN_FAILURE_BACKOFF_MS;
+      if (now - prev.lastErrorAt < minErrorGap) {
+        return {
+          ok: false,
+          skipped: true,
+          hostId: key,
+          label,
+          code: prev.lastErrorCode || 'SSH_FAILED',
+          error: prev.lastError || 'SSH 同步远端用量暂不可用',
+        };
+      }
+    } else if (prev.lastSuccessAt > 0) {
+      const minSuccessGap = force ? REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS : REMOTE_TOKEN_SYNC_TTL_MS;
+      if (now - prev.lastSuccessAt < minSuccessGap) {
+        return {
+          ok: true,
+          skipped: true,
+          reason: 'fresh',
+          hostId: key,
+          label,
+          syncedAt: prev.syncedAt || null,
+        };
+      }
+    }
+  }
+
+  const existing = inFlightRemoteTokenSyncs.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const argRes = buildRemoteTokenSyncSshArgs(sessionInfo, options);
+  if (!argRes.ok) {
+    const failState = {
+      hostId: key,
+      label,
+      lastSuccessAt: prev?.lastSuccessAt || 0,
+      syncedAt: prev?.syncedAt || null,
+      lastErrorAt: now,
+      lastErrorCode: argRes.code,
+      lastError: argRes.error,
+    };
+    remoteTokenSyncState.set(key, failState);
+    return { ok: false, hostId: key, label, code: argRes.code, error: argRes.error };
+  }
+
+  const spawnImpl = typeof options.spawn === 'function' ? options.spawn : spawn;
+  const sshBin = typeof options.sshBin === 'string' && options.sshBin.trim() ? options.sshBin.trim() : 'ssh';
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : REMOTE_TOKEN_SYNC_TIMEOUT_MS;
+  const pySource = getRemoteTokenUsagePythonSource();
+
+  const childEnv = { ...(options.env || process.env) };
+  delete childEnv.SSH_ASKPASS;
+  childEnv.SSH_ASKPASS_REQUIRE = 'never';
+  childEnv.LC_ALL = 'C';
+
+  const runPromise = new Promise((resolve) => {
+    let settled = false;
+    let timedOut = false;
+    let stdoutBytes = 0;
+    let stderrBytes = 0;
+    const stdoutChunks = [];
+    const stderrChunks = [];
+    let timeoutTimer = null;
+    let killTimer = null;
+
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer);
+        timeoutTimer = null;
+      }
+      if (killTimer) {
+        clearTimeout(killTimer);
+        killTimer = null;
+      }
+      const doneAt = typeof options.now === 'number' ? options.now : Date.now();
+      if (result.ok) {
+        const syncedAt = new Date(doneAt).toISOString();
+        remoteTokenSyncState.set(key, {
+          hostId: key,
+          label,
+          lastSuccessAt: doneAt,
+          syncedAt,
+          lastErrorAt: 0,
+          lastErrorCode: null,
+          lastError: null,
+        });
+        resolve({ ...result, hostId: key, label, syncedAt });
+      } else {
+        remoteTokenSyncState.set(key, {
+          hostId: key,
+          label,
+          lastSuccessAt: prev?.lastSuccessAt || 0,
+          syncedAt: prev?.syncedAt || null,
+          lastErrorAt: doneAt,
+          lastErrorCode: result.code || 'SSH_FAILED',
+          lastError: result.error || 'SSH 同步远端用量失败',
+        });
+        resolve({ ...result, hostId: key, label });
+      }
+    };
+
+    let child;
+    try {
+      child = spawnImpl(sshBin, argRes.args, {
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: childEnv,
+      });
+    } catch (err) {
+      finish({ ok: false, code: 'SPAWN_FAILED', error: err?.message || String(err) });
+      return;
+    }
+
+    timeoutTimer = setTimeout(() => {
+      if (settled) return;
+      timedOut = true;
+      try { child.kill('SIGTERM'); } catch {}
+      killTimer = setTimeout(() => {
+        try { child.kill('SIGKILL'); } catch {}
+      }, 1500);
+      if (typeof killTimer.unref === 'function') killTimer.unref();
+    }, timeoutMs);
+    if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+
+    if (child.stdout) {
+      child.stdout.on('data', (chunk) => {
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+        if (stdoutBytes + buf.length > REMOTE_TOKEN_MAX_STDOUT_BYTES) {
+          try { child.kill('SIGTERM'); } catch {}
+          finish({ ok: false, code: 'OUTPUT_TOO_LARGE', error: '远端用量同步输出超出上限' });
+          return;
+        }
+        stdoutBytes += buf.length;
+        stdoutChunks.push(buf);
+      });
+    }
+
+    if (child.stderr) {
+      child.stderr.on('data', (chunk) => {
+        if (stderrBytes >= REMOTE_TOKEN_MAX_STDERR_BYTES) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+        const keep = buf.subarray(0, Math.max(0, REMOTE_TOKEN_MAX_STDERR_BYTES - stderrBytes));
+        stderrBytes += keep.length;
+        stderrChunks.push(keep);
+      });
+    }
+
+    child.on('error', (err) => {
+      finish({ ok: false, code: 'SPAWN_FAILED', error: err?.message || String(err) });
+    });
+
+    child.on('close', (code) => {
+      if (settled) return;
+      const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+      const stderr = Buffer.concat(stderrChunks).toString('utf8');
+      if (timedOut || code !== 0) {
+        const classified = classifyRemoteTokenSyncError(code, stderr, timedOut);
+        finish({ ok: false, code: classified.code, error: classified.message });
+        return;
+      }
+      const parsed = parseRemoteTokenUsageOutput(stdout);
+      if (!parsed.ok) {
+        finish({ ok: false, code: parsed.code, error: parsed.error });
+        return;
+      }
+      finish({ ok: true, data: parsed.data });
+    });
+
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      try {
+        child.stdin.end(pySource);
+      } catch {}
+    }
+  });
+
+  const tracked = runPromise.finally(() => {
+    if (inFlightRemoteTokenSyncs.get(key) === tracked) {
+      inFlightRemoteTokenSyncs.delete(key);
+    }
+  });
+  inFlightRemoteTokenSyncs.set(key, tracked);
+  return tracked;
+}
+
 module.exports = {
   TARGET_REGION_FUNC,
   parseElf64,
@@ -2003,6 +2565,16 @@ module.exports = {
   patchElfBuffer,
   patchElfBinaryFile,
   getRemotePythonPatcherSource,
+  getRemoteTokenUsagePythonSource,
+  buildRemoteTokenSyncSshArgs,
+  parseRemoteTokenUsageOutput,
+  classifyRemoteTokenSyncError,
+  syncRemoteHostTokenUsage,
+  getRemoteTokenSyncState,
+  resetRemoteTokenSyncStateForTest,
+  REMOTE_TOKEN_SYNC_TTL_MS,
+  REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS,
+  REMOTE_TOKEN_FAILURE_BACKOFF_MS,
   buildRemoteAccountSwapHookShell,
   buildRemoteBootstrapHookShell,
   decorateBootstrapScript,

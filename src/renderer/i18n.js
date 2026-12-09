@@ -394,10 +394,18 @@
 
     // Token 面板 & 颜色选择器 & 更新浮层
     'tokens.title': { 'zh-CN': '本机已记录用量', 'zh-TW': '本機已記錄用量', en: 'Local Recorded Usage' },
+    'tokens.titleWithSsh': { 'zh-CN': '已记录用量（含 SSH）', 'zh-TW': '已記錄用量（含 SSH）', en: 'Recorded Usage (incl. SSH)' },
     'tokens.sourceLabel': { 'zh-CN': '来源:', 'zh-TW': '來源:', en: 'Source:' },
     'tokens.src.all': { 'zh-CN': '全部', 'zh-TW': '全部', en: 'All' },
     'tokens.src.desktop': { 'zh-CN': '桌面端', 'zh-TW': '桌面端', en: 'Desktop' },
     'tokens.src.cli': { 'zh-CN': 'CLI', 'zh-TW': 'CLI', en: 'CLI' },
+    'tokens.src.ssh': { 'zh-CN': 'SSH', 'zh-TW': 'SSH', en: 'SSH' },
+    'tokens.ssh.syncedHost': { 'zh-CN': 'SSH: {host} · 已同步', 'zh-TW': 'SSH: {host} · 已同步', en: 'SSH: {host} · Synced' },
+    'tokens.ssh.syncedMulti': { 'zh-CN': 'SSH: {count} 台主机已同步', 'zh-TW': 'SSH: {count} 台主機已同步', en: 'SSH: {count} hosts synced' },
+    'tokens.ssh.authRequired': { 'zh-CN': 'SSH 用量同步需免密密钥或复用连接', 'zh-TW': 'SSH 用量同步需免密金鑰或復用連線', en: 'SSH usage sync requires key auth or ControlMaster' },
+    'tokens.ssh.pythonMissing': { 'zh-CN': '远端缺少 python3，暂无法同步 SSH 用量', 'zh-TW': '遠端缺少 python3，暫無法同步 SSH 用量', en: 'Remote python3 missing; SSH usage sync unavailable' },
+    'tokens.ssh.syncFailed': { 'zh-CN': 'SSH 远端用量同步失败', 'zh-TW': 'SSH 遠端用量同步失敗', en: 'SSH remote usage sync failed' },
+    'tokens.ssh.hostTip': { 'zh-CN': '{host}: {tokens} Tokens（{convs} 会话）', 'zh-TW': '{host}: {tokens} Tokens（{convs} 會話）', en: '{host}: {tokens} Tokens ({convs} sessions)' },
     'tokens.card.total': { 'zh-CN': '累计处理 Token', 'zh-TW': '累計處理 Token', en: 'Total Tokens' },
     'tokens.card.includeCache': { 'zh-CN': '含缓存读取', 'zh-TW': '含快取讀取', en: 'Incl. cache reads' },
     'tokens.card.today': { 'zh-CN': '今日使用', 'zh-TW': '今日使用', en: 'Today' },

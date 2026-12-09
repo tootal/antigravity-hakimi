@@ -512,6 +512,7 @@
     try { if (typeof applyTheme === 'function') applyTheme(); } catch {}
     try { renderVersionSyncBanner(); } catch {}
     try { renderSshRemoteContextBanners(); } catch {}
+    try { if (typeof renderSshTokenSyncMeta === 'function') renderSshTokenSyncMeta(ANTIGRAVITY_TOKEN_DATA?.rawPayload); } catch {}
     try { render(); } catch {}
     try { renderSpeedComparisonTab(); } catch {}
     try { renderCliUnlockState(currentCliUnlockStatus); } catch {}

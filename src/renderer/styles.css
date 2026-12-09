@@ -712,6 +712,11 @@
       background:var(--ag-unified-bg);color:var(--ag-text-primary);font-weight:600;
       box-shadow:0 1px 3px rgba(0,0,0,0.18);
     }
+    .ssh-token-sync-status{
+      display:inline-flex;align-items:center;gap:4px;max-width:340px;
+      font-size:10.5px;color:var(--ag-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    }
+    .ssh-token-sync-status.is-warn{color:var(--ag-ring-warn,#f59e0b)}
     .plan-summary-bar{
       display:flex;align-items:center;justify-content:space-between;gap:8px;
       background:var(--ag-bg-card);border:1px solid var(--ag-border-card);border-radius:8px;

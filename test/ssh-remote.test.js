@@ -1310,3 +1310,524 @@ test('decorateBootstrapScript supports macOS (Darwin) target: priority live desk
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('remote Python3 read-only transcript aggregator handles TZ conversion, dedup, skip dirs, symlink loops, and CLI source', (t) => {
+  const pyCheck = spawnSync('python3', ['--version'], { encoding: 'utf8' });
+  if (pyCheck.status !== 0) {
+    t.skip('python3 not available in test environment');
+    return;
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-remote-py-agg-'));
+  try {
+    const agDir = path.join(tmp, '.gemini', 'antigravity');
+    const cliDir = path.join(tmp, '.gemini', 'antigravity-cli');
+    fs.mkdirSync(path.join(agDir, 'conversations'), { recursive: true });
+    fs.mkdirSync(path.join(agDir, 'brain', 'conv-1', '.system_generated', 'logs'), { recursive: true });
+    fs.mkdirSync(path.join(agDir, 'brain', 'conv-2', 'steps'), { recursive: true });
+    fs.mkdirSync(path.join(cliDir, 'brain', 'cli-1'), { recursive: true });
+
+    fs.writeFileSync(path.join(agDir, 'installation_id'), 'remote-install-uuid-001\n', 'utf8');
+    fs.writeFileSync(path.join(agDir, 'conversations', 'conv-1.db'), 'db-data');
+    fs.writeFileSync(path.join(agDir, 'conversations', 'conv-1.db-wal'), 'wal-ignore');
+    fs.writeFileSync(path.join(agDir, 'conversations', 'conv-1.db-shm'), 'shm-ignore');
+
+    // Symlink cycle inside brain/ must not loop infinitely
+    fs.symlinkSync(path.join(agDir, 'brain'), path.join(agDir, 'brain', 'self-loop'));
+
+    // conv-1 transcript: UTC 2026-12-08T17:30:00Z -> 2026-12-09 under UTC+8 (+480 min)
+    const conv1Lines = [
+      JSON.stringify({ type: 'user', created_at: '2026-12-08T17:29:00Z', text: 'hello' }),
+      'not-valid-json{',
+      JSON.stringify({
+        callId: 'dup-call-1',
+        created_at: '2026-12-08T17:30:00Z',
+        input_tokens: 1000,
+        output_tokens: 200,
+        cache_read_tokens: 8800,
+      }),
+      // Duplicate callId must be ignored
+      JSON.stringify({
+        callId: 'dup-call-1',
+        created_at: '2026-12-08T17:30:05Z',
+        input_tokens: 1000,
+        output_tokens: 200,
+        cache_read_tokens: 8800,
+      }),
+      // Nested chatModel.usage format on 2026-12-07 UTC+8
+      JSON.stringify({
+        created_at: '2026-12-07T04:00:00Z',
+        step_index: 5,
+        chatModel: {
+          usage: {
+            responseId: 'resp-nested-1',
+            inputTokens: 500,
+            outputTokens: 100,
+            cacheReadTokens: 400,
+          },
+        },
+      }),
+    ].join('\n');
+    fs.writeFileSync(path.join(agDir, 'brain', 'conv-1', '.system_generated', 'logs', 'transcript.jsonl'), conv1Lines, 'utf8');
+
+    // File inside skipped `steps/` dir must be ignored
+    fs.writeFileSync(
+      path.join(agDir, 'brain', 'conv-2', 'steps', 'transcript.jsonl'),
+      JSON.stringify({ created_at: '2026-12-09T01:00:00Z', input_tokens: 999999, output_tokens: 1, cache_read_tokens: 0 }),
+      'utf8'
+    );
+
+    // Remote CLI transcript
+    fs.writeFileSync(
+      path.join(cliDir, 'brain', 'cli-1', 'transcript.jsonl'),
+      JSON.stringify({ created_at: '2026-12-08T18:00:00Z', input_tokens: 300, output_tokens: 50, cache_read_tokens: 150 }),
+      'utf8'
+    );
+
+    const run = spawnSync('python3', ['-', '--tz-offset-min', '480', '--home', tmp], {
+      input: sshMod.getRemoteTokenUsagePythonSource(),
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, `remote aggregator python failed: ${run.stderr}`);
+
+    // Parser must tolerate noisy banner lines before the sentinel
+    const parsed = sshMod.parseRemoteTokenUsageOutput(`Welcome banner\n${run.stdout}`);
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.data.installationId, 'remote-install-uuid-001');
+    assert.equal(parsed.data.desktop.conversationsCount, 1);
+    assert.equal(parsed.data.desktop.transcriptsCount, 1);
+    assert.deepEqual(parsed.data.desktop.dailyMap['2026-12-09'], {
+      total: 10000,
+      input: 1000,
+      output: 200,
+      cache: 8800,
+      steps: 1,
+    });
+    assert.deepEqual(parsed.data.desktop.dailyMap['2026-12-07'], {
+      total: 1000,
+      input: 500,
+      output: 100,
+      cache: 400,
+      steps: 1,
+    });
+    assert.equal(parsed.data.cli.transcriptsCount, 1);
+    assert.deepEqual(parsed.data.cli.dailyMap['2026-12-09'], {
+      total: 500,
+      input: 300,
+      output: 50,
+      cache: 150,
+      steps: 1,
+    });
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('buildRemoteTokenSyncSshArgs guards option injection and syncRemoteHostTokenUsage handles caching, coalescing, and errors', async () => {
+  const { EventEmitter } = require('events');
+  sshMod.resetRemoteTokenSyncStateForTest();
+
+  // 1. Option injection / whitespace targets rejected
+  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ sshTarget: '-oProxyCommand=id' }).ok, false);
+  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ sshTarget: 'bad host' }).ok, false);
+  assert.equal(sshMod.buildRemoteTokenSyncSshArgs({ sshTarget: '' }).ok, false);
+
+  const built = sshMod.buildRemoteTokenSyncSshArgs(
+    { sshTarget: 'devbox-sg', configFile: '/Users/dev/.ssh/config' },
+    { tzOffsetMin: 480 }
+  );
+  assert.equal(built.ok, true);
+  assert.ok(built.args.includes('BatchMode=yes'));
+  assert.ok(built.args.includes('ClearAllForwardings=yes'));
+  assert.ok(built.args.includes('ControlPersist=no'));
+  assert.equal(built.args[built.args.indexOf('-F') + 1], '/Users/dev/.ssh/config');
+  assert.equal(built.args[built.args.indexOf('--') + 1], 'devbox-sg');
+
+  // 2. Mocked spawn: env sanitization, concurrent coalescing, TTL, force refresh, auth backoff & reconnect reset
+  const hostId = 'ssh-sync-host-1';
+  const entry = { hostId, label: 'devbox-sg', configFile: '/Users/dev/.ssh/config' };
+  const sshSession = {
+    url: 'https://127.0.0.1:22499/',
+    discovery: { pid: 9991, lsVersion: '2.38.0', csrfToken: 'tok-sync' },
+  };
+  sshMod.recordRemoteSession(entry, sshSession);
+
+  let spawnCount = 0;
+  let lastSpawnOpts = null;
+  let nextMockBehavior = 'ok';
+  const mockSpawn = (_bin, _args, spawnOpts) => {
+    spawnCount++;
+    lastSpawnOpts = spawnOpts;
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.stdin = new EventEmitter();
+    child.stdin.end = () => {
+      setTimeout(() => {
+        if (nextMockBehavior === 'ok') {
+          const payload = {
+            ok: true,
+            schemaVersion: '1.0.0',
+            hostname: 'devbox-sg',
+            installationId: 'remote-inst-1',
+            desktop: { conversationsCount: 3, transcriptsCount: 3, dailyMap: { '2026-12-09': { total: 50000, input: 10000, output: 5000, cache: 35000, steps: 4 } } },
+            cli: { dirExists: false, conversationsCount: 0, transcriptsCount: 0, dailyMap: {} },
+          };
+          child.stdout.emit('data', Buffer.from(`HAKIMI_REMOTE_TOKEN_JSON:${JSON.stringify(payload)}\n`));
+          child.emit('close', 0);
+        } else if (nextMockBehavior === 'auth') {
+          child.stderr.emit('data', Buffer.from('Permission denied (publickey,keyboard-interactive).\n'));
+          child.emit('close', 255);
+        } else if (nextMockBehavior === 'py127') {
+          child.emit('close', 127);
+        }
+      }, 15);
+    };
+    child.kill = () => {};
+    return child;
+  };
+
+  try {
+    const baseNow = 1796800000000;
+    const [r1, r2] = await Promise.all([
+      sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow, env: { PATH: '/usr/bin', SSH_ASKPASS: '/bin/ask' } }),
+      sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow, env: { PATH: '/usr/bin', SSH_ASKPASS: '/bin/ask' } }),
+    ]);
+    assert.equal(spawnCount, 1, 'concurrent syncs for the same host must coalesce');
+    assert.equal(r1.ok, true);
+    assert.equal(r2.ok, true);
+    assert.equal(lastSpawnOpts.env.SSH_ASKPASS, undefined, 'SSH_ASKPASS must be stripped');
+    assert.equal(lastSpawnOpts.env.SSH_ASKPASS_REQUIRE, 'never');
+
+    // Within TTL -> skipped without spawning
+    const rFresh = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 5000 });
+    assert.equal(rFresh.ok, true);
+    assert.equal(rFresh.skipped, true);
+    assert.equal(spawnCount, 1);
+
+    // Forced after 20s -> triggers fresh sync
+    nextMockBehavior = 'py127';
+    const rPy = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 20000, force: true });
+    assert.equal(rPy.ok, false);
+    assert.equal(rPy.code, 'PYTHON3_MISSING');
+    assert.equal(spawnCount, 2);
+
+    // Auth failure applies failure backoff on non-forced retries
+    nextMockBehavior = 'auth';
+    const rAuth = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 40000, force: true });
+    assert.equal(rAuth.ok, false);
+    assert.equal(rAuth.code, 'AUTH_REQUIRED');
+    assert.equal(spawnCount, 3);
+
+    const rBackoff = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 100000, force: false });
+    assert.equal(rBackoff.ok, false);
+    assert.equal(rBackoff.skipped, true);
+    assert.equal(rBackoff.code, 'AUTH_REQUIRED');
+    assert.equal(spawnCount, 3, 'non-forced sync inside failure backoff must not re-spawn ssh');
+
+    // Reconnecting clears failure backoff immediately
+    sshMod.recordRemoteSession(entry, sshSession);
+    nextMockBehavior = 'ok';
+    const rAfterReconnect = await sshMod.syncRemoteHostTokenUsage(hostId, { spawn: mockSpawn, now: baseNow + 100001, force: false });
+    assert.equal(rAfterReconnect.ok, true);
+    assert.equal(spawnCount, 4);
+  } finally {
+    sshMod.forgetRemoteSession(hostId);
+    sshMod.resetRemoteTokenSyncStateForTest();
+  }
+});
+
+test('meter-collector persists remote SSH token usage without double-counting, deduplicates installationId, and isolates local quota cycles', async () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-ssh-tok-agg-'));
+  const agDir = path.join(tmp, 'ag');
+  const cliDir = path.join(tmp, 'cli');
+  const convDir = path.join(agDir, 'brain', 'local-conv-1', '.system_generated', 'logs');
+  fs.mkdirSync(convDir, { recursive: true });
+  fs.mkdirSync(cliDir, { recursive: true });
+
+  try {
+    fs.writeFileSync(path.join(agDir, 'installation_id'), 'local-mac-install-id', 'utf8');
+    const todayKey = collector.formatLocalDateKey(new Date());
+    const localIso = new Date().toISOString();
+    fs.writeFileSync(
+      path.join(convDir, 'transcript.jsonl'),
+      JSON.stringify({
+        callId: 'local-call-1',
+        created_at: localIso,
+        model: 'gemini-4-neon',
+        input_tokens: 1000,
+        output_tokens: 500,
+        cache_read_tokens: 500,
+      }) + '\n',
+      'utf8'
+    );
+
+    // 1. Upsert remote host A + alias A2 with same installationId (A2 newer -> dedup) + localhost same installationId (skipped)
+    const upA1 = collector.upsertRemoteHostTokenUsage({
+      hostId: 'host-a-old',
+      label: 'devbox-old-alias',
+      installationId: 'remote-devbox-id',
+      syncedAt: '2026-12-08T10:00:00.000Z',
+      desktop: { conversationsCount: 2, transcriptsCount: 2, dailyMap: { [todayKey]: { total: 5000, input: 1000, output: 1000, cache: 3000, steps: 2 } } },
+    }, agDir);
+    assert.equal(upA1.ok, true);
+
+    const upA2 = collector.upsertRemoteHostTokenUsage({
+      hostId: 'host-a-new',
+      label: 'devbox-sg',
+      hostname: 'devbox-sg.internal',
+      installationId: 'remote-devbox-id',
+      syncedAt: '2026-12-09T08:00:00.000Z',
+      desktop: { conversationsCount: 10, transcriptsCount: 10, earliestDate: '2026-11-20', dailyMap: { [todayKey]: { total: 100000, input: 20000, output: 10000, cache: 70000, steps: 20 } } },
+      cli: { conversationsCount: 0, transcriptsCount: 2, dailyMap: { [todayKey]: { total: 5000, input: 2000, output: 1000, cache: 2000, steps: 3 } } },
+    }, agDir);
+    assert.equal(upA2.ok, true);
+
+    const upSelf = collector.upsertRemoteHostTokenUsage({
+      hostId: 'host-self',
+      label: 'localhost',
+      installationId: 'local-mac-install-id',
+      syncedAt: '2026-12-09T08:05:00.000Z',
+      desktop: { conversationsCount: 99, transcriptsCount: 99, dailyMap: { [todayKey]: { total: 888888, input: 888888, output: 0, cache: 0, steps: 9 } } },
+    }, agDir);
+    assert.equal(upSelf.ok, true);
+
+    // 2. First collection merges local (2,000) + remote deduped (105,000) = 107,000
+    const h1 = await collector.collectTokenHistoryAsync({ agDir, agCliDir: cliDir, force: true, userStatus: null });
+    assert.equal(h1.summary.grandTotalTokens, 107000);
+    assert.equal(h1.summary.todayTokens, 107000);
+    assert.equal(h1.summary.totalConversations, 13); // 1 local + 12 remote (10 desktop + 2 cli)
+    assert.equal(h1.firstUseDate, '2026-11-20');
+    assert.equal(h1.dailyMapBySource.desktop[todayKey].total, 2000);
+    assert.equal(h1.dailyMapBySource.ssh[todayKey].total, 105000);
+    assert.deepEqual(h1.dailyMapBySource.legacyUnallocated, {});
+    assert.equal(h1.sources.ssh.hostsCount, 1, 'self-host must be skipped and same installationId aliases deduplicated');
+    assert.equal(h1.sources.ssh.hosts[0].label, 'devbox-sg');
+
+    // 3. Second collection must NOT double-count SSH via v1 archive legacyUnallocated
+    const v1Saved = JSON.parse(fs.readFileSync(path.join(agDir, 'token_usage_archive_v1.json'), 'utf8'));
+    assert.equal(v1Saved.dailyMap[todayKey].total, 2000, 'v1 archive must remain local-only');
+    assert.equal(v1Saved.maxConversations, 1, 'v1 maxConversations must remain local-only');
+
+    const h2 = await collector.collectTokenHistoryAsync({ agDir, agCliDir: cliDir, force: true, userStatus: null });
+    assert.equal(h2.summary.grandTotalTokens, 107000, 'repeated scan must never double-count remote SSH tokens');
+    assert.equal(h2.summary.totalConversations, 13, 'repeated scan must never double-count remote SSH conversations');
+    assert.deepEqual(h2.dailyMapBySource.legacyUnallocated, {});
+
+    // 4. Pricing ledger stays strictly local (zero remote calls written from remote_token_usage_v1.json)
+    const ledger = collector.loadPricingLedger(agDir);
+    assert.deepEqual(Object.keys(ledger.calls), ['local-call-1']);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('meter-main handleTokenHistory syncs remote SSH tokens and renderer switches SSH source tab cleanly', async () => {
+  const vm = require('vm');
+  const meterMain = require(path.join(ROOT, 'payload', 'dist', 'meter-main.js'));
+  const meterCore = require(path.join(ROOT, 'payload', 'dist', 'meter-core.js'));
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-ssh-main-ui-'));
+  const agDir = path.join(tmp, 'ag');
+  const cliDir = path.join(tmp, 'cli');
+  const localLogDir = path.join(agDir, 'brain', 'local-1', '.system_generated', 'logs');
+  fs.mkdirSync(localLogDir, { recursive: true });
+  fs.mkdirSync(cliDir, { recursive: true });
+
+  try {
+    const todayKey = collector.formatLocalDateKey(new Date());
+    fs.writeFileSync(
+      path.join(localLogDir, 'transcript.jsonl'),
+      JSON.stringify({
+        callId: 'local-main-1',
+        created_at: new Date().toISOString(),
+        input_tokens: 2000,
+        output_tokens: 1000,
+        cache_read_tokens: 7000,
+      }) + '\n',
+      'utf8'
+    );
+
+    const res = await meterMain.handleTokenHistory(
+      { sender: { id: 1 } },
+      true,
+      {
+        isLocalMainFrameSender: () => new URL('https://127.0.0.1:22401/'),
+        getRemoteBackendForSender: () => ({ kind: 'ssh', hostId: 'ssh-devbox', label: 'devbox-sg' }),
+        getRemoteSession: () => ({ hostId: 'ssh-devbox', label: 'devbox-sg', origin: 'https://127.0.0.1:22401', csrfToken: 'tok-ssh' }),
+        createRemoteSessionRequester: () => ({
+          call: async (method) => {
+            if (method === 'GetUserStatus') {
+              return { userStatus: { email: 'dev@example.com', userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' } } };
+            }
+            return {};
+          },
+        }),
+        syncRemoteHostTokenUsage: async () => ({
+          ok: true,
+          hostId: 'ssh-devbox',
+          label: 'devbox-sg',
+          syncedAt: new Date().toISOString(),
+          data: {
+            hostname: 'devbox-sg',
+            installationId: 'remote-uuid-sg',
+            desktop: {
+              conversationsCount: 15,
+              transcriptsCount: 15,
+              earliestDate: '2026-11-18',
+              dailyMap: { [todayKey]: { total: 500000, input: 100000, output: 50000, cache: 350000, steps: 25 } },
+            },
+            cli: { dirExists: false, conversationsCount: 0, transcriptsCount: 0, dailyMap: {} },
+          },
+        }),
+        collectorOptions: { agDir, agCliDir: cliDir },
+      }
+    );
+
+    assert.equal(res.ok, true);
+    assert.equal(res.data.summary.grandTotalTokens, 510000);
+    assert.equal(res.data.dailyMapBySource.desktop[todayKey].total, 10000);
+    assert.equal(res.data.dailyMapBySource.ssh[todayKey].total, 500000);
+    assert.equal(res.data.remoteTokenSync.ok, true);
+    assert.equal(res.data.sources.ssh.hostsCount, 1);
+
+    // normalizeTokenHistoryPayload isolates sources cleanly
+    const normSsh = meterCore.normalizeTokenHistoryPayload(res.data, { source: 'ssh', todayStr: todayKey });
+    assert.equal(normSsh.summary.grandTotalTokens, 500000);
+    assert.equal(normSsh.summary.totalConversations, 15);
+    const normEmptySsh = meterCore.normalizeTokenHistoryPayload(
+      { dailyMap: { [todayKey]: { total: 10000 } }, dailyMapBySource: { all: { [todayKey]: { total: 10000 } }, desktop: { [todayKey]: { total: 10000 } }, cli: {} } },
+      { source: 'ssh', todayStr: todayKey }
+    );
+    assert.equal(normEmptySsh.summary.grandTotalTokens, 0, 'missing ssh source map must not fall back to all');
+
+    // Renderer VM check: SSH tab visibility, title switch, status badge, and source tab filtering
+    const byId = new Map();
+    const makeNode = (tag, id = '') => {
+      const attrs = new Map();
+      const children = [];
+      const node = {
+        nodeType: 1,
+        tagName: String(tag || 'DIV').toUpperCase(),
+        id,
+        hidden: id === 'panel' || id === 'panel-tokens' || id === 'overflow-menu' || id === 'color-picker-popover' || id === 'src-tab-ssh' || id === 'ssh-token-sync-status',
+        disabled: false,
+        textContent: '',
+        title: '',
+        value: '',
+        className: '',
+        style: { setProperty(k, v) { this[k] = v; }, removeProperty(k) { delete this[k]; }, getPropertyValue(k) { return this[k] || ''; } },
+        children,
+        childNodes: children,
+        parentElement: null,
+        get isConnected() { return true; },
+        classList: {
+          add(c) { const s = new Set(String(node.className || '').split(/\s+/).filter(Boolean)); s.add(c); node.className = [...s].join(' '); },
+          remove(c) { node.className = String(node.className || '').split(/\s+/).filter((x) => x && x !== c).join(' '); },
+          toggle(c, f) { if (f) this.add(c); else this.remove(c); },
+          contains(c) { return String(node.className || '').split(/\s+/).includes(c); },
+        },
+        getAttribute(k) { return attrs.has(k) ? attrs.get(k) : null; },
+        setAttribute(k, v) { attrs.set(k, String(v)); },
+        removeAttribute(k) { attrs.delete(k); },
+        hasAttribute(k) { return attrs.has(k); },
+        addEventListener() {},
+        removeEventListener() {},
+        appendChild(ch) { ch.parentElement = node; children.push(ch); return ch; },
+        replaceChildren(...items) { children.length = 0; for (const it of items) if (it && typeof it === 'object') children.push(it); },
+        querySelector() { return null; },
+        querySelectorAll() { return []; },
+        closest() { return null; },
+        contains(target) { return target === node || children.includes(target); },
+        getBoundingClientRect() { return { left: 0, top: 0, right: 200, bottom: 40, width: 200, height: 40 }; },
+        remove() {},
+        attachShadow() {
+          let html = '';
+          return {
+            get innerHTML() { return html; },
+            set innerHTML(val) {
+              html = String(val || '');
+              for (const m of html.matchAll(/\bid="([^"]+)"/g)) {
+                if (!byId.has(m[1])) byId.set(m[1], makeNode('DIV', m[1]));
+              }
+            },
+            getElementById(k) { return byId.get(k) || null; },
+            querySelector() { return null; },
+            querySelectorAll() { return []; },
+          };
+        },
+      };
+      return node;
+    };
+
+    const body = makeNode('BODY', 'body');
+    const sandbox = {
+      location: { protocol: 'https:', hostname: '127.0.0.1', pathname: '/' },
+      document: {
+        hidden: false,
+        body,
+        documentElement: body,
+        head: makeNode('HEAD', 'head'),
+        createElement: (tag) => makeNode(tag),
+        createElementNS: (_ns, tag) => makeNode(tag),
+        getElementById: (id) => byId.get(id) || null,
+        querySelector: () => null,
+        querySelectorAll: () => [],
+        addEventListener() {},
+        removeEventListener() {},
+      },
+      navigator: { platform: 'MacIntel' },
+      localStorage: { getItem: () => null, setItem: () => {} },
+      innerWidth: 1280,
+      innerHeight: 800,
+      outerWidth: 1280,
+      addEventListener() {},
+      removeEventListener() {},
+      setInterval() { return 1; },
+      clearInterval() {},
+      setTimeout() { return 1; },
+      clearTimeout() {},
+      requestAnimationFrame() { return 1; },
+      cancelAnimationFrame() {},
+      AbortController,
+      Date, Math, Map, Set, Array, Object, String, Number, Boolean, RegExp, Promise, JSON, console,
+      contextMeterAPI: {
+        getSettings: async () => ({ ok: true, uiPreferences: {} }),
+        getTokenHistory: async () => res,
+      },
+    };
+    sandbox.window = sandbox;
+    sandbox.globalThis = sandbox;
+
+    const coreSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-core.js'), 'utf8');
+    const rendererSrc = fs.readFileSync(path.join(ROOT, 'payload', 'dist', 'meter-renderer.js'), 'utf8');
+    vm.runInNewContext(`${coreSrc}\n${rendererSrc}`, sandbox, { filename: 'ssh-token-ui-test.js' });
+    await new Promise((r) => setImmediate(r));
+
+    const api = sandbox.__AGContextMeter;
+    assert.equal(byId.get('src-tab-ssh').hidden, false, 'SSH source tab should appear when synced SSH hosts exist');
+    assert.equal(byId.get('panel-tokens-title').textContent, '已记录用量（含 SSH）');
+    assert.equal(byId.get('ssh-token-sync-status').hidden, false);
+    assert.match(byId.get('ssh-token-sync-text').textContent, /devbox-sg/);
+    assert.equal(byId.get('t-total-val').textContent, '510.0K');
+
+    api.switchTokenSourceForTest('ssh');
+    assert.equal(byId.get('t-total-val').textContent, '500.0K');
+    assert.match(byId.get('t-today-sub').textContent, /15/);
+
+    api.switchTokenSourceForTest('desktop');
+    assert.equal(byId.get('t-total-val').textContent, '10.0K');
+
+    // Warning state when SSH sync fails with AUTH_REQUIRED
+    api.setTokenHistoryForTest({
+      ...res.data,
+      remoteTokenSync: { ok: false, hostId: 'ssh-devbox', label: 'devbox-sg', code: 'AUTH_REQUIRED', error: 'BatchMode failed' },
+    });
+    assert.equal(byId.get('ssh-token-sync-status').hidden, false);
+    assert.equal(byId.get('ssh-token-sync-status').classList.contains('is-warn'), true);
+    assert.match(byId.get('ssh-token-sync-text').textContent, /免密/);
+
+    api.dispose();
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

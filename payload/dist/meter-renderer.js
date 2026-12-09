@@ -770,6 +770,11 @@
       background:var(--ag-unified-bg);color:var(--ag-text-primary);font-weight:600;
       box-shadow:0 1px 3px rgba(0,0,0,0.18);
     }
+    .ssh-token-sync-status{
+      display:inline-flex;align-items:center;gap:4px;max-width:340px;
+      font-size:10.5px;color:var(--ag-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    }
+    .ssh-token-sync-status.is-warn{color:var(--ag-ring-warn,#f59e0b)}
     .plan-summary-bar{
       display:flex;align-items:center;justify-content:space-between;gap:8px;
       background:var(--ag-bg-card);border:1px solid var(--ag-border-card);border-radius:8px;
@@ -2513,6 +2518,10 @@
           <button id="src-tab-all" class="switch-pill-btn active" type="button" data-i18n="tokens.src.all">全部</button>
           <button id="src-tab-desktop" class="switch-pill-btn" type="button" data-i18n="tokens.src.desktop">桌面端</button>
           <button id="src-tab-cli" class="switch-pill-btn" type="button" data-i18n="tokens.src.cli">CLI</button>
+          <button id="src-tab-ssh" class="switch-pill-btn" type="button" hidden data-i18n="tokens.src.ssh">SSH</button>
+        </div>
+        <div id="ssh-token-sync-status" class="ssh-token-sync-status" hidden>
+          <span id="ssh-token-sync-text"></span>
         </div>
       </div>
 
@@ -3264,10 +3273,18 @@
 
     // Token 面板 & 颜色选择器 & 更新浮层
     'tokens.title': { 'zh-CN': '本机已记录用量', 'zh-TW': '本機已記錄用量', en: 'Local Recorded Usage' },
+    'tokens.titleWithSsh': { 'zh-CN': '已记录用量（含 SSH）', 'zh-TW': '已記錄用量（含 SSH）', en: 'Recorded Usage (incl. SSH)' },
     'tokens.sourceLabel': { 'zh-CN': '来源:', 'zh-TW': '來源:', en: 'Source:' },
     'tokens.src.all': { 'zh-CN': '全部', 'zh-TW': '全部', en: 'All' },
     'tokens.src.desktop': { 'zh-CN': '桌面端', 'zh-TW': '桌面端', en: 'Desktop' },
     'tokens.src.cli': { 'zh-CN': 'CLI', 'zh-TW': 'CLI', en: 'CLI' },
+    'tokens.src.ssh': { 'zh-CN': 'SSH', 'zh-TW': 'SSH', en: 'SSH' },
+    'tokens.ssh.syncedHost': { 'zh-CN': 'SSH: {host} · 已同步', 'zh-TW': 'SSH: {host} · 已同步', en: 'SSH: {host} · Synced' },
+    'tokens.ssh.syncedMulti': { 'zh-CN': 'SSH: {count} 台主机已同步', 'zh-TW': 'SSH: {count} 台主機已同步', en: 'SSH: {count} hosts synced' },
+    'tokens.ssh.authRequired': { 'zh-CN': 'SSH 用量同步需免密密钥或复用连接', 'zh-TW': 'SSH 用量同步需免密金鑰或復用連線', en: 'SSH usage sync requires key auth or ControlMaster' },
+    'tokens.ssh.pythonMissing': { 'zh-CN': '远端缺少 python3，暂无法同步 SSH 用量', 'zh-TW': '遠端缺少 python3，暫無法同步 SSH 用量', en: 'Remote python3 missing; SSH usage sync unavailable' },
+    'tokens.ssh.syncFailed': { 'zh-CN': 'SSH 远端用量同步失败', 'zh-TW': 'SSH 遠端用量同步失敗', en: 'SSH remote usage sync failed' },
+    'tokens.ssh.hostTip': { 'zh-CN': '{host}: {tokens} Tokens（{convs} 会话）', 'zh-TW': '{host}: {tokens} Tokens（{convs} 會話）', en: '{host}: {tokens} Tokens ({convs} sessions)' },
     'tokens.card.total': { 'zh-CN': '累计处理 Token', 'zh-TW': '累計處理 Token', en: 'Total Tokens' },
     'tokens.card.includeCache': { 'zh-CN': '含缓存读取', 'zh-TW': '含快取讀取', en: 'Incl. cache reads' },
     'tokens.card.today': { 'zh-CN': '今日使用', 'zh-TW': '今日使用', en: 'Today' },
@@ -15883,27 +15900,35 @@
     }
   }
 
-  // 数据源切换（全部 / 桌面 / CLI）
+  // 数据源切换（全部 / 桌面 / CLI / SSH）
   let activeTokenSource = 'all';
-  function switchTokenSource(src) {
-    activeTokenSource = src;
-    try { localStorage?.setItem('ag_token_source_v1', src); } catch {}
+  function syncTokenSourcePills(src) {
     setPillActive(el('src-tab-all'), src === 'all');
     setPillActive(el('src-tab-desktop'), src === 'desktop');
     setPillActive(el('src-tab-cli'), src === 'cli');
+    setPillActive(el('src-tab-ssh'), src === 'ssh');
+  }
+  function switchTokenSource(src) {
+    const valid = src === 'desktop' || src === 'cli' || src === 'ssh' ? src : 'all';
+    activeTokenSource = valid;
+    try { localStorage?.setItem('ag_token_source_v1', valid); } catch {}
+    syncTokenSourcePills(valid);
 
     if (ANTIGRAVITY_TOKEN_DATA.rawPayload) {
       applyTokenHistoryPayload(ANTIGRAVITY_TOKEN_DATA.rawPayload);
     } else {
       const bySrc = ANTIGRAVITY_TOKEN_DATA.dailyMapBySource || {};
-      const srcMap = bySrc[src] || bySrc.all || ANTIGRAVITY_TOKEN_DATA.dailyMap;
-      ANTIGRAVITY_TOKEN_DATA.dailyMap = srcMap;
+      const srcMap = Object.prototype.hasOwnProperty.call(bySrc, valid)
+        ? bySrc[valid]
+        : (valid === 'all' ? (bySrc.all || ANTIGRAVITY_TOKEN_DATA.dailyMap) : {});
+      ANTIGRAVITY_TOKEN_DATA.dailyMap = srcMap || {};
       renderActiveHeatView(true);
     }
   }
   el('src-tab-all')?.addEventListener('click', () => switchTokenSource('all'));
   el('src-tab-desktop')?.addEventListener('click', () => switchTokenSource('desktop'));
   el('src-tab-cli')?.addEventListener('click', () => switchTokenSource('cli'));
+  el('src-tab-ssh')?.addEventListener('click', () => switchTokenSource('ssh'));
 
   el('badge').addEventListener('click', toggleContext);
   el('badge-speed')?.addEventListener('click', toggleContext);
@@ -17335,6 +17360,7 @@
     try { if (typeof applyTheme === 'function') applyTheme(); } catch {}
     try { renderVersionSyncBanner(); } catch {}
     try { renderSshRemoteContextBanners(); } catch {}
+    try { if (typeof renderSshTokenSyncMeta === 'function') renderSshTokenSyncMeta(ANTIGRAVITY_TOKEN_DATA?.rawPayload); } catch {}
     try { render(); } catch {}
     try { renderSpeedComparisonTab(); } catch {}
     try { renderCliUnlockState(currentCliUnlockStatus); } catch {}
@@ -19029,6 +19055,70 @@
     return { firstStr, firstDate, today, winStart, winEnd, totalDays, canPrev, canNext };
   }
 
+  function renderSshTokenSyncMeta(payload) {
+    const remoteMeta = getRemoteSshMeta();
+    const sshSrc = payload?.sources?.ssh && typeof payload.sources.ssh === 'object' ? payload.sources.ssh : null;
+    const sshHosts = Array.isArray(sshSrc?.hosts) ? sshSrc.hosts : [];
+    const sshDaily = payload?.dailyMapBySource?.ssh && typeof payload.dailyMapBySource.ssh === 'object'
+      ? payload.dailyMapBySource.ssh
+      : {};
+    const hasSshData = sshHosts.length > 0 || Object.keys(sshDaily).length > 0;
+    const sshTab = el('src-tab-ssh');
+    if (sshTab) {
+      sshTab.hidden = !(hasSshData || Boolean(remoteMeta));
+    }
+    if (!hasSshData && !remoteMeta && activeTokenSource === 'ssh') {
+      activeTokenSource = 'all';
+    }
+    syncTokenSourcePills(activeTokenSource);
+
+    const titleEl = el('panel-tokens-title');
+    if (titleEl) {
+      const titleKey = hasSshData ? 'tokens.titleWithSsh' : 'tokens.title';
+      titleEl.setAttribute('data-i18n', titleKey);
+      titleEl.textContent = t(titleKey);
+    }
+
+    const statusBox = el('ssh-token-sync-status');
+    const statusText = el('ssh-token-sync-text');
+    if (!statusBox || !statusText) return;
+
+    const syncInfo = payload?.remoteTokenSync && typeof payload.remoteTokenSync === 'object'
+      ? payload.remoteTokenSync
+      : null;
+
+    if (syncInfo && syncInfo.ok === false) {
+      let msgKey = 'tokens.ssh.syncFailed';
+      if (syncInfo.code === 'AUTH_REQUIRED') msgKey = 'tokens.ssh.authRequired';
+      else if (syncInfo.code === 'PYTHON3_MISSING') msgKey = 'tokens.ssh.pythonMissing';
+      statusText.textContent = t(msgKey);
+      statusBox.title = syncInfo.error || t(msgKey);
+      addClass(statusBox, 'is-warn');
+      statusBox.hidden = false;
+      return;
+    }
+
+    removeClass(statusBox, 'is-warn');
+    if (sshHosts.length > 0) {
+      statusText.textContent = sshHosts.length === 1
+        ? t('tokens.ssh.syncedHost', { host: sshHosts[0].label || sshHosts[0].hostId })
+        : t('tokens.ssh.syncedMulti', { count: sshHosts.length });
+      statusBox.title = sshHosts
+        .map((h) => t('tokens.ssh.hostTip', {
+          host: h.label || h.hostId,
+          tokens: fmtYi(h.totalTokens || 0),
+          convs: Number(h.conversationsCount) || 0,
+        }))
+        .join('\n');
+      statusBox.hidden = false;
+      return;
+    }
+
+    statusText.textContent = '';
+    statusBox.title = '';
+    statusBox.hidden = true;
+  }
+
   function applyTokenHistoryPayload(payload, opts = {}) {
     if (!payload || typeof payload !== 'object') return false;
     if (payload.loading) {
@@ -19083,6 +19173,7 @@
     }
 
     ANTIGRAVITY_TOKEN_DATA.rawPayload = payload;
+    renderSshTokenSyncMeta(payload);
 
     const core = typeof __AGContextMeterCore !== 'undefined' ? __AGContextMeterCore : null;
     const todayStr = formatLocalYmd(new Date());
@@ -20855,6 +20946,8 @@
     openColorPicker,
     closeColorPicker,
     applyTokenHistoryPayload,
+    switchTokenSourceForTest: (src) => switchTokenSource(src),
+    getActiveTokenSourceForTest: () => activeTokenSource,
     applyPickerHex,
     setTokenHistoryForTest: (payload, opts) => applyTokenHistoryPayload(payload, opts),
     getPlanDetailExpanded: () => planDetailExpanded,
