@@ -3278,7 +3278,7 @@
 
     // Token 面板 & 颜色选择器 & 更新浮层
     'tokens.title': { 'zh-CN': '本机已记录用量', 'zh-TW': '本機已記錄用量', en: 'Local Recorded Usage' },
-    'tokens.titleWithSsh': { 'zh-CN': '已记录用量（含 SSH）', 'zh-TW': '已記錄用量（含 SSH）', en: 'Recorded Usage (incl. SSH)' },
+    'tokens.titleWithSsh': { 'zh-CN': '已记录用量', 'zh-TW': '已記錄用量', en: 'Recorded Usage' },
     'tokens.sourceLabel': { 'zh-CN': '来源:', 'zh-TW': '來源:', en: 'Source:' },
     'tokens.src.all': { 'zh-CN': '全部', 'zh-TW': '全部', en: 'All' },
     'tokens.src.desktop': { 'zh-CN': '桌面端', 'zh-TW': '桌面端', en: 'Desktop' },

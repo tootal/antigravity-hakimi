@@ -1966,7 +1966,7 @@ test('meter-main handleTokenHistory syncs remote SSH tokens and renderer switche
 
     const api = sandbox.__AGContextMeter;
     assert.equal(byId.get('src-tab-ssh').hidden, false, 'SSH source tab should appear when synced SSH hosts exist');
-    assert.equal(byId.get('panel-tokens-title').textContent, '已记录用量（含 SSH）');
+    assert.equal(byId.get('panel-tokens-title').textContent, '已记录用量');
     assert.equal(byId.get('ssh-token-sync-status').hidden, false);
     assert.match(byId.get('ssh-token-sync-text').textContent, /devbox-sg/);
     assert.equal(byId.get('t-total-val').textContent, '510.0K');
@@ -1988,7 +1988,7 @@ test('meter-main handleTokenHistory syncs remote SSH tokens and renderer switche
     await api.setPanelLanguage('en', { persist: false });
     assert.equal(byId.get('ssh-token-sync-status').hidden, false, 'language switch must not hide #ssh-token-sync-status');
     assert.match(byId.get('ssh-token-sync-text').textContent, /Synced/);
-    assert.equal(byId.get('panel-tokens-title').textContent, 'Recorded Usage (incl. SSH)');
+    assert.equal(byId.get('panel-tokens-title').textContent, 'Recorded Usage');
     await api.setPanelLanguage('zh-CN', { persist: false });
     assert.equal(byId.get('ssh-token-sync-status').hidden, false);
 
