@@ -188,7 +188,7 @@ function injectRegionProxy(workDir, ports) {
 
 /**
  * 注入更新守卫 + 更新接管：
- *  - guard：把官方 autoDownload / autoInstallOnAppQuit 改成 false（不做后台自动更新）；
+ *  - guard：把官方 autoInstallOnAppQuit 改成 false（退出时不自动安装），保留自动下载；
  *  - takeover：包一层 quitAndInstall，用户主动点「重启以更新」时改走
  *    「安装 → 重打补丁 → 拉起新版」的 runner，而不是让 NSIS 直接冲掉 asar。
  */
@@ -218,8 +218,7 @@ function injectUpdater(workDir) {
     fs.writeFileSync(file, text, 'utf8');
   }
 
-  // 顶栏「发现可用更新」按钮走的是 updater:apply，官方实现只广播假的 Ready，
-  // 在 autoDownload=false 下点了不会有任何反应。这里改成按需触发下载。
+  // 兜底：官方 updater:apply 只广播假的 Ready，这里改成 ensureDownload（复用缓存/补触发下载）。
   let applyChanged = false;
   const ipcFile = path.join(workDir, 'dist', 'ipcHandlers.js');
   if (fs.existsSync(ipcFile)) {
@@ -227,7 +226,7 @@ function injectUpdater(workDir) {
     const apply = updaterApply.injectUpdaterApply(ipcText);
     if (apply.changed) {
       if (!installer.validateSyntax(apply.text, 'dist/ipcHandlers.js')) {
-        throw new Error('注入按需下载后的 dist/ipcHandlers.js 语法校验失败');
+        throw new Error('注入下载兜底后的 dist/ipcHandlers.js 语法校验失败');
       }
       fs.writeFileSync(ipcFile, apply.text, 'utf8');
       applyChanged = true;

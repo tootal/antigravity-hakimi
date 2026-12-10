@@ -39,8 +39,8 @@ node windows/build-standalone-win.js             # 构建独立副本（官方�
 | `dist/preload.js` 注入 | ✅ | Context Meter API + Markdown 修复 + `zh-CN` 词表与 `i18n-runtime.js` |
 | payload 模块拷贝 | ✅ | `meter-main` 等 23 个文件；macOS 专属模块一并拷入，但它们都是惰性 `require`，不会被调用 |
 | Remote SSH 注入 | ❌ | Windows 端不用这条通道 |
-| `dist/updater.js` 更新接管 | ✅（方式不同） | Windows 是 `electron-updater` + NSIS：关自动更新 + 按需下载 + 接管 `quitAndInstall`，点「重启以更新」也不会掉补丁；不包装 Squirrel |
-| `dist/ipcHandlers.js` 按需下载 | ✅ | 把 `updater:apply` 改写成真正触发 `downloadUpdate()`，否则守卫下「发现可用更新」点不动 |
+| `dist/updater.js` 更新接管 | ✅（方式不同） | Windows 是 `electron-updater` + NSIS：保留自动下载、关闭退出自动安装 + 接管 `quitAndInstall`，点「重启以更新」也不会掉补丁；不包装 Squirrel |
+| `dist/ipcHandlers.js` 下载兜底 | ✅ | 把 `updater:apply` 改写成 `ensureDownload()`：复用已落地缓存 / 上下文缺失时补检查再下载 |
 | `dist/main.js` 网络代理入口 | ✅ | 在 `"use strict"` 之后注入 `initializeNetwork()`，让语言服务子进程继承代理环境变量 |
 | 图标替换 | ❌ | `.icns` / `sips` / `codesign` 属 macOS |
 
@@ -59,9 +59,9 @@ Windows 的官方更新链路与 macOS 完全不同：`dist/updater.js` 用 `ele
 
 接管分两层。
 
-### 第一层：守卫（不做后台自动更新）
+### 第一层：守卫（关闭退出自动安装）
 
-把 `dist/updater.js` 里官方自己的两处赋值改写掉：
+把 `dist/updater.js` 里官方自己的 `autoInstallOnAppQuit` 赋值改写掉；`autoDownload` 保持官方 `true`：
 
 ```js
 // 官方原文
@@ -69,32 +69,27 @@ autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = app.isPackaged && process.platform !== 'win32';
 
 // 打补丁后
-autoUpdater.autoDownload = false;            /* hakimi-updater-guard */
+autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
 ```
 
 > 必须是**改写赋值本身**，而不是在 `require("electron-updater")` 之后抢先设置一遍。
-> 官方 `initAutoUpdater()` 里会显式写回 `autoDownload = true`，抢跑写法会被无声覆盖 —— 2.36.0 上实测过，日志里照样出现 `Downloading update`。
+> 官方 `initAutoUpdater()` 里会显式写回赋值，抢跑写法会被无声覆盖 —— 2.36.0 上实测过。
 
-效果：版本检查照常（启动日志仍是 `Checking for update` → `Up to date (2.36.0)`），但不会自动下载，也不会在退出时静默安装。
+效果：版本检查照常，发现新版本后自动下载更新包；但**退出应用时不会静默装上**，必须由用户显式点「重启以更新」，走第三层的接管重打。
 
-### 第二层：按需下载（点「发现可用更新」才开始下）
+### 第二层：下载兜底（`updater:apply` 不再广播假 Ready）
 
-关掉 `autoDownload` 会带来一个副作用：官方状态机本来靠它自动串联「发现新版本 → 下载 → 可重启」。守卫一关，顶栏虽然照样出现「发现可用更新 →」，但点下去**什么都不会发生**，日志里一行都不加，状态永远停在 `available for download`。
+历史上守卫曾把 `autoDownload` 也压成 `false`（按需下载），随后暴露过一个前端缺陷：2.38.0 的渲染 bundle 里，顶栏更新按钮的动作分流只处理 `checking for updates / downloaded / ready`，**漏了 `available for download`** 这一支；`autoDownload=false` 让状态长期停在这个被漏掉的状态，按钮可点但点击落空，日志一行都不加。bundle 编译进 `language_server.exe`，asar 范围内改不了，所以现在恢复 `autoDownload=true`，让状态机走回官方已验证的 `available → downloading → downloaded/ready` 链路。
 
-两个原因叠在一起：
+`updater:apply` handler 仍做兜底（`windows/updater-apply.js`）：官方原实现只 `broadcastState({ type: UpdateState.Ready })` —— 一个**没有 `version` 字段**的假 Ready，前端 schema 校验不通过直接丢弃。改写成先向 `globalThis.__hakimiUpdaterBridge.ensureDownload()` 要下载，只有返回 `'ready'`（早就下好了）才照旧广播 Ready；下载中的进度靠官方 `download-progress` 刷，下载完靠官方 `update-downloaded` 广播带 `version` 的 `Ready`。桥接由 `updater-takeover.js` 挂上，同时给 `quitAndInstall` 加一道前置：手上没有安装包时只触发下载、**绝不退出应用**。
 
-- `dist/updater.js` 的 `update-available` 只广播 `AvailableForDownload`，真正开始下载是 `autoDownload` 触发的；`applyHostUpdate()` 对 `AvailableForDownload` / `Downloading` 直接 `return true`（注释写「已在下载」），这个假设在守卫下完全落空；
-- `dist/ipcHandlers.js` 的 `localOnly('updater:apply', ...)` 只 `broadcastState({ type: UpdateState.Ready })` —— 一个**没有 `version` 字段**的假 Ready，前端 schema 校验不通过直接丢弃，所以点击静默失败。
-
-改法（`windows/updater-apply.js`）：把 `updater:apply` 的 handler 改写成先向 `globalThis.__hakimiUpdaterBridge.ensureDownload()` 要下载，只有返回 `'ready'`（早就下好了）才照旧广播 Ready；下载中的进度靠官方 `download-progress` 刷，下载完靠官方 `update-downloaded` 广播带 `version` 的 `Ready`。桥接由 `updater-takeover.js` 挂上，同时给 `quitAndInstall` 加一道前置：手上没有安装包时只触发下载、**绝不退出应用**。
-
-`ensureDownload()` 还必须守住两个前置，否则点下去会直接弹「更新下载失败」：
+`ensureDownload()` 还守住两个前置：
 
 - `downloadUpdate()` 依赖 `checkForUpdates()` 建立的 `updateInfoAndProvider`。刚启动就点按钮时它还是空的，直接抛 `Please check update first`。所以上下文为空时先补一次检查，并对这个错误再做一次「补检查 + 重试」。
 - 已下载过的包要复用 `pending` 缓存：sha512 命中时 `downloadUpdate()` 约 0.5 秒返回，不会重复拉 165MB，顶栏随即变成「重启以更新」。
 
-语义上对齐 macOS 的 `hakimi-updater.js`：后台绝不自动下载，全部由用户显式触发；下完顶栏变成「重启以更新 →」，再点才走第三层的接管重打。
+下完顶栏变成「重启以更新 →」，再点才走第三层的接管重打。
 
 ### 第三层：接管（用户主动点更新也不丢）
 
@@ -128,9 +123,9 @@ autoUpdater.autoInstallOnAppQuit = false;    /* hakimi-updater-guard */
 
 日志：`%LOCALAPPDATA%\AntigravityContextMeter\logs\update-runner.log`（runner 流程）、`update-spawn.log`（拉起 runner 的 spawn / ack 结果）。
 
-`--no-updater-guard` 可以同时关掉守卫、按需下载与接管（不推荐，除非你打算手动管版本）。
+`--no-updater-guard` 可以同时关掉守卫、下载兜底与接管（不推荐，除非你打算手动管版本）。
 
-守卫、按需下载与接管都是幂等的（行内标记识别），重复打补丁不会叠加；官方哪天改了这些写法，注入会直接报错而不是静默放过。
+守卫、下载兜底与接管都是幂等的（行内标记识别），重复打补丁不会叠加；官方哪天改了这些写法，注入会直接报错而不是静默放过。
 
 ## 网络代理（配置页自定义 HTTP 代理）
 
@@ -199,7 +194,7 @@ node windows/build-standalone-win.js --rollback   # 只删带 marker 的副本�
 网络代理  : 已启用
 更新守卫  : 已启用
 更新接管  : 已启用
-按需下载  : 已启用
+下载兜底  : 已启用
 自恢复    : 已启用
 备份      : ...\resources\app.asar.bak
 app.asar  : 8.96 MB

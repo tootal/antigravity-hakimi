@@ -426,7 +426,7 @@ function formatResult(mode, result) {
       `网络代理  : ${on(mods.network)}`,
       `更新守卫  : ${on(mods.updaterGuard)}`,
       `更新接管  : ${on(mods.updaterTakeover)}`,
-      `按需下载  : ${on(mods.updaterApply)}`,
+      `下载兜底  : ${on(mods.updaterApply)}`,
       `自恢复    : ${on(result.repatchDeployed)}`,
       result.legacyInjection ? '遗留注入  : 检测到旧版 dist/patchProxy.js，建议重跑一次补丁清理' : null,
       `备份      : ${result.backupPath || '无'}`,
@@ -446,9 +446,9 @@ function formatResult(mode, result) {
   if (result.modules?.meter) lines.push('[✓] 用量统计：Context Meter 已注入（dist/meter-main.js 等 20+ 模块）');
   if (result.modules?.chinese) lines.push('[✓] 界面汉化：简体中文词表已注入 preload');
   if (result.modules?.network) lines.push('[✓] 网络代理：配置页的自定义 HTTP 代理会在入口最早生效（供语言服务继承）');
-  if (result.modules?.updaterGuard) lines.push('[✓] 更新守卫：保留版本检查，关闭后台自动下载/退出自动安装');
+  if (result.modules?.updaterGuard) lines.push('[✓] 更新守卫：保留版本检查与自动下载，仅关闭退出时自动安装（安装仍需手动点「重启以更新」）');
   if (result.modules?.updaterTakeover) lines.push('[✓] 更新接管：点「重启以更新」时自动「安装 → 重打补丁 → 拉起新版」，不会再掉补丁');
-  if (result.modules?.updaterApply) lines.push('[✓] 按需下载：点「发现可用更新」才开始下载，下载完自动变成「重启以更新」');
+  if (result.modules?.updaterApply) lines.push('[✓] 下载兜底：已下载时复用缓存直接就绪，未下载时补触发下载，下载完自动变成「重启以更新」');
   if (result.repatch && result.repatch.ok) {
     lines.push(`[✓] 自恢复已部署: ${result.repatch.baseDir}`);
   } else if (result.repatch && result.repatch.error) {

@@ -65,9 +65,8 @@ try {
                 }
             };
 
-            // 按需下载：guard 关掉了 autoDownload，所以「发现可用更新」之后
-            // 必须由用户点击显式触发 downloadUpdate()，否则状态永远停在
-            // AvailableForDownload，顶栏按钮点了也不会有任何反应。
+            // 下载兜底：正常情况下官方 autoDownload=true 会自动下载；这里的
+            // ensureDownload 用于重复触发复用缓存、上下文缺失时补检查再下载。
             let _hakimiDownloadPromise = null;
 
             // electron-updater 的 downloadUpdate() 依赖 checkForUpdates() 建立的

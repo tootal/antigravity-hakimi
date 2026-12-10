@@ -225,18 +225,18 @@ function initAutoUpdater(isHeadless, settingsService) {
 }
 `;
 
-test('更新守卫改写官方赋值本身（而不是抢先覆盖，避免 initAutoUpdater 后再设回 true）', () => {
+test('更新守卫只关闭退出自动安装，保留官方自动下载（而不是抢先覆盖）', () => {
   const first = updaterGuard.injectUpdaterGuard(UPDATER_SAMPLE);
   assert.equal(first.changed, true);
   assert.equal(updaterGuard.isUpdaterGuarded(first.text), true);
-  assert.match(first.text, /autoDownload = false/);
   assert.match(first.text, /autoInstallOnAppQuit = false;/);
-  // 不得残留任何 `autoDownload = true`
-  assert.doesNotMatch(first.text, /autoDownload\s*=\s*true/);
+  // autoDownload 保持官方 true：发现更新后自动进入下载中，走官方前端链路
+  assert.match(first.text, /autoDownload = true;/);
+  assert.doesNotMatch(first.text, /autoDownload\s*=\s*false/);
 
   const state = updaterGuard.readGuardState(first.text);
   assert.equal(state.marked, true);
-  assert.equal(state.autoDownloadOff, true);
+  assert.equal(state.autoDownloadOff, false);
   assert.equal(state.autoInstallOnAppQuitOff, true);
 
   // 幂等
@@ -246,7 +246,7 @@ test('更新守卫改写官方赋值本身（而不是抢先覆盖，避免 init
 test('更新守卫在官方写法变化时明确报错，而不是静默放过', () => {
   assert.throws(
     () => updaterGuard.injectUpdaterGuard('const x = 1;\n'),
-    /未找到 `autoUpdater\.autoDownload = true` 赋值/
+    /未找到 `autoUpdater\.autoInstallOnAppQuit/
   );
   assert.throws(
     () =>
@@ -258,7 +258,7 @@ test('更新守卫在官方写法变化时明确报错，而不是静默放过',
 });
 
 test('isUpdaterGuarded 不会被「有标记但没改赋值」骗过', () => {
-  const fake = `electron_updater_1.autoUpdater.autoDownload = true; ${updaterGuard.MARK}\n`;
+  const fake = `electron_updater_1.autoUpdater.autoInstallOnAppQuit = true; ${updaterGuard.MARK}\n`;
   assert.equal(fake.includes(updaterGuard.MARK), true);
   assert.equal(updaterGuard.isUpdaterGuarded(fake), false);
 });
@@ -356,7 +356,7 @@ test('更新接管不碰请求层（遵守仓库红线）', () => {
 
 const updaterApply = require(path.join(ROOT, 'windows', 'updater-apply.js'));
 
-test('按需下载：把 updater:apply 改成触发 ensureDownload，幂等', () => {
+test('下载兜底：把 updater:apply 改成触发 ensureDownload，幂等', () => {
   const sample = `'use strict';\nconst boot = 1;\n    ${updaterApply.ORIGINAL}\nconst tail = 2;\n`;
   const first = updaterApply.injectUpdaterApply(sample);
   assert.equal(first.changed, true);
@@ -368,14 +368,14 @@ test('按需下载：把 updater:apply 改成触发 ensureDownload，幂等', ()
   assert.equal(updaterApply.injectUpdaterApply(first.text).changed, false);
 });
 
-test('按需下载：原锚点不存在时明确报错，而不是静默放过', () => {
+test('下载兜底：原锚点不存在时明确报错，而不是静默放过', () => {
   assert.throws(
     () => updaterApply.injectUpdaterApply("localOnly('updater:apply', async () => {});"),
     /updater:apply 锚点必须唯一命中/
   );
 });
 
-test('按需下载没有绕过下载动作（不伪造 installerPath）', () => {
+test('下载兜底没有绕过下载动作（不伪造 installerPath）', () => {
   const text = fs.readFileSync(path.join(ROOT, 'windows', 'updater-apply.js'), 'utf8');
   assert.doesNotMatch(text, /installerPath\s*=/);
   assert.doesNotMatch(text, /downloadedUpdateHelper\s*=/);
