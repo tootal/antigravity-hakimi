@@ -201,6 +201,32 @@ test('打包器在源 asar 缺少 dist/utils.js 时给出明确报错（防止�
   fs.rmSync(resourcesPath, { recursive: true, force: true });
 });
 
+test('重打包保留源 asar 根目录 unpacked 文件标记（2.39.0 icon.ico 回归）', () => {
+  const resourcesPath = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-win-unpacked-'));
+  const srcDir = path.join(resourcesPath, 'src');
+  fs.mkdirSync(path.join(srcDir, 'dist'), { recursive: true });
+  fs.writeFileSync(path.join(srcDir, 'dist', 'lsDefaults.js'), LS_DEFAULTS_SAMPLE, 'utf8');
+  fs.writeFileSync(path.join(srcDir, 'dist', 'main.js'), '"use strict";\nconst boot = 1;\n', 'utf8');
+  fs.writeFileSync(path.join(srcDir, 'package.json'), '{"name":"antigravity"}\n', 'utf8');
+  const iconBuf = Buffer.from('fake-icon-binary'.repeat(120));
+  fs.writeFileSync(path.join(srcDir, 'icon.ico'), iconBuf);
+
+  const srcAsar = path.join(resourcesPath, 'app.asar');
+  asarEngine.builtinAsar.createPackageWithOptions(srcDir, srcAsar, {
+    unpack: (rel) => rel === 'icon.ico',
+  });
+  assert.equal(asarEngine.readAsarHeader(srcAsar).header.files['icon.ico'].unpacked, true);
+
+  const destAsar = path.join(resourcesPath, 'out.asar');
+  packer.packRegionOnly({ srcAsar, destAsar });
+
+  const destNode = asarEngine.readAsarHeader(destAsar).header.files['icon.ico'];
+  assert.equal(destNode.unpacked, true);
+  assert.equal(Number(destNode.size), iconBuf.length);
+
+  fs.rmSync(resourcesPath, { recursive: true, force: true });
+});
+
 test('非 Windows 平台拒绝打补丁', async () => {
   await assert.rejects(() => winFix.applyPatch({ platform: 'darwin', resourcesPath: os.tmpdir() }), /仅适用于 Windows/);
 });

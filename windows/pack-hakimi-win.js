@@ -312,6 +312,22 @@ function collectEntries(headerNode, prefix = '', acc = new Map()) {
   return acc;
 }
 
+/** 收集源 asar header 里所有标记为 unpacked 的条目（posix 相对路径）。 */
+function collectSourceUnpacked(asarPath) {
+  const { header } = readAsarHeader(asarPath);
+  const set = new Set();
+  (function walk(node, prefix = '') {
+    if (node && node.files) {
+      for (const [name, child] of Object.entries(node.files)) {
+        walk(child, prefix ? `${prefix}/${name}` : name);
+      }
+      return;
+    }
+    if (node && node.unpacked) set.add(prefix);
+  })(header);
+  return set;
+}
+
 function verifyStructure(srcAsar, destAsar, skipFiles = MUTATED_FILES) {
   const src = collectEntries(readAsarHeader(srcAsar).header);
   const dest = collectEntries(readAsarHeader(destAsar).header);
@@ -377,8 +393,12 @@ function packHakimiWinAsar(opts = {}) {
       : injectUpdater(workDir);
     const region = injectRegionProxy(workDir, ports);
 
+    // 解包标记以源 asar header 为准：官方版本可能在根目录新增 unpacked 文件
+    // （如 2.39.0 的 icon.ico），硬编码 glob 会漏掉，重打包后布局校验不通过。
+    const srcUnpacked = collectSourceUnpacked(realSrc);
     builtinAsar.createPackageWithOptions(workDir, destAsar, {
       unpackDir: '**/chrome-devtools-mcp',
+      unpack: (rel) => srcUnpacked.has(rel),
       skipUnpackedWrite: true,
     });
 
@@ -445,8 +465,10 @@ function packRegionOnly(opts = {}) {
   try {
     builtinAsar.extractAll(realSrc, workDir);
     const region = injectRegionProxy(workDir, ports);
+    const srcUnpacked = collectSourceUnpacked(realSrc);
     builtinAsar.createPackageWithOptions(workDir, destAsar, {
       unpackDir: '**/chrome-devtools-mcp',
+      unpack: (rel) => srcUnpacked.has(rel),
       skipUnpackedWrite: true,
     });
 
