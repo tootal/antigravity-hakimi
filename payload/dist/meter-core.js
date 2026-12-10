@@ -1130,7 +1130,7 @@
     } else if (row.date && /^\d{4}-\d{2}-\d{2}/.test(String(row.date))) {
       callDate = String(row.date).slice(0, 10);
       callTimestamp = new Date(callDate).getTime();
-    } else if (source === 'desktop' && typeof window !== 'undefined') {
+    } else if ((source === 'desktop' || source === 'ssh') && typeof window !== 'undefined') {
       callTimestamp = Date.now();
       callDate = new Date(callTimestamp).toISOString().slice(0, 10);
     }
@@ -1347,9 +1347,15 @@
 
     const dailyMapBySource = payload.dailyMapBySource && typeof payload.dailyMapBySource === 'object'
       ? payload.dailyMapBySource
-      : { all: payload.dailyMap || {}, desktop: {}, cli: {} };
+      : { all: payload.dailyMap || {}, desktop: {}, cli: {}, ssh: {} };
 
-    const targetMap = dailyMapBySource[source] || dailyMapBySource.all || payload.dailyMap || {};
+    const hasExplicitSourceMap =
+      Object.prototype.hasOwnProperty.call(dailyMapBySource, source) &&
+      dailyMapBySource[source] &&
+      typeof dailyMapBySource[source] === 'object';
+    const targetMap = hasExplicitSourceMap
+      ? dailyMapBySource[source]
+      : (source === 'all' ? (dailyMapBySource.all || payload.dailyMap || {}) : {});
     const normalizedMap = {};
     for (const [k, rec] of Object.entries(targetMap)) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || !rec) continue;
@@ -1377,9 +1383,13 @@
     let currentMonthOutput = 0;
     let currentMonthCache = 0;
     let activeDaysCount = 0;
+    let sourceEarliestDate = null;
 
     for (const [k, rec] of Object.entries(normalizedMap)) {
-      if (rec.total > 0) activeDaysCount++;
+      if (rec.total > 0) {
+        activeDaysCount++;
+        if (!sourceEarliestDate || k < sourceEarliestDate) sourceEarliestDate = k;
+      }
       grandTotalTokens += rec.total;
       totalInputTokens += rec.input;
       totalOutputTokens += rec.output;
@@ -1409,6 +1419,20 @@
       if (Number(rawSum.monthTokens) > monthTokens) monthTokens = Number(rawSum.monthTokens);
     }
 
+    let sourceConversations = Number(rawSum.totalConversations) || activeDaysCount;
+    if (source !== 'all' && payload.sources && typeof payload.sources === 'object') {
+      const srcInfo = payload.sources[source];
+      if (srcInfo && typeof srcInfo === 'object') {
+        const convCnt = Math.max(0, Number(srcInfo.conversationsCount) || 0);
+        const trCnt = Math.max(0, Number(srcInfo.transcriptsCount) || 0);
+        sourceConversations = Math.max(convCnt, trCnt);
+      }
+    }
+
+    const resolvedFirstUseDate = source === 'all'
+      ? (payload.firstUseDate || rawSum.firstUseDate || sourceEarliestDate || null)
+      : (sourceEarliestDate || payload.firstUseDate || rawSum.firstUseDate || null);
+
     const summary = {
       grandTotalTokens,
       totalInputTokens,
@@ -1421,8 +1445,8 @@
       currentMonthOutput,
       currentMonthCache,
       activeDaysCount,
-      totalConversations: Number(rawSum.totalConversations) || activeDaysCount,
-      firstUseDate: payload.firstUseDate || rawSum.firstUseDate || null
+      totalConversations: sourceConversations,
+      firstUseDate: resolvedFirstUseDate
     };
 
     return {
@@ -1438,6 +1462,8 @@
       planStatus: payload.planStatus || null,
       rawPlanStatus: payload.rawPlanStatus || payload.planStatus || null,
       customPlanSettings: payload.customPlanSettings || null,
+      sources: payload.sources || null,
+      remoteTokenSync: payload.remoteTokenSync || null,
       summary,
       dailyMap: normalizedMap,
       dailyMapBySource

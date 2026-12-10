@@ -625,3 +625,219 @@ test('linux/hakimi-linux.py and hakimi-linux.sh pass syntax check, patch/restore
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+/**
+ * Build synthetic Linux ELF64 x86-64 PIE binary matching agy CLI 1.5.25+ layout:
+ * - ValidateAndOnboardAccount is a thin caller without free-tier loops
+ * - checkFreeTierEligibility holds Loop 1 (allowedTiers early `xor eax,eax; leave; ret`)
+ *   and Loop 2 (ineligibleTiers match body)
+ */
+function buildSyntheticLinuxCliX64ExtractedCheck({ duplicateInValidate = false } = {}) {
+  const buf = Buffer.alloc(0x8000, 0);
+
+  Buffer.from([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0]).copy(buf, 0);
+  buf.writeUInt16LE(3, 16); // ET_DYN (PIE)
+  buf.writeUInt16LE(62, 18); // EM_X86_64
+  buf.writeUInt32LE(1, 20);
+  buf.writeBigUInt64LE(0x7000n, 40);
+  buf.writeUInt16LE(64, 52);
+  buf.writeUInt16LE(64, 58);
+  buf.writeUInt16LE(5, 60);
+  buf.writeUInt16LE(4, 62);
+
+  const textOff = 0x1000;
+  const textVA = 0x1000;
+  const goTextOff = 0x1080;
+  const goTextVA = 0x1080;
+
+  const valEntry = 0x100;
+  const valStart = goTextOff + valEntry;
+  if (duplicateInValidate) {
+    const dupTop = valStart + 0x20;
+    const dupExit = valStart + 0x120;
+    buf[dupTop] = 0x48; buf[dupTop + 1] = 0xff; buf[dupTop + 2] = 0xc0;
+    buf[dupTop + 3] = 0x0f; buf[dupTop + 4] = 0x8e; buf.writeInt32LE(dupExit - (dupTop + 9), dupTop + 5);
+    const dupCmp = valStart + 0x80;
+    const dupBr = dupCmp + 4;
+    Buffer.from('4883ff09', 'hex').copy(buf, dupCmp);
+    buf[dupBr] = 0x0f; buf[dupBr + 1] = 0x85; buf.writeInt32LE(dupTop - (dupBr + 6), dupBr + 2);
+    Buffer.from('48bf667265652d746965', 'hex').copy(buf, dupBr + 6);
+    Buffer.from('48393e', 'hex').copy(buf, dupBr + 16);
+    buf[dupBr + 19] = 0x0f; buf[dupBr + 20] = 0x85; buf.writeInt32LE(dupTop - (dupBr + 25), dupBr + 21);
+    Buffer.from('807e0872', 'hex').copy(buf, dupBr + 25);
+    buf[dupBr + 29] = 0x0f; buf[dupBr + 30] = 0x85; buf.writeInt32LE(dupTop - (dupBr + 35), dupBr + 31);
+    buf[dupBr + 35] = 0x48; buf[dupBr + 36] = 0x85; buf[dupBr + 37] = 0xd2;
+  } else {
+    Buffer.from('e8000200004885c0c9c3', 'hex').copy(buf, valStart);
+  }
+
+  const chkEntry = 0x300;
+  const chkStart = goTextOff + chkEntry;
+
+  // Loop 1: allowedTiers with direct loopTop jne AND early `xor eax,eax; leave; ret` (exercises isX64EarlyReturnNil!)
+  const alwTop = chkStart + 0x20;
+  const alwCmp = chkStart + 0x38;
+  const alwRet = alwCmp + 28; // jmp -> alwRet (31 c0 c9 c3)
+  const alwExit = alwRet + 4;
+  buf[alwTop] = 0x48; buf[alwTop + 1] = 0xff; buf[alwTop + 2] = 0xc7;
+  buf[alwTop + 3] = 0x7e; buf.writeInt8(alwExit - (alwTop + 5), alwTop + 4);
+  Buffer.from('4983f809', 'hex').copy(buf, alwCmp);
+  buf[alwCmp + 4] = 0x75; buf.writeInt8(alwTop - (alwCmp + 6), alwCmp + 5); // jne alwTop (even without trampoline!)
+  Buffer.from('49b8667265652d746965', 'hex').copy(buf, alwCmp + 6);
+  Buffer.from('4180790872', 'hex').copy(buf, alwCmp + 16);
+  buf[alwCmp + 21] = 0x75; buf.writeInt8(alwTop - (alwCmp + 23), alwCmp + 22);
+  buf[alwCmp + 23] = 0xeb; buf.writeInt8(alwRet - (alwCmp + 25), alwCmp + 24);
+  Buffer.from('31c0c9c3', 'hex').copy(buf, alwRet); // xor eax, eax; leave; ret
+
+  // Loop 2: ineligibleTiers (HAS_MATCH_BODY)
+  const inelTop = chkStart + 0xa0;
+  const inelExit = chkStart + 0x1a0;
+  buf[inelTop] = 0x48; buf[inelTop + 1] = 0xff; buf[inelTop + 2] = 0xc0;
+  buf[inelTop + 3] = 0x0f; buf[inelTop + 4] = 0x8e; buf.writeInt32LE(inelExit - (inelTop + 9), inelTop + 5);
+  const inelCmp = chkStart + 0x120;
+  const inelBranchOff = inelCmp + 4;
+  Buffer.from('4883ff09', 'hex').copy(buf, inelCmp);
+  buf[inelBranchOff] = 0x0f; buf[inelBranchOff + 1] = 0x85;
+  buf.writeInt32LE(inelTop - (inelBranchOff + 6), inelBranchOff + 2);
+  Buffer.from('48bf667265652d746965', 'hex').copy(buf, inelBranchOff + 6);
+  Buffer.from('48393e', 'hex').copy(buf, inelBranchOff + 16);
+  buf[inelBranchOff + 19] = 0x0f; buf[inelBranchOff + 20] = 0x85;
+  buf.writeInt32LE(inelTop - (inelBranchOff + 25), inelBranchOff + 21);
+  Buffer.from('807e0872', 'hex').copy(buf, inelBranchOff + 25);
+  buf[inelBranchOff + 29] = 0x0f; buf[inelBranchOff + 30] = 0x85;
+  buf.writeInt32LE(inelTop - (inelBranchOff + 35), inelBranchOff + 31);
+  buf[inelBranchOff + 35] = 0x48; buf[inelBranchOff + 36] = 0x85; buf[inelBranchOff + 37] = 0xd2;
+
+  const pclnOff = 0x3800;
+  const pclnVA = 0x3800;
+  const fnNameOff = 0x100;
+  const ftOff = 0x600;
+  const funcs = [
+    { eo: 0x000, name: 'internal/abi.(*RegArgs).Dump' },
+    { eo: valEntry, name: 'google3/third_party/jetski/language_server/auth_client/authclient.ValidateAndOnboardAccount' },
+    { eo: chkEntry, name: 'google3/third_party/jetski/language_server/auth_client/authclient.checkFreeTierEligibility' },
+  ];
+  Buffer.from([0xf1, 0xff, 0xff, 0xff, 0x00, 0x00, 0x01, 0x08]).copy(buf, pclnOff);
+  buf.writeBigUInt64LE(BigInt(funcs.length), pclnOff + 8);
+  buf.writeBigUInt64LE(0n, pclnOff + 24);
+  buf.writeBigUInt64LE(BigInt(fnNameOff), pclnOff + 32);
+  buf.writeBigUInt64LE(BigInt(ftOff), pclnOff + 64);
+
+  const fnStart = pclnOff + fnNameOff;
+  const ft = pclnOff + ftOff;
+  const recBase = (funcs.length + 1) * 8 + 16;
+  let nc = 0;
+  for (let i = 0; i < funcs.length; i++) {
+    const nb = Buffer.from(`${funcs[i].name}\0`, 'utf8');
+    nb.copy(buf, fnStart + nc);
+    const fo = recBase + i * 8;
+    buf.writeUInt32LE(funcs[i].eo, ft + i * 8);
+    buf.writeUInt32LE(fo, ft + i * 8 + 4);
+    buf.writeUInt32LE(funcs[i].eo, ft + fo);
+    buf.writeInt32LE(nc, ft + fo + 4);
+    nc += nb.length;
+  }
+  buf.writeUInt32LE(0x980, ft + funcs.length * 8);
+
+  const relaOff = 0x5000;
+  const moddataVA = 0x9000;
+  buf.writeBigUInt64LE(BigInt(moddataVA), relaOff + 0);
+  buf.writeBigUInt64LE(8n, relaOff + 8);
+  buf.writeBigUInt64LE(BigInt(pclnVA), relaOff + 16);
+  buf.writeBigUInt64LE(BigInt(moddataVA + 0xa0), relaOff + 24);
+  buf.writeBigUInt64LE(8n, relaOff + 32);
+  buf.writeBigUInt64LE(BigInt(goTextVA), relaOff + 40);
+  buf.writeBigUInt64LE(BigInt(moddataVA + 0xb0), relaOff + 48);
+  buf.writeBigUInt64LE(8n, relaOff + 56);
+  buf.writeBigUInt64LE(BigInt(goTextVA), relaOff + 64);
+
+  const shstrOff = 0x6000;
+  const shstr = '\0.text\0.lrodata\0.rela.dyn\0.shstrtab\0';
+  buf.write(shstr, shstrOff, 'ascii');
+
+  writeElfSectionHeader(buf, 0x7000 + 0 * 64, { nameOff: 0, type: 0, flags: 0, addr: 0, fileOff: 0, size: 0 });
+  writeElfSectionHeader(buf, 0x7000 + 1 * 64, { nameOff: 1, type: 1, flags: 6, addr: textVA, fileOff: textOff, size: 0x1800 });
+  writeElfSectionHeader(buf, 0x7000 + 2 * 64, { nameOff: 7, type: 1, flags: 2, addr: pclnVA, fileOff: pclnOff, size: 0x1000 });
+  writeElfSectionHeader(buf, 0x7000 + 3 * 64, { nameOff: 16, type: 4, flags: 2, addr: relaOff, fileOff: relaOff, size: 72, entsize: 24 });
+  writeElfSectionHeader(buf, 0x7000 + 4 * 64, { nameOff: 26, type: 3, flags: 0, addr: 0, fileOff: shstrOff, size: shstr.length });
+
+  return { buf, alwCmp, inelBranchOff };
+}
+
+test('Node, agy-patch.py, and hakimi-linux.py all support refactored authclient.checkFreeTierEligibility on Linux x86-64 PIE and fail closed on ambiguity', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-x64-extracted-'));
+  try {
+    const fx = buildSyntheticLinuxCliX64ExtractedCheck();
+    const origAllowed = Buffer.from(fx.buf.subarray(fx.alwCmp, fx.alwCmp + 25));
+    const binNode = path.join(tmp, 'agy_node');
+    const binPy = path.join(tmp, 'agy_py');
+    const binLinux = path.join(tmp, 'agy_linux');
+    fs.writeFileSync(binNode, fx.buf, { mode: 0o755 });
+    fs.writeFileSync(binPy, fx.buf, { mode: 0o755 });
+    fs.writeFileSync(binLinux, fx.buf, { mode: 0o755 });
+
+    // 1. Node meter-cli-unlock
+    const pre = cli.analyzeAgyCli(binNode, { homeDir: path.join(tmp, 'h1'), stateDir: path.join(tmp, 's1') });
+    assert.equal(pre.ok, true);
+    assert.equal(pre.status, 'unpatched');
+    assert.match(pre.regionUnlock.fnName, /authclient\.checkFreeTierEligibility$/);
+    assert.equal(pre.regionUnlock.allowedTiersCount, 1);
+
+    const applied = cli.applyAgyCliUnlock({
+      binaryPath: binNode,
+      homeDir: path.join(tmp, 'h1'),
+      stateDir: path.join(tmp, 's1'),
+      backupDir: path.join(tmp, 'b1'),
+      skipCodesign: true,
+    });
+    assert.equal(applied.ok, true, applied.error);
+    assert.equal(applied.changed, true);
+    assert.deepEqual(applied.patchedHooks, ['checkFreeTierEligibility']);
+    assert.equal(applied.analysis.status, 'patched');
+    const diskNode = fs.readFileSync(binNode);
+    assert.equal(diskNode[fx.inelBranchOff], 0x90);
+    assert.equal(diskNode[fx.inelBranchOff + 1], 0xe9);
+    assert.deepEqual(diskNode.subarray(fx.alwCmp, fx.alwCmp + 25), origAllowed);
+
+    // 2. Fail-closed when both ValidateAndOnboardAccount and checkFreeTierEligibility match
+    const dup = buildSyntheticLinuxCliX64ExtractedCheck({ duplicateInValidate: true });
+    const dupBin = path.join(tmp, 'agy_dup');
+    fs.writeFileSync(dupBin, dup.buf, { mode: 0o755 });
+    const dupRes = cli.applyAgyCliUnlock({
+      binaryPath: dupBin,
+      homeDir: path.join(tmp, 'h2'),
+      stateDir: path.join(tmp, 's2'),
+      skipBackup: true,
+      skipCodesign: true,
+    });
+    assert.equal(dupRes.ok, false);
+    assert.equal(dupRes.code, 'AMBIGUOUS_MATCH');
+    assert.deepEqual(fs.readFileSync(dupBin), dup.buf);
+
+    const pyCheck = spawnSync('python3', ['--version'], { encoding: 'utf8' });
+    if (pyCheck.status !== 0) {
+      t.skip('python3 not available in test environment');
+      return;
+    }
+
+    // 3. unlock/agy-cli/agy-patch.py
+    const pyScript = path.join(ROOT, 'unlock', 'agy-cli', 'agy-patch.py');
+    const rPy = spawnSync('python3', [pyScript, '--binary', binPy, '--in-place'], { encoding: 'utf8' });
+    assert.equal(rPy.status, 0, rPy.stderr + rPy.stdout);
+    assert.match(rPy.stdout, /authclient\.checkFreeTierEligibility/);
+    assert.equal(cli.analyzeAgyCli(binPy, { homeDir: path.join(tmp, 'h3'), stateDir: tmp }).status, 'patched');
+
+    // 4. linux/hakimi-linux.py
+    const linuxScript = path.join(ROOT, 'linux', 'hakimi-linux.py');
+    const env = { ...process.env, HAKIMI_LINUX_STATE_DIR: path.join(tmp, 'linux-state') };
+    const rLinux = spawnSync('python3', [linuxScript, 'patch', '--json', '--binary', binLinux], { encoding: 'utf8', env });
+    assert.equal(rLinux.status, 0, rLinux.stderr + rLinux.stdout);
+    const jLinux = JSON.parse(rLinux.stdout);
+    assert.equal(jLinux.ok, true);
+    assert.equal(jLinux.results[0].status, 'patched');
+    assert.equal(jLinux.results[0].changed, true);
+    assert.equal(cli.analyzeAgyCli(binLinux, { homeDir: path.join(tmp, 'h4'), stateDir: tmp }).status, 'patched');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});

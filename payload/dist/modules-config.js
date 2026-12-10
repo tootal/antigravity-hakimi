@@ -12,6 +12,7 @@ const DEFAULT_CONFIG = {
   schemaVersion: SCHEMA_VERSION,
   networkProxy: { enabled: false, url: '' },
   sleepBlocker: { keepDisplayAwake: false },
+  windowTabs: { mode: 'all', alwaysShowTabBar: true },
   modules: {
     meter: {
       enabled: true,
@@ -56,6 +57,17 @@ function normalizeStoredSleepBlocker(raw) {
   };
 }
 
+function normalizeStoredWindowTabs(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_CONFIG.windowTabs };
+  }
+  const mode = typeof raw.mode === 'string' ? raw.mode.trim().toLowerCase() : '';
+  return {
+    mode: mode === 'off' || mode === 'ssh-only' || mode === 'all' ? mode : DEFAULT_CONFIG.windowTabs.mode,
+    alwaysShowTabBar: raw.alwaysShowTabBar !== false,
+  };
+}
+
 function loadModulesConfig() {
   const cfgPath = getModulesConfigPath();
   const current = JSON.parse(JSON.stringify(DEFAULT_CONFIG));
@@ -66,6 +78,7 @@ function loadModulesConfig() {
       if (parsed && parsed.modules) {
         current.networkProxy = normalizeStoredNetworkProxy(parsed.networkProxy);
         current.sleepBlocker = normalizeStoredSleepBlocker(parsed.sleepBlocker);
+        current.windowTabs = normalizeStoredWindowTabs(parsed.windowTabs);
         current.modules.meter = Object.assign(
           {},
           DEFAULT_CONFIG.modules.meter,
@@ -95,6 +108,7 @@ function saveModulesConfig(cfg) {
     schemaVersion: SCHEMA_VERSION,
     networkProxy: normalizeStoredNetworkProxy(cfg?.networkProxy),
     sleepBlocker: normalizeStoredSleepBlocker(cfg?.sleepBlocker),
+    windowTabs: normalizeStoredWindowTabs(cfg?.windowTabs),
     modules: {
       meter: {
         enabled: cfg?.modules?.meter?.enabled !== false,
@@ -306,6 +320,15 @@ function inspectDiskModules(customPath = null) {
     ? (sleepBlockerInjected && sleepBlockerFilesOk)
     : sleepBlockerFilesOk;
 
+  const windowTabsSupported =
+    utilsStr.includes('const windowOptions = {') && /^ {4}let win;(?=\r?$)/m.test(utilsStr);
+  const windowTabsInjected =
+    utilsStr.includes(TAGS.WINDOW_TABS_START) && utilsStr.includes(TAGS.WINDOW_TABS_END);
+  const windowTabsFilesOk = entries.includes('/dist/hakimi-window-tabs.js');
+  const windowTabsReady = windowTabsSupported
+    ? (windowTabsInjected && windowTabsFilesOk)
+    : windowTabsFilesOk;
+
   return {
     found: true,
     asarPath,
@@ -323,6 +346,8 @@ function inspectDiskModules(customPath = null) {
     updaterReady,
     sleepBlockerSupported,
     sleepBlockerReady,
+    windowTabsSupported,
+    windowTabsReady,
   };
 }
 

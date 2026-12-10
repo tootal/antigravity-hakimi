@@ -121,15 +121,22 @@
     const bTokens = el('badge-tokens');
     const bOverflow = el('badge-overflow');
 
-    if (pOverflow) pOverflow.hidden = true;
+    if (pOverflow) {
+      pOverflow.hidden = true;
+      hideTopLayerPopover(pOverflow);
+    }
     bOverflow?.setAttribute('aria-expanded', 'false');
+    hidePopover();
 
     if (target === 'tokens') {
       hideContextTooltip();
       hideTopbarActionTooltip(true);
-      closeColorPicker();
+      closeColorPicker(true);
+      if (typeof resetAccountsSettingsConfirm === 'function') resetAccountsSettingsConfirm();
       pContext.hidden = true;
+      hideTopLayerPopover(pContext);
       pTokens.hidden = false;
+      showTopLayerPopover(pTokens);
       bContext.setAttribute('aria-expanded', 'false');
       bSpeed?.setAttribute('aria-expanded', 'false');
       bCache?.setAttribute('aria-expanded', 'false');
@@ -146,10 +153,12 @@
     } else if (target === 'context') {
       hideContextTooltip();
       hideTopbarActionTooltip(true);
-      closeColorPicker();
+      closeColorPicker(true);
       setPlanDetailExpanded(false, { skipReposition: true });
       pTokens.hidden = true;
+      hideTopLayerPopover(pTokens);
       pContext.hidden = false;
+      showTopLayerPopover(pContext);
       bContext.setAttribute('aria-expanded', 'true');
       bSpeed?.setAttribute('aria-expanded', 'true');
       bCache?.setAttribute('aria-expanded', String(activeContextTab === 'session'));
@@ -167,18 +176,21 @@
         if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
         if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
         if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
+        if (typeof refreshWindowTabsSettings === 'function') void refreshWindowTabsSettings();
         if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
       }
     } else {
       setPlanDetailExpanded(false, { skipReposition: true });
+      if (typeof resetAccountsSettingsConfirm === 'function') resetAccountsSettingsConfirm();
       pContext.hidden = true;
       pTokens.hidden = true;
+      hideTopLayerPopover(pContext);
+      hideTopLayerPopover(pTokens);
       bContext.setAttribute('aria-expanded', 'false');
       bSpeed?.setAttribute('aria-expanded', 'false');
       bCache?.setAttribute('aria-expanded', 'false');
       bTokens.setAttribute('aria-expanded', 'false');
-      closeColorPicker();
-      hidePopover();
+      closeColorPicker(true);
       syncHostStackingElevation(false);
     }
   }
@@ -209,6 +221,8 @@
     hideContextTooltip();
     hideTopbarActionTooltip(true);
     pOverflow.hidden = !willOpen;
+    if (willOpen) showTopLayerPopover(pOverflow);
+    else hideTopLayerPopover(pOverflow);
     el('badge-overflow')?.setAttribute('aria-expanded', String(willOpen));
     syncHostStackingElevation(willOpen);
     if (willOpen) positionFloatingPanels();
@@ -262,10 +276,11 @@
   /* @INSERT_MODEL_QUOTA_MODULE */
   /* @INSERT_QUOTA_CYCLE_MODULE */
   /* @INSERT_ACCOUNT_SWITCHER_MODULE */
-  /* @INSERT_MESSAGE_FORK_MODULE */
   /* @INSERT_CODE_BLOCK_RUNNER_MODULE */
+  /* @INSERT_FILE_CONTEXT_MENU_MODULE */
   /* @INSERT_MODEL_VISIBILITY_MODULE */
   /* @INSERT_CONVERSATION_ACTIONS_MODULE */
+  /* @INSERT_SIDE_QUESTION_UNREAD_MODULE */
 
   function renderPlanDetail(ps) {
     if (!ps) return;
@@ -317,27 +332,35 @@
     }
   }
 
-  // 数据源切换（全部 / 桌面 / CLI）
+  // 数据源切换（全部 / 桌面 / CLI / SSH）
   let activeTokenSource = 'all';
-  function switchTokenSource(src) {
-    activeTokenSource = src;
-    try { localStorage?.setItem('ag_token_source_v1', src); } catch {}
+  function syncTokenSourcePills(src) {
     setPillActive(el('src-tab-all'), src === 'all');
     setPillActive(el('src-tab-desktop'), src === 'desktop');
     setPillActive(el('src-tab-cli'), src === 'cli');
+    setPillActive(el('src-tab-ssh'), src === 'ssh');
+  }
+  function switchTokenSource(src) {
+    const valid = src === 'desktop' || src === 'cli' || src === 'ssh' ? src : 'all';
+    activeTokenSource = valid;
+    try { localStorage?.setItem('ag_token_source_v1', valid); } catch {}
+    syncTokenSourcePills(valid);
 
     if (ANTIGRAVITY_TOKEN_DATA.rawPayload) {
       applyTokenHistoryPayload(ANTIGRAVITY_TOKEN_DATA.rawPayload);
     } else {
       const bySrc = ANTIGRAVITY_TOKEN_DATA.dailyMapBySource || {};
-      const srcMap = bySrc[src] || bySrc.all || ANTIGRAVITY_TOKEN_DATA.dailyMap;
-      ANTIGRAVITY_TOKEN_DATA.dailyMap = srcMap;
+      const srcMap = Object.prototype.hasOwnProperty.call(bySrc, valid)
+        ? bySrc[valid]
+        : (valid === 'all' ? (bySrc.all || ANTIGRAVITY_TOKEN_DATA.dailyMap) : {});
+      ANTIGRAVITY_TOKEN_DATA.dailyMap = srcMap || {};
       renderActiveHeatView(true);
     }
   }
   el('src-tab-all')?.addEventListener('click', () => switchTokenSource('all'));
   el('src-tab-desktop')?.addEventListener('click', () => switchTokenSource('desktop'));
   el('src-tab-cli')?.addEventListener('click', () => switchTokenSource('cli'));
+  el('src-tab-ssh')?.addEventListener('click', () => switchTokenSource('ssh'));
 
   el('badge').addEventListener('click', toggleContext);
   el('badge-speed')?.addEventListener('click', toggleContext);
@@ -758,6 +781,7 @@
       if (typeof refreshHakimiUpgradeStatus === 'function') void refreshHakimiUpgradeStatus();
       if (typeof refreshHakimiIconStatus === 'function') void refreshHakimiIconStatus();
       if (typeof refreshSleepBlockerSettings === 'function') void refreshSleepBlockerSettings();
+      if (typeof refreshWindowTabsSettings === 'function') void refreshWindowTabsSettings();
       if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true });
     }
     positionFloatingPanels();
@@ -1048,6 +1072,108 @@
     return { firstStr, firstDate, today, winStart, winEnd, totalDays, canPrev, canNext };
   }
 
+  function renderSshTokenSyncMeta(payload) {
+    const remoteMeta = getRemoteSshMeta();
+    const sshSrc = payload?.sources?.ssh && typeof payload.sources.ssh === 'object' ? payload.sources.ssh : null;
+    const sshHosts = Array.isArray(sshSrc?.hosts) ? sshSrc.hosts : [];
+    const sshDaily = payload?.dailyMapBySource?.ssh && typeof payload.dailyMapBySource.ssh === 'object'
+      ? payload.dailyMapBySource.ssh
+      : {};
+    const hasSshData = sshHosts.length > 0 || Object.keys(sshDaily).length > 0;
+    const sshTab = el('src-tab-ssh');
+    if (sshTab) {
+      sshTab.hidden = !(hasSshData || Boolean(remoteMeta));
+    }
+    if (!hasSshData && !remoteMeta && activeTokenSource === 'ssh') {
+      activeTokenSource = 'all';
+    }
+    syncTokenSourcePills(activeTokenSource);
+
+    const titleEl = el('panel-tokens-title');
+    if (titleEl) {
+      const titleKey = hasSshData ? 'tokens.titleWithSsh' : 'tokens.title';
+      titleEl.setAttribute('data-i18n', titleKey);
+      titleEl.textContent = t(titleKey);
+    }
+
+    const statusBox = el('ssh-token-sync-status');
+    const statusText = el('ssh-token-sync-text');
+    if (!statusBox || !statusText) return;
+
+    const syncInfo = payload?.remoteTokenSync && typeof payload.remoteTokenSync === 'object'
+      ? payload.remoteTokenSync
+      : null;
+
+    if (syncInfo && syncInfo.ok === false) {
+      let msgKey = 'tokens.ssh.syncFailed';
+      if (syncInfo.code === 'AUTH_REQUIRED') msgKey = 'tokens.ssh.authRequired';
+      else if (syncInfo.code === 'PYTHON3_MISSING') msgKey = 'tokens.ssh.pythonMissing';
+      statusText.textContent = t(msgKey);
+      const primaryTip = syncInfo.error || t(msgKey);
+      const detailTip = typeof syncInfo.detail === 'string' ? syncInfo.detail.trim() : '';
+      statusBox.title = detailTip && detailTip !== primaryTip ? `${primaryTip}\n${detailTip}` : primaryTip;
+      addClass(statusBox, 'is-warn');
+      statusBox.hidden = false;
+      return;
+    }
+
+    removeClass(statusBox, 'is-warn');
+    if (sshHosts.length > 0) {
+      statusText.textContent = sshHosts.length === 1
+        ? t('tokens.ssh.syncedHost', { host: sshHosts[0].label || sshHosts[0].hostId })
+        : t('tokens.ssh.syncedMulti', { count: sshHosts.length });
+      const hostTips = sshHosts
+        .map((h) => t('tokens.ssh.hostTip', {
+          host: h.label || h.hostId,
+          tokens: fmtYi(h.totalTokens || 0),
+          convs: Number(h.conversationsCount) || 0,
+        }))
+        .join('\n');
+      statusBox.title = syncInfo?.syncing ? `${t('tokens.ssh.syncing')}\n${hostTips}` : hostTips;
+      statusBox.hidden = false;
+      return;
+    }
+
+    if (syncInfo && syncInfo.syncing) {
+      statusText.textContent = t('tokens.ssh.syncing');
+      statusBox.title = t('tokens.ssh.syncing');
+      statusBox.hidden = false;
+      return;
+    }
+
+    statusText.textContent = '';
+    statusBox.title = '';
+    statusBox.hidden = true;
+  }
+
+  let sshSyncFollowUpTimer = null;
+  let sshSyncFollowUpAttempts = 0;
+  const MAX_SSH_SYNC_FOLLOWUP_ATTEMPTS = 8;
+  const SSH_SYNC_FOLLOWUP_DELAY_MS = 2500;
+
+  function clearSshSyncFollowUpTimer() {
+    if (sshSyncFollowUpTimer) {
+      clearTimeout(sshSyncFollowUpTimer);
+      sshSyncFollowUpTimer = null;
+    }
+  }
+
+  function reconcileSshSyncFollowUp(payload) {
+    if (payload?.remoteTokenSync?.syncing === true) {
+      if (!state.disposed && !sshSyncFollowUpTimer && sshSyncFollowUpAttempts < MAX_SSH_SYNC_FOLLOWUP_ATTEMPTS) {
+        sshSyncFollowUpAttempts++;
+        sshSyncFollowUpTimer = setTimeout(() => {
+          sshSyncFollowUpTimer = null;
+          if (state.disposed || (typeof document !== 'undefined' && document.hidden)) return;
+          void syncTokenHistoryFromHost(false);
+        }, SSH_SYNC_FOLLOWUP_DELAY_MS);
+      }
+      return;
+    }
+    sshSyncFollowUpAttempts = 0;
+    clearSshSyncFollowUpTimer();
+  }
+
   function applyTokenHistoryPayload(payload, opts = {}) {
     if (!payload || typeof payload !== 'object') return false;
     if (payload.loading) {
@@ -1101,7 +1227,14 @@
       return false;
     }
 
-    ANTIGRAVITY_TOKEN_DATA.rawPayload = payload;
+    const effectiveRawPayload = payload !== ANTIGRAVITY_TOKEN_DATA
+      ? payload
+      : (ANTIGRAVITY_TOKEN_DATA.rawPayload || payload);
+    if (payload !== ANTIGRAVITY_TOKEN_DATA) {
+      ANTIGRAVITY_TOKEN_DATA.rawPayload = payload;
+    }
+    renderSshTokenSyncMeta(effectiveRawPayload);
+    reconcileSshSyncFollowUp(effectiveRawPayload);
 
     const core = typeof __AGContextMeterCore !== 'undefined' ? __AGContextMeterCore : null;
     const todayStr = formatLocalYmd(new Date());
@@ -2017,20 +2150,60 @@
   async function requestPoll(generation, id) {
     state.requestBusy = true;
     const controller = new AbortController(); state.controllers.add(controller);
-    const timeout = setTimeout(() => controller.abort(), 12000);
+    let timeout = null;
     try {
-      const csrf = getHostCsrfToken(); if (!csrf) throw new Error('后台尚未就绪');
       const offset = Math.max(0, state.count - 3);
-      const response = await fetch('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-codeium-csrf-token': csrf }, body: JSON.stringify({ cascadeId: id, generatorMetadataOffset: offset, includeMessages: false }), signal: controller.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const data = await response.json(); if (generation !== state.generation || state.disposed) return;
+      let data = null;
+      const hasIpcMeta = typeof window !== 'undefined' && typeof window.contextMeterAPI?.getSessionMetadata === 'function';
+      if (hasIpcMeta) {
+        let ipcTimeout = null;
+        try {
+          const ipcPromise = window.contextMeterAPI.getSessionMetadata({
+            cascadeId: id,
+            generatorMetadataOffset: offset
+          });
+          const ipcRes = await Promise.race([
+            ipcPromise,
+            new Promise((_, reject) => {
+              ipcTimeout = setTimeout(() => {
+                const err = new Error('读取超时');
+                err.name = 'AbortError';
+                reject(err);
+              }, 12000);
+            })
+          ]);
+          if (ipcRes && ipcRes.ok && ipcRes.data && typeof ipcRes.data === 'object') {
+            data = ipcRes.data;
+          } else if (ipcRes && ipcRes.ok === false) {
+            const fallbackCsrf = getHostCsrfToken();
+            if (!fallbackCsrf) {
+              throw new Error(ipcRes.error || '后台尚未就绪');
+            }
+          }
+        } catch (ipcErr) {
+          if (ipcErr && ipcErr.name === 'AbortError') throw ipcErr;
+          const fallbackCsrf = getHostCsrfToken();
+          if (!fallbackCsrf) throw ipcErr;
+        } finally {
+          if (ipcTimeout) clearTimeout(ipcTimeout);
+        }
+      }
+      if (!data) {
+        timeout = setTimeout(() => controller.abort(), 12000);
+        const csrf = getHostCsrfToken(); if (!csrf) throw new Error('后台尚未就绪');
+        const response = await fetch('/exa.language_server_pb.LanguageServerService/GetCascadeTrajectoryGeneratorMetadata', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Connect-Protocol-Version': '1', 'x-codeium-csrf-token': csrf }, body: JSON.stringify({ cascadeId: id, generatorMetadataOffset: offset, includeMessages: false }), signal: controller.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        data = await response.json();
+      }
+      if (generation !== state.generation || state.disposed) return;
       const rows = data.generatorMetadata || [];
       state.count = rows.length ? offset + rows.length : 0;
       if (!state.sessionCallsMap) state.sessionCallsMap = new Map();
       const parsedCalls = [];
       const modelConfigsList = state.cascadeModelConfigs || [];
+      const callSource = getRemoteSshMeta() ? 'ssh' : 'desktop';
       for (let i = 0; i < rows.length; i++) {
-        const call = parseGeneratorCall ? parseGeneratorCall(rows[i], id, 'desktop', { cascadeModelConfigs: modelConfigsList }) : null;
+        const call = parseGeneratorCall ? parseGeneratorCall(rows[i], id, callSource, { cascadeModelConfigs: modelConfigsList }) : null;
         if (call && call.callId) {
           state.sessionCallsMap.set(call.callId, call);
           parsedCalls.push(call);
@@ -2096,7 +2269,7 @@
         reportedFinalCallOutputs: state.reportedFinalCallOutputs || new Map()
       });
       toggle(false); hideContextTooltip(); hideTopbarActionTooltip(true); render();
-      if (typeof onMessageForkRouteChange === 'function') onMessageForkRouteChange(id);
+      if (typeof notifySideQuestionRouteChange === 'function') notifySideQuestionRouteChange();
       if (!state.quotaSynced || Date.now() - lastHistorySync >= HISTORY_RESUME_STALE_MS) {
         void syncTokenHistoryFromHost(false);
       }
@@ -2140,6 +2313,8 @@
     openColorPicker,
     closeColorPicker,
     applyTokenHistoryPayload,
+    switchTokenSourceForTest: (src) => switchTokenSource(src),
+    getActiveTokenSourceForTest: () => activeTokenSource,
     applyPickerHex,
     setTokenHistoryForTest: (payload, opts) => applyTokenHistoryPayload(payload, opts),
     getPlanDetailExpanded: () => planDetailExpanded,
@@ -2203,13 +2378,11 @@
       renderHakimiIconState(st);
     },
     triggerSessionCompactForTest: (src) => triggerSessionCompact(src),
-    syncMessageForkButtonsForTest: () => syncMessageForkButtons(),
-    triggerMessageForkForTest: (id, opts) => triggerMessageFork(id, opts),
-    openMessageForkMenuForTest: (btn) => openMessageForkMenu(btn),
-    closeMessageForkMenuForTest: () => closeMessageForkMenu(),
     syncCodeBlockRunButtonsForTest: () => syncCodeBlockRunButtons(),
     detectCodeBlockLanguageForTest: (preEl, wrapperEl) => detectCodeBlockLanguage(preEl, wrapperEl),
     extractCodeBlockTextForTest: (preEl) => extractCodeBlockText(preEl),
+    extractFileTargetForTest: (targetEl) => extractLocalFileTargetFromEvent(targetEl),
+    closeFileContextMenuForTest: () => closeFileContextMenu(),
     getHiddenModelsForTest: () => getHiddenModelsList(),
     setHiddenModelsForTest: (list) => setHiddenModelsList(list),
     toggleHiddenModelForTest: (key) => toggleHiddenModel(key),
@@ -2220,7 +2393,15 @@
     getConvActionPrefsForTest: () => getConvActionPrefs(),
     setConvActionPrefsForTest: (patch) => setConvActionPrefs(patch),
     syncConvActionButtonsForTest: () => syncConversationActionButtons(),
+    getSideQuestionUnreadSnapshotForTest: () => getSideQuestionUnreadSnapshotForTest(),
+    syncSideQuestionUnreadForTest: () => {
+      discoverHostRuntime();
+      onHostStoreChange();
+      syncSideQuestionUnreadDom();
+    },
+    jumpSideQuestionUnreadForTest: (parentId, sqId) => jumpToUnreadSideQuestion(parentId, null, sqId),
     refreshSleepBlockerForTest: () => refreshSleepBlockerSettings(),
+    refreshWindowTabsForTest: () => refreshWindowTabsSettings(),
     toggleSettingsCardForTest: (cardId, forceExpanded) => toggleSettingsCard(cardId, forceExpanded),
     getSettingsCardsCollapsedStateForTest: () => getSettingsCardsCollapsedState(),
     getPanelLanguage: () => getPanelLanguage(),
@@ -2259,7 +2440,9 @@
         clearTimeout(topbarTipFeedbackTimer);
         topbarTipFeedbackTimer = null;
       }
+      clearSshSyncFollowUpTimer();
       if (layoutRaf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(layoutRaf);
+      hideAllTopLayerPopovers();
       syncHostStackingElevation(false);
       try { themeObserver?.disconnect(); } catch {}
       try { resizeObserver?.disconnect(); } catch {}
@@ -2280,10 +2463,11 @@
       disposeModelQuota();
       if (typeof disposeQuotaCycle === 'function') disposeQuotaCycle();
       if (typeof disposeAccountSwitcher === 'function') disposeAccountSwitcher();
-      if (typeof disposeMessageFork === 'function') disposeMessageFork();
       if (typeof disposeCodeBlockRunner === 'function') disposeCodeBlockRunner();
+      if (typeof disposeFileContextMenu === 'function') disposeFileContextMenu();
       if (typeof disposeModelVisibility === 'function') disposeModelVisibility();
       if (typeof disposeConversationActions === 'function') disposeConversationActions();
+      if (typeof disposeSideQuestionUnread === 'function') disposeSideQuestionUnread();
       try { if (typeof unsubscribeHakimiUpgradeChanged === 'function') unsubscribeHakimiUpgradeChanged(); } catch {}
       host.remove();
     }
@@ -2298,10 +2482,11 @@
   void restoreSettingsFromHost();
   if (typeof refreshAccountsStatus === 'function') void refreshAccountsStatus({ silent: true, consumeLastResult: true });
   render();
-  if (typeof initMessageFork === 'function') initMessageFork();
   if (typeof initCodeBlockRunner === 'function') initCodeBlockRunner();
+  if (typeof initFileContextMenu === 'function') initFileContextMenu();
   if (typeof initModelVisibility === 'function') initModelVisibility();
   if (typeof initConversationActions === 'function') initConversationActions();
+  if (typeof initSideQuestionUnread === 'function') initSideQuestionUnread();
   if (typeof renderQuotaCycleSettingsUI === 'function') renderQuotaCycleSettingsUI();
   tick();
 })();

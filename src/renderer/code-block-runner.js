@@ -897,7 +897,7 @@
             }
             if (
               target.closest?.(
-                `[${CODE_RUN_BTN_ATTR}],[${CODE_RUN_OUT_ATTR}],#${CODE_RUN_MENU_ID},#ag-context-meter,#ag-model-quota-host,#ag-accounts-host`
+                `[${CODE_RUN_BTN_ATTR}],[${CODE_RUN_OUT_ATTR}],#${CODE_RUN_MENU_ID},[data-hakimi-file-menu="true"],#ag-context-meter,#ag-model-quota-host,#ag-accounts-host`
               )
             ) {
               continue;

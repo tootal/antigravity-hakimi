@@ -220,7 +220,10 @@ function sanitizeCascadeModelConfig(c) {
 
 let cachedTokenHistory = null;
 let cachedTokenHistoryAt = 0;
+let cachedLocalTokenBase = null;
 const archiveFileCache = new Map();
+const activeRemoteTokenSyncTasks = new Map();
+const lastRemoteTokenSyncMetaByHost = new Map();
 
 function readArchiveJsonCached(filePath, backupPath) {
   try {
@@ -454,11 +457,11 @@ function hasSpeedMetrics(rec) {
 
 function getCallSortTimestamp(rec) {
   if (!rec) return 0;
-  if (Number.isFinite(Number(rec.timestamp)) && Number(rec.timestamp) > 0) return Number(rec.timestamp);
   if (rec.created_at) {
     const t = Date.parse(rec.created_at);
     if (Number.isFinite(t) && t > 0) return t;
   }
+  if (Number.isFinite(Number(rec.timestamp)) && Number(rec.timestamp) > 0) return Number(rec.timestamp);
   if (rec.date) {
     const t = Date.parse(rec.date);
     if (Number.isFinite(t) && t > 0) return t;
@@ -525,8 +528,15 @@ function recordModelCalls(newCalls = [], options = {}) {
     if (!optsObj.allowSynthetic && isSyntheticCall(call.callId, call)) continue;
 
     const callRemoteHostId = call.remoteHostId || optsObj.remoteHostId || undefined;
+    const callRemoteLabel = call.remoteLabel || optsObj.remoteLabel || undefined;
+    const remoteFallbackEmail = callRemoteHostId
+      ? normalizeEmailKey(
+          optsObj.accountEmail ||
+          (!targetDir ? getCachedRemoteHostEmail(callRemoteHostId) : '')
+        )
+      : '';
     const incomingEmail = callRemoteHostId
-      ? ''
+      ? normalizeEmailKey(call.accountEmail || call.email || remoteFallbackEmail)
       : normalizeEmailKey(call.accountEmail || call.email || fallbackEmail);
 
     const existing = draftCalls[call.callId];
@@ -535,7 +545,11 @@ function recordModelCalls(newCalls = [], options = {}) {
         ...call,
         updatedAt: Date.now()
       };
-      if (callRemoteHostId) nextRec.remoteHostId = callRemoteHostId;
+      if (callRemoteHostId) {
+        nextRec.remoteHostId = callRemoteHostId;
+        if (callRemoteLabel) nextRec.remoteLabel = String(callRemoteLabel);
+        if (!nextRec.source || nextRec.source === 'desktop') nextRec.source = 'ssh';
+      }
       if (incomingEmail) nextRec.accountEmail = incomingEmail;
       draftCalls[call.callId] = nextRec;
       changed = true;
@@ -548,22 +562,38 @@ function recordModelCalls(newCalls = [], options = {}) {
     const usageProgressed = (call.outputTokens || 0) > (existing.outputTokens || 0) || (call.totalTokens || 0) > (existing.totalTokens || 0);
     const speedProgressed = !hasSpeedMetrics(existing) && hasSpeedMetrics(call) && isValidSpeedSample(call);
     const modelExactProgressed = !existing.modelExactId && Boolean(call.modelExactId);
-    const accountEmailProgressed = !existing.accountEmail && !existing.remoteHostId && Boolean(incomingEmail);
+    const accountEmailProgressed = !existing.accountEmail && Boolean(incomingEmail);
     const isStaleRollback = (existing.status === 'final' && call.status !== 'final') ||
       (existing.status === 'final' && (call.outputTokens || 0) < (existing.outputTokens || 0));
 
     if (!isStaleRollback && (stateProgressed || usageProgressed || speedProgressed || modelExactProgressed || accountEmailProgressed)) {
-      const preservedEmail = existing.accountEmail || (existing.remoteHostId ? undefined : (incomingEmail || undefined));
+      const preservedEmail = existing.accountEmail || incomingEmail || undefined;
       const preservedRemote = existing.remoteHostId || callRemoteHostId;
+      const preservedRemoteLabel = existing.remoteLabel || callRemoteLabel;
+      const existingCreatedMs = existing.created_at ? Date.parse(existing.created_at) : NaN;
+      const existingTs = Number.isFinite(Number(existing.timestamp)) && Number(existing.timestamp) > 0 ? Number(existing.timestamp) : null;
+      const incomingCreatedMs = call.created_at ? Date.parse(call.created_at) : NaN;
+      const incomingTs = Number.isFinite(Number(call.timestamp)) && Number(call.timestamp) > 0 ? Number(call.timestamp) : null;
+      const preservedTimestamp =
+        (Number.isFinite(existingCreatedMs) && existingCreatedMs > 0 ? existingCreatedMs : null) ||
+        existingTs ||
+        (Number.isFinite(incomingCreatedMs) && incomingCreatedMs > 0 ? incomingCreatedMs : null) ||
+        incomingTs ||
+        undefined;
       const mergedRec = {
         ...existing,
         ...call,
         created_at: existing.created_at || call.created_at,
         date: existing.date || call.date,
+        timestamp: preservedTimestamp,
         updatedAt: Date.now()
       };
       if (preservedEmail) mergedRec.accountEmail = preservedEmail;
-      if (preservedRemote) mergedRec.remoteHostId = preservedRemote;
+      if (preservedRemote) {
+        mergedRec.remoteHostId = preservedRemote;
+        if (preservedRemoteLabel) mergedRec.remoteLabel = String(preservedRemoteLabel);
+        if (!mergedRec.source || mergedRec.source === 'desktop') mergedRec.source = 'ssh';
+      }
       draftCalls[call.callId] = mergedRec;
       changed = true;
       if (stateProgressed || call.status !== 'streaming') hasFinalUpdate = true;
@@ -974,6 +1004,10 @@ function markConversationTurnCompleted(hostKey = 'local', now = Date.now()) {
   return true;
 }
 
+function scheduleQuotaBaselineRefresh(hostKey = 'local', now = Date.now()) {
+  return markConversationTurnCompleted(hostKey, now);
+}
+
 function consumePendingQuotaForceRefresh(hostKey = 'local', now = Date.now()) {
   const key = normalizeQuotaHostKey(hostKey);
   if (!pendingQuotaForceRefreshHosts.has(key)) return false;
@@ -985,6 +1019,7 @@ function invalidateLocalAccountCaches() {
   cachedHostUserStatus = null;
   cachedHostUserStatusAt = 0;
   cachedTokenHistoryAt = 0;
+  cachedLocalTokenBase = null;
   lastQuotaForceRefreshAtByHost.delete('local');
   pendingQuotaForceRefreshHosts.add('local');
 }
@@ -994,6 +1029,17 @@ function invalidateRemoteAccountCaches(hostId) {
   remoteHostUserStatusCache.delete(key);
   lastQuotaForceRefreshAtByHost.delete(key);
   pendingQuotaForceRefreshHosts.add(key);
+}
+
+function getCachedRemoteHostUserStatus(hostId) {
+  if (!hostId) return null;
+  const key = normalizeQuotaHostKey(hostId);
+  return remoteHostUserStatusCache.get(key)?.data || null;
+}
+
+function getCachedRemoteHostEmail(hostId) {
+  const status = getCachedRemoteHostUserStatus(hostId);
+  return normalizeEmailKey(status?.email || '');
 }
 
 function pickTrimmedString(...values) {
@@ -1124,7 +1170,7 @@ async function fetchUserStatusFromHost(options = {}) {
     const { connect } = require('./local-api');
     const api = await connect();
     const parsed = await fetchLiveUserStatus(api.call, !options.agDir ? cachedHostUserStatus : null, { forceRefreshQuota: shouldForceQuota });
-    if (shouldForceQuota) {
+    if (shouldForceQuota && Array.isArray(parsed?.modelQuotaGroups) && parsed.modelQuotaGroups.length > 0) {
       setBoundedMap(lastQuotaForceRefreshAtByHost, 'local', now, MAX_REMOTE_HOST_STATUS_CACHE);
     }
     if (parsed && !options.agDir) {
@@ -1142,44 +1188,851 @@ async function fetchUserStatusFromHost(options = {}) {
   }
 }
 
+const REMOTE_TOKEN_USAGE_FILE = 'remote_token_usage_v1.json';
+const ISO_DATE_KEY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+function getRemoteTokenUsagePath(overridePathOrDir) {
+  if (overridePathOrDir) {
+    if (String(overridePathOrDir).endsWith('.json')) return overridePathOrDir;
+    return path.join(overridePathOrDir, REMOTE_TOKEN_USAGE_FILE);
+  }
+  if (process.env.AG_DIR) {
+    return path.join(process.env.AG_DIR, REMOTE_TOKEN_USAGE_FILE);
+  }
+  const home = process.env.USERPROFILE || os.homedir();
+  return path.join(home, '.gemini', 'antigravity', REMOTE_TOKEN_USAGE_FILE);
+}
+
+function sanitizeDailyMap(raw) {
+  const out = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const [k, rec] of Object.entries(raw)) {
+    if (!ISO_DATE_KEY_RE.test(k) || !rec || typeof rec !== 'object') continue;
+    const input = Math.max(0, Math.round(Number(rec.input) || 0));
+    const output = Math.max(0, Math.round(Number(rec.output) || 0));
+    const cache = Math.max(0, Math.round(Number(rec.cache) || 0));
+    const total = Math.max(input + output + cache, Math.round(Number(rec.total) || 0));
+    const steps = Math.max(0, Math.round(Number(rec.steps) || 0));
+    if (total <= 0) continue;
+    out[k] = { total, input, output, cache, steps };
+  }
+  return out;
+}
+
+function addDailyMapInto(target, src) {
+  if (!src || typeof src !== 'object') return target;
+  for (const [k, rec] of Object.entries(src)) {
+    if (!ISO_DATE_KEY_RE.test(k) || !rec || typeof rec !== 'object') continue;
+    const total = Math.max(0, Math.round(Number(rec.total) || 0));
+    const input = Math.max(0, Math.round(Number(rec.input) || 0));
+    const output = Math.max(0, Math.round(Number(rec.output) || 0));
+    const cache = Math.max(0, Math.round(Number(rec.cache) || 0));
+    const steps = Math.max(0, Math.round(Number(rec.steps) || 0));
+    if (total <= 0 && input <= 0 && output <= 0 && cache <= 0) continue;
+    if (!target[k]) {
+      target[k] = { total: 0, input: 0, output: 0, cache: 0, steps: 0 };
+    }
+    target[k].total += total;
+    target[k].input += input;
+    target[k].output += output;
+    target[k].cache += cache;
+    target[k].steps += steps;
+  }
+  return target;
+}
+
+function loadRemoteTokenUsageStore(overridePathOrDir) {
+  const p = getRemoteTokenUsagePath(overridePathOrDir);
+  const bakPath = p.replace(/\.json$/i, '') + '.bak.json';
+  const def = { version: '1.0.0', updatedAt: '', hosts: {} };
+  const readRes = safeReadJsonSync(p, null, {
+    backupPath: bakPath,
+    quarantineCorrupt: false,
+    validate: (data) => data && typeof data === 'object' && data.hosts && typeof data.hosts === 'object' && !Array.isArray(data.hosts),
+  });
+  if (!readRes.exists) {
+    return def;
+  }
+  if (readRes.corrupted && !readRes.recoveredFromBackup) {
+    // 文件存在但损坏且无备份可恢复，绝不能当作正常空数据覆盖
+    return {
+      version: '1.0.0',
+      updatedAt: '',
+      hosts: {},
+      __corrupted: true,
+      __corruptedPath: p,
+      __error: readRes.error,
+    };
+  }
+  const raw = readRes.data && typeof readRes.data === 'object' ? readRes.data : def;
+  const hosts = raw.hosts && typeof raw.hosts === 'object' && !Array.isArray(raw.hosts) ? raw.hosts : {};
+  if (!readRes.corrupted && fs.existsSync(p)) {
+    try {
+      if (!fs.existsSync(bakPath) || Math.random() < 0.1) {
+        fs.copyFileSync(p, bakPath);
+      }
+    } catch {}
+  }
+  return {
+    version: raw.version || '1.0.0',
+    updatedAt: typeof raw.updatedAt === 'string' ? raw.updatedAt : '',
+    hosts,
+  };
+}
+
+function saveRemoteTokenUsageStore(store, overridePathOrDir) {
+  if (store?.__corrupted) {
+    return {
+      ok: false,
+      code: 'STORE_CORRUPTED',
+      error: `远端用量缓存文件已损坏且无可用备份，已中止写入以防覆盖: ${store.__corruptedPath || ''}`.trim(),
+    };
+  }
+  const p = getRemoteTokenUsagePath(overridePathOrDir);
+  const bakPath = p.replace(/\.json$/i, '') + '.bak.json';
+  const payload = {
+    version: '1.0.0',
+    updatedAt: new Date().toISOString(),
+    hosts: store?.hosts && typeof store.hosts === 'object' ? store.hosts : {},
+  };
+  const res = safeWriteJsonSync(p, payload, {
+    validate: (d) => d && typeof d === 'object' && d.hosts && typeof d.hosts === 'object' && !Array.isArray(d.hosts),
+  });
+  if (res.ok) {
+    try {
+      if (!fs.existsSync(bakPath) || Math.random() < 0.25) {
+        fs.copyFileSync(p, bakPath);
+      }
+    } catch {}
+  }
+  return res;
+}
+
+function mergeRemoteStoreIntoHistoryPayload(basePayload, store, localBase) {
+  const now = new Date();
+  const todayKey = formatLocalDateKey(now);
+  const monthPrefix = todayKey.slice(0, 7);
+  const yearPrefix = todayKey.slice(0, 4);
+  const resolvedAgDir = localBase?.agDir;
+  const localInstallId = resolvedAgDir ? readLocalInstallationId(resolvedAgDir) : null;
+  const ledgerCalls = Array.isArray(localBase?.ledgerCalls)
+    ? localBase.ledgerCalls
+    : Object.values(loadPricingLedger(localBase?.overrideAgDir ? resolvedAgDir : undefined).calls || {});
+  const remoteAgg = aggregateRemoteTokenUsage(store, {
+    localInstallationId: localInstallId,
+    todayKey,
+    ledgerCalls,
+  });
+
+  let localDailyMapAll = localBase?.localDailyMapAll || null;
+  if (!localDailyMapAll) {
+    localDailyMapAll = {};
+    addDailyMapInto(localDailyMapAll, basePayload?.dailyMapBySource?.desktop || {});
+    addDailyMapInto(localDailyMapAll, basePayload?.dailyMapBySource?.cli || {});
+    addDailyMapInto(localDailyMapAll, basePayload?.dailyMapBySource?.legacyUnallocated || {});
+  }
+  const dailyMapAll = {};
+  addDailyMapInto(dailyMapAll, localDailyMapAll);
+  addDailyMapInto(dailyMapAll, remoteAgg.dailyMap);
+
+  let earliestDate = localBase?.localEarliestDate || null;
+  if (!earliestDate) {
+    for (const k of Object.keys(localDailyMapAll)) {
+      if (ISO_DATE_KEY_RE.test(k) && (!earliestDate || k < earliestDate)) earliestDate = k;
+    }
+  }
+  if (remoteAgg.earliestDate && (!earliestDate || remoteAgg.earliestDate < earliestDate)) {
+    earliestDate = remoteAgg.earliestDate;
+  }
+  if (!earliestDate) earliestDate = basePayload?.firstUseDate || todayKey;
+
+  let grandTotalTokens = 0, totalInputTokens = 0, totalOutputTokens = 0, totalCacheTokens = 0, totalSteps = 0;
+  let todayTokens = 0, monthTokens = 0, yearTokens = 0;
+  let currentMonthInput = 0, currentMonthOutput = 0, currentMonthCache = 0, currentMonthSteps = 0;
+  for (const [k, v] of Object.entries(dailyMapAll)) {
+    if (!v) continue;
+    grandTotalTokens += v.total || 0;
+    totalInputTokens += v.input || 0;
+    totalOutputTokens += v.output || 0;
+    totalCacheTokens += v.cache || 0;
+    totalSteps += v.steps || 0;
+    if (k === todayKey) todayTokens += v.total || 0;
+    if (k.startsWith(monthPrefix)) {
+      monthTokens += v.total || 0;
+      currentMonthInput += v.input || 0;
+      currentMonthOutput += v.output || 0;
+      currentMonthCache += v.cache || 0;
+      currentMonthSteps += v.steps || 0;
+    }
+    if (k.startsWith(yearPrefix)) yearTokens += v.total || 0;
+  }
+
+  const prevSshConvs = Number(basePayload?.sources?.ssh?.conversationsCount) || 0;
+  const localTotalConvs = Number.isFinite(localBase?.localTotalConversations)
+    ? localBase.localTotalConversations
+    : Math.max(0, (Number(basePayload?.summary?.totalConversations) || 0) - prevSshConvs);
+  const totalConversations = localTotalConvs + (remoteAgg.conversationsCount || 0);
+
+  return {
+    ...basePayload,
+    updatedAt: `${todayKey} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`,
+    firstUseDate: earliestDate,
+    sources: {
+      ...(basePayload.sources || {}),
+      ssh: {
+        hostsCount: remoteAgg.hosts.length,
+        conversationsCount: remoteAgg.conversationsCount,
+        transcriptsCount: remoteAgg.transcriptsCount,
+        hosts: remoteAgg.hosts,
+      },
+    },
+    summary: {
+      ...(basePayload.summary || {}),
+      grandTotalTokens,
+      totalInputTokens,
+      totalOutputTokens,
+      totalCacheTokens,
+      todayTokens,
+      monthTokens,
+      yearTokens,
+      currentMonthInput,
+      currentMonthOutput,
+      currentMonthCache,
+      totalSteps,
+      totalConversations,
+      firstUseDate: earliestDate,
+      activeDaysCount: Object.keys(dailyMapAll).length,
+    },
+    dailyMap: dailyMapAll,
+    dailyMapBySource: {
+      ...(basePayload.dailyMapBySource || {}),
+      all: dailyMapAll,
+      ssh: remoteAgg.dailyMap,
+    },
+    dailyMapByRemoteHost: remoteAgg.dailyMapByHost,
+  };
+}
+
+function refreshCachedTokenHistoryWithRemoteStore(store, agDir) {
+  if (!cachedTokenHistory || !cachedLocalTokenBase) {
+    cachedTokenHistoryAt = 0;
+    return false;
+  }
+  try {
+    cachedTokenHistory = mergeRemoteStoreIntoHistoryPayload(cachedTokenHistory, store, {
+      ...cachedLocalTokenBase,
+      agDir: agDir || cachedLocalTokenBase.agDir,
+    });
+    return true;
+  } catch {
+    cachedTokenHistoryAt = 0;
+    return false;
+  }
+}
+
+function upsertRemoteHostTokenUsage(hostPayload = {}, overridePathOrDir) {
+  const hostId = String(hostPayload?.hostId || '').trim();
+  if (!hostId) {
+    return { ok: false, error: '缺少远端主机标识' };
+  }
+  const store = loadRemoteTokenUsageStore(overridePathOrDir);
+  if (store.__corrupted) {
+    return {
+      ok: false,
+      code: 'STORE_CORRUPTED',
+      error: `远端用量缓存文件已损坏且无可用备份，已中止写入以防覆盖: ${store.__corruptedPath || ''}`.trim(),
+    };
+  }
+  const prev = store.hosts[hostId] && typeof store.hosts[hostId] === 'object' ? store.hosts[hostId] : null;
+
+  const freshDesktop = sanitizeDailyMap(hostPayload?.desktop?.dailyMap || hostPayload?.dailyMapBySource?.desktop);
+  const freshCli = sanitizeDailyMap(hostPayload?.cli?.dailyMap || hostPayload?.dailyMapBySource?.cli);
+  const mergedDesktop = { ...sanitizeDailyMap(prev?.dailyMapBySource?.desktop), ...freshDesktop };
+  const mergedCli = { ...sanitizeDailyMap(prev?.dailyMapBySource?.cli), ...freshCli };
+  const combinedDaily = {};
+  addDailyMapInto(combinedDaily, mergedDesktop);
+  addDailyMapInto(combinedDaily, mergedCli);
+
+  const dateCandidates = [
+    prev?.firstUseDate,
+    hostPayload?.firstUseDate,
+    hostPayload?.desktop?.earliestDate,
+    hostPayload?.cli?.earliestDate,
+    ...Object.keys(combinedDaily),
+  ].filter((d) => typeof d === 'string' && ISO_DATE_KEY_RE.test(d));
+  dateCandidates.sort();
+  const firstUseDate = dateCandidates[0] || null;
+
+  const desktopConvs = Math.max(
+    Number(prev?.desktopConversationsCount) || 0,
+    Math.max(0, Math.round(Number(hostPayload?.desktop?.conversationsCount) || 0))
+  );
+  const desktopTr = Math.max(
+    Number(prev?.desktopTranscriptsCount) || 0,
+    Math.max(0, Math.round(Number(hostPayload?.desktop?.transcriptsCount) || 0))
+  );
+  const cliConvs = Math.max(
+    Number(prev?.cliConversationsCount) || 0,
+    Math.max(0, Math.round(Number(hostPayload?.cli?.conversationsCount) || 0))
+  );
+  const cliTr = Math.max(
+    Number(prev?.cliTranscriptsCount) || 0,
+    Math.max(0, Math.round(Number(hostPayload?.cli?.transcriptsCount) || 0))
+  );
+
+  const syncedAt = typeof hostPayload?.syncedAt === 'string' && hostPayload.syncedAt
+    ? hostPayload.syncedAt
+    : new Date().toISOString();
+  const nextHosts = {
+    ...store.hosts,
+    [hostId]: {
+      hostId,
+      label: String(hostPayload?.label || prev?.label || hostId),
+      hostname: typeof hostPayload?.hostname === 'string' && hostPayload.hostname.trim()
+        ? hostPayload.hostname.trim()
+        : (prev?.hostname || null),
+      installationId: typeof hostPayload?.installationId === 'string' && hostPayload.installationId.trim()
+        ? hostPayload.installationId.trim()
+        : (prev?.installationId || null),
+      syncedAt,
+      firstUseDate,
+      desktopConversationsCount: desktopConvs,
+      desktopTranscriptsCount: desktopTr,
+      cliConversationsCount: cliConvs,
+      cliTranscriptsCount: cliTr,
+      dailyMapBySource: {
+        desktop: mergedDesktop,
+        cli: mergedCli,
+      },
+      dailyMap: combinedDaily,
+    },
+  };
+
+  const nextStore = { ...store, hosts: nextHosts };
+  const saveRes = saveRemoteTokenUsageStore(nextStore, overridePathOrDir);
+  if (saveRes.ok && !overridePathOrDir) {
+    refreshCachedTokenHistoryWithRemoteStore(nextStore);
+  }
+  return saveRes.ok
+    ? { ok: true, host: nextHosts[hostId] }
+    : { ok: false, error: saveRes.error || '保存远端用量缓存失败' };
+}
+
+function readLocalInstallationId(agDir) {
+  try {
+    const p = path.join(agDir, 'installation_id');
+    if (!fs.existsSync(p)) return null;
+    const raw = fs.readFileSync(p, 'utf8').trim();
+    return raw || null;
+  } catch {
+    return null;
+  }
+}
+
+function aggregateRemoteTokenUsage(store, options = {}) {
+  const rawHosts = store?.hosts && typeof store.hosts === 'object' ? Object.values(store.hosts) : [];
+  const localInstallId = typeof options.localInstallationId === 'string' && options.localInstallationId.trim()
+    ? options.localInstallationId.trim()
+    : null;
+  const todayKey = typeof options.todayKey === 'string' ? options.todayKey : formatLocalDateKey(new Date());
+  const ledgerCalls = Array.isArray(options.ledgerCalls) ? options.ledgerCalls : [];
+
+  // Deduplicate hosts pointing to the same physical remote installation_id (keep latest syncedAt),
+  // and skip any host whose installation_id matches this local machine (e.g. ssh localhost / shared NFS HOME).
+  const byInstallId = new Map();
+  const hostsByInstallId = new Map();
+  const skippedSelfHostIds = new Set();
+  const withoutInstallId = [];
+  for (const h of rawHosts) {
+    if (!h || typeof h !== 'object' || !h.hostId) continue;
+    const inst = typeof h.installationId === 'string' && h.installationId.trim() ? h.installationId.trim() : null;
+    if (inst && localInstallId && inst === localInstallId) {
+      skippedSelfHostIds.add(String(h.hostId));
+      continue;
+    }
+    if (inst) {
+      if (!hostsByInstallId.has(inst)) hostsByInstallId.set(inst, []);
+      hostsByInstallId.get(inst).push(String(h.hostId));
+      const prev = byInstallId.get(inst);
+      const prevMs = prev?.syncedAt ? Date.parse(prev.syncedAt) || 0 : 0;
+      const curMs = h.syncedAt ? Date.parse(h.syncedAt) || 0 : 0;
+      if (!prev || curMs >= prevMs) {
+        byInstallId.set(inst, h);
+      }
+    } else {
+      withoutInstallId.push(h);
+    }
+  }
+
+  const aliasToCanonicalHostId = new Map();
+  for (const [inst, canonical] of byInstallId.entries()) {
+    for (const hid of hostsByInstallId.get(inst) || []) {
+      aliasToCanonicalHostId.set(hid, String(canonical.hostId));
+    }
+  }
+
+  const effectiveHosts = [...byInstallId.values(), ...withoutInstallId];
+  const hostEntriesById = new Map();
+  for (const h of effectiveHosts) {
+    const hostDaily = {};
+    if (h.dailyMapBySource && typeof h.dailyMapBySource === 'object') {
+      addDailyMapInto(hostDaily, sanitizeDailyMap(h.dailyMapBySource.desktop));
+      addDailyMapInto(hostDaily, sanitizeDailyMap(h.dailyMapBySource.cli));
+    } else {
+      addDailyMapInto(hostDaily, sanitizeDailyMap(h.dailyMap));
+    }
+    const syncedAtMs = h.syncedAt ? (Date.parse(h.syncedAt) || 0) : 0;
+    hostEntriesById.set(String(h.hostId), {
+      host: h,
+      hostDaily,
+      syncedAtMs,
+      extraConvs: new Set(),
+      liveCallsAdded: 0,
+    });
+  }
+
+  // Overlay finalized live SSH calls that are either newer than the host's last transcript sync
+  // or belong to an unsynced host (e.g. non-passwordless SSH / missing python3 fallback).
+  for (const call of ledgerCalls) {
+    if (!call || typeof call !== 'object' || !call.remoteHostId) continue;
+    if (call.status && call.status !== 'final') continue;
+    if (isSyntheticCall(call.callId, call)) continue;
+    const rawHostId = String(call.remoteHostId).trim();
+    if (!rawHostId || skippedSelfHostIds.has(rawHostId)) continue;
+    const targetHostId = aliasToCanonicalHostId.get(rawHostId) || rawHostId;
+    let entry = hostEntriesById.get(targetHostId);
+    const callTs = getCallSortTimestamp(call);
+    if (entry && entry.syncedAtMs > 0 && !(callTs > entry.syncedAtMs)) {
+      continue;
+    }
+
+    const inp = Math.max(0, Math.round(Number(call.inputTokens ?? call.input_tokens ?? 0) || 0));
+    const outp = Math.max(0, Math.round(Number(call.outputTokens ?? call.output_tokens ?? 0) || 0));
+    const cap = Math.max(0, Math.round(Number(call.cacheReadTokens ?? call.cacheTokens ?? call.cache_read_tokens ?? 0) || 0));
+    const tot = inp + outp + cap;
+    if (tot <= 0) continue;
+
+    let dateKey = null;
+    if (callTs > 946684800000) {
+      dateKey = formatLocalDateKey(new Date(callTs));
+    } else if (typeof call.date === 'string' && ISO_DATE_KEY_RE.test(call.date.trim())) {
+      dateKey = call.date.trim();
+    }
+    if (!dateKey) continue;
+
+    if (!entry) {
+      entry = {
+        host: {
+          hostId: targetHostId,
+          label: String(call.remoteLabel || targetHostId),
+          hostname: null,
+          syncedAt: null,
+          firstUseDate: dateKey,
+          desktopConversationsCount: 0,
+          desktopTranscriptsCount: 0,
+          cliConversationsCount: 0,
+          cliTranscriptsCount: 0,
+          liveFallback: true,
+        },
+        hostDaily: {},
+        syncedAtMs: 0,
+        extraConvs: new Set(),
+        liveCallsAdded: 0,
+      };
+      hostEntriesById.set(targetHostId, entry);
+    }
+
+    if (!entry.hostDaily[dateKey]) {
+      entry.hostDaily[dateKey] = { total: 0, input: 0, output: 0, cache: 0, steps: 0 };
+    }
+    entry.hostDaily[dateKey].total += tot;
+    entry.hostDaily[dateKey].input += inp;
+    entry.hostDaily[dateKey].output += outp;
+    entry.hostDaily[dateKey].cache += cap;
+    entry.hostDaily[dateKey].steps += 1;
+    entry.liveCallsAdded += 1;
+    if (typeof call.cascadeId === 'string' && call.cascadeId.trim()) {
+      entry.extraConvs.add(call.cascadeId.trim());
+    }
+    if (!entry.host.firstUseDate || dateKey < entry.host.firstUseDate) {
+      entry.host.firstUseDate = dateKey;
+    }
+  }
+
+  const sshDailyMap = {};
+  const dailyMapByHost = {};
+  const hostsMeta = [];
+  let conversationsCount = 0;
+  let transcriptsCount = 0;
+  let earliestDate = null;
+
+  for (const entry of hostEntriesById.values()) {
+    const h = entry.host;
+    const hostDaily = entry.hostDaily;
+    addDailyMapInto(sshDailyMap, hostDaily);
+    dailyMapByHost[h.hostId] = hostDaily;
+
+    let hostTotal = 0;
+    let hostToday = 0;
+    let hostActiveDays = 0;
+    for (const [k, rec] of Object.entries(hostDaily)) {
+      if (rec.total > 0) {
+        hostActiveDays++;
+        hostTotal += rec.total;
+        if (k === todayKey) hostToday += rec.total;
+        if (!earliestDate || k < earliestDate) earliestDate = k;
+      }
+    }
+    if (h.firstUseDate && ISO_DATE_KEY_RE.test(h.firstUseDate)) {
+      if (!earliestDate || h.firstUseDate < earliestDate) earliestDate = h.firstUseDate;
+    }
+
+    const syncedConvs = Math.max(
+      (Number(h.desktopConversationsCount) || 0) + (Number(h.cliConversationsCount) || 0),
+      (Number(h.desktopTranscriptsCount) || 0) + (Number(h.cliTranscriptsCount) || 0)
+    );
+    const liveConvs = entry.extraConvs.size || (entry.liveCallsAdded > 0 ? 1 : 0);
+    const hostConvs = entry.syncedAtMs > 0 ? Math.max(syncedConvs, liveConvs) : liveConvs;
+    const hostTr = (Number(h.desktopTranscriptsCount) || 0) + (Number(h.cliTranscriptsCount) || 0);
+    conversationsCount += hostConvs;
+    transcriptsCount += hostTr;
+
+    hostsMeta.push({
+      hostId: h.hostId,
+      label: String(h.label || h.hostId),
+      hostname: h.hostname || null,
+      syncedAt: h.syncedAt || null,
+      conversationsCount: hostConvs,
+      transcriptsCount: hostTr,
+      totalTokens: hostTotal,
+      todayTokens: hostToday,
+      activeDaysCount: hostActiveDays,
+      ...(h.liveFallback ? { liveFallback: true } : {}),
+    });
+  }
+
+  hostsMeta.sort((a, b) => (Date.parse(b.syncedAt || '') || 0) - (Date.parse(a.syncedAt || '') || 0) || (b.totalTokens - a.totalTokens));
+
+  return {
+    dailyMap: sshDailyMap,
+    dailyMapByHost,
+    hosts: hostsMeta,
+    conversationsCount,
+    transcriptsCount,
+    earliestDate,
+  };
+}
+
+function reconcileAndBuildQuotaCycleSummary({
+  agDir,
+  accountEmail,
+  tierName,
+  liveGroups,
+  liveFetchSucceeded,
+  customSettingsAll,
+  calls,
+  now,
+}) {
+  try {
+    const cycleNow = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+    const cycleStore = loadQuotaCycleStore(agDir);
+    const knownSettingsAccounts = Object.keys(customSettingsAll?.accounts || {}).filter(k => k && k !== 'default');
+    const knownCycleAccounts = Object.keys(cycleStore.accounts || {}).filter(Boolean);
+    const multiAccountDetected = new Set([...knownSettingsAccounts, ...knownCycleAccounts]).size > 1;
+    const groups = Array.isArray(liveGroups) ? liveGroups : [];
+    if (liveFetchSucceeded && accountEmail && groups.length > 0) {
+      const recRes = reconcileAccountQuotaCycles(cycleStore, accountEmail, groups, {
+        now: cycleNow,
+        multiAccountDetected,
+        calls: Array.isArray(calls) ? calls : [],
+      });
+      if (recRes.changed) {
+        saveQuotaCycleStore(cycleStore, agDir);
+      }
+    }
+    return buildQuotaCycleSummary({
+      accountEmail,
+      tierName: tierName || null,
+      quotaGroups: groups,
+      calls: Array.isArray(calls) ? calls : [],
+      store: cycleStore,
+      now: cycleNow,
+    });
+  } catch {
+    return null;
+  }
+}
+
 let activeScanPromise = null;
 let currentScanSequence = 0;
 const TRANSCRIPT_SKIP_DIRS = new Set(['steps', 'scratch', 'media', 'artifacts', 'node_modules', '.git', '__pycache__']);
 const transcriptFileCache = new Map();
 
+function waitForRemoteTokenSyncsForTest() {
+  return Promise.allSettled([...activeRemoteTokenSyncTasks.values()]);
+}
+
+function resetRemoteTokenSyncCollectorStateForTest() {
+  activeRemoteTokenSyncTasks.clear();
+  lastRemoteTokenSyncMetaByHost.clear();
+  cachedLocalTokenBase = null;
+}
+
 async function collectTokenHistoryAsync(options = {}) {
   if (options && options.remoteUserStatusOptions && typeof options.remoteUserStatusOptions.requestFn === 'function') {
-    const { remoteUserStatusOptions, ...localOpts } = options;
-    const base = await collectTokenHistoryAsync(localOpts);
-    try {
-      const remoteLive = await fetchUserStatusFromHost({
-        ...remoteUserStatusOptions,
-        force: options.force === true
-      });
-      if (remoteLive) {
-        const home = process.env.USERPROFILE || os.homedir();
-        const agDir = options.agDir || process.env.AG_DIR || path.join(home, '.gemini', 'antigravity');
-        const customSettingsAll = loadCustomPlanSettings(agDir);
-        const currentAccountKey = remoteLive?.email || null;
-        const currentCustom = resolveAccountCustomPlan(customSettingsAll, currentAccountKey);
-        const effectivePlanStatus = resolveEffectivePlanStatus(remoteLive, currentCustom, {
-          cachedLivePlan: null,
-          currentEmail: currentAccountKey
-        });
-        const compactModelConfigs = Array.isArray(remoteLive?.cascadeModelConfigs)
-          ? remoteLive.cascadeModelConfigs.map(sanitizeCascadeModelConfig).filter(Boolean)
-          : [];
-        return {
-          ...base,
-          cascadeModelConfigs: compactModelConfigs,
-          modelCapabilitiesById: remoteLive?.availableModelDetails || null,
-          planStatus: effectivePlanStatus,
-          rawPlanStatus: remoteLive,
-          customPlanSettings: currentCustom,
-          quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
-        };
+    const {
+      remoteUserStatusOptions,
+      remoteTokenSyncFn,
+      getRemoteTokenSyncStateFn,
+      onRemoteTokenSyncComplete,
+      ...localOpts
+    } = options;
+    const home = process.env.USERPROFILE || os.homedir();
+    const agDir = options.agDir || process.env.AG_DIR || path.join(home, '.gemini', 'antigravity');
+    const hostId = String(remoteUserStatusOptions.remoteHostId || '').trim();
+    const hostLabel = String(remoteUserStatusOptions.remoteLabel || hostId || 'SSH');
+
+    // Stale-while-revalidate：后台异步触发远端 SSH 聚合，绝不阻塞本机额度卡片与 cascadeModelConfigs 返回
+    let bgUpdatedDuringCall = false;
+    if (typeof remoteTokenSyncFn === 'function' && hostId && !activeRemoteTokenSyncTasks.has(hostId)) {
+      let rawSyncPromise;
+      try {
+        rawSyncPromise = Promise.resolve(remoteTokenSyncFn({ hostId, label: hostLabel, force: options.force === true }));
+      } catch (err) {
+        rawSyncPromise = Promise.reject(err);
       }
-    } catch {}
+      let trackedBg = null;
+      const clearTrackedBg = () => {
+        if (trackedBg && activeRemoteTokenSyncTasks.get(hostId) === trackedBg) {
+          activeRemoteTokenSyncTasks.delete(hostId);
+        }
+      };
+      const recordSyncFailure = (err) => {
+        const failMeta = {
+          ok: false,
+          syncing: false,
+          skipped: false,
+          hostId,
+          label: hostLabel,
+          syncedAt: null,
+          code: 'SYNC_ERROR',
+          error: err?.message || String(err),
+          detail: null,
+        };
+        lastRemoteTokenSyncMetaByHost.set(hostId, failMeta);
+        if (typeof onRemoteTokenSyncComplete === 'function') {
+          try { onRemoteTokenSyncComplete(failMeta); } catch {}
+        }
+        return failMeta;
+      };
+      trackedBg = rawSyncPromise.then(
+        (syncRes) => {
+          try {
+            if (!syncRes || syncRes.cancelled) {
+              return syncRes || null;
+            }
+            if (syncRes.ok && syncRes.data && !syncRes.skipped) {
+              const saved = upsertRemoteHostTokenUsage({
+                hostId,
+                label: syncRes.label || hostLabel,
+                syncedAt: syncRes.syncedAt || new Date().toISOString(),
+                ...syncRes.data,
+              }, options.agDir ? agDir : undefined);
+              if (saved.ok) bgUpdatedDuringCall = true;
+              const doneMeta = saved.ok
+                ? {
+                    ok: true,
+                    syncing: false,
+                    skipped: false,
+                    hostId,
+                    label: syncRes.label || hostLabel,
+                    syncedAt: syncRes.syncedAt || saved.host?.syncedAt || null,
+                    code: null,
+                    error: null,
+                    detail: null,
+                    updated: true,
+                  }
+                : {
+                    ok: false,
+                    syncing: false,
+                    skipped: false,
+                    hostId,
+                    label: syncRes.label || hostLabel,
+                    syncedAt: null,
+                    code: saved.code || 'WRITE_FAILED',
+                    error: saved.error || '保存远端用量缓存失败',
+                    detail: null,
+                  };
+              lastRemoteTokenSyncMetaByHost.set(hostId, doneMeta);
+              if (typeof onRemoteTokenSyncComplete === 'function') {
+                try { onRemoteTokenSyncComplete(doneMeta); } catch {}
+              }
+              return doneMeta;
+            }
+            const meta = {
+              ok: Boolean(syncRes.ok),
+              syncing: false,
+              skipped: Boolean(syncRes.skipped),
+              hostId: syncRes.hostId || hostId,
+              label: syncRes.label || hostLabel,
+              syncedAt: syncRes.syncedAt || null,
+              code: syncRes.code || null,
+              error: syncRes.error || null,
+              detail: syncRes.detail || null,
+            };
+            lastRemoteTokenSyncMetaByHost.set(hostId, meta);
+            if (!syncRes.skipped && typeof onRemoteTokenSyncComplete === 'function') {
+              try { onRemoteTokenSyncComplete(meta); } catch {}
+            }
+            return meta;
+          } catch (err) {
+            return recordSyncFailure(err);
+          } finally {
+            clearTrackedBg();
+          }
+        },
+        (err) => {
+          try {
+            return recordSyncFailure(err);
+          } finally {
+            clearTrackedBg();
+          }
+        }
+      );
+      activeRemoteTokenSyncTasks.set(hostId, trackedBg);
+      void trackedBg;
+    }
+
+    const statusTask = fetchUserStatusFromHost({
+      ...remoteUserStatusOptions,
+      force: options.force === true
+    }).catch(() => null);
+    const localBaseTask = collectTokenHistoryAsync({
+      ...localOpts,
+      skipQuotaCycleReconcile: true,
+    });
+
+    const [remoteLive, rawBase] = await Promise.all([statusTask, localBaseTask]);
+    let base = rawBase;
+    if (bgUpdatedDuringCall) {
+      const freshStore = loadRemoteTokenUsageStore(options.agDir ? agDir : undefined);
+      base = mergeRemoteStoreIntoHistoryPayload(rawBase, freshStore, {
+        agDir,
+        overrideAgDir: Boolean(options.agDir),
+      });
+      if (!options.agDir) {
+        refreshCachedTokenHistoryWithRemoteStore(freshStore, agDir);
+      }
+    }
+
+    let remoteSyncMeta = null;
+    if (hostId && (typeof remoteTokenSyncFn === 'function' || typeof getRemoteTokenSyncStateFn === 'function')) {
+      const sshState = typeof getRemoteTokenSyncStateFn === 'function'
+        ? getRemoteTokenSyncStateFn(hostId)
+        : null;
+      const prevMeta = lastRemoteTokenSyncMetaByHost.get(hostId) || null;
+      const isSyncing = Boolean(activeRemoteTokenSyncTasks.has(hostId) || sshState?.inFlight);
+      if (isSyncing) {
+        remoteSyncMeta = {
+          ok: true,
+          syncing: true,
+          skipped: false,
+          hostId,
+          label: sshState?.label || prevMeta?.label || hostLabel,
+          syncedAt: sshState?.syncedAt || prevMeta?.syncedAt || null,
+          code: null,
+          error: null,
+          detail: null,
+        };
+      } else if (sshState) {
+        if (sshState.lastErrorAt > sshState.lastSuccessAt) {
+          remoteSyncMeta = {
+            ok: false,
+            syncing: false,
+            skipped: false,
+            hostId,
+            label: sshState.label || hostLabel,
+            syncedAt: sshState.syncedAt || null,
+            code: sshState.lastErrorCode || 'SSH_FAILED',
+            error: sshState.lastError || 'SSH 同步远端用量失败',
+            detail: sshState.lastErrorDetail || null,
+          };
+        } else if (sshState.lastSuccessAt > 0) {
+          remoteSyncMeta = {
+            ok: true,
+            syncing: false,
+            skipped: false,
+            hostId,
+            label: sshState.label || hostLabel,
+            syncedAt: sshState.syncedAt || null,
+            code: null,
+            error: null,
+            detail: null,
+          };
+        }
+      } else if (prevMeta && !prevMeta.cancelled) {
+        remoteSyncMeta = { ...prevMeta, syncing: false };
+      }
+    }
+
+    if (remoteLive) {
+      const customSettingsAll = loadCustomPlanSettings(agDir);
+      const currentAccountKey = remoteLive?.email || null;
+      const currentCustom = resolveAccountCustomPlan(customSettingsAll, currentAccountKey);
+      const effectivePlanStatus = resolveEffectivePlanStatus(remoteLive, currentCustom, {
+        cachedLivePlan: null,
+        currentEmail: currentAccountKey
+      });
+      const compactModelConfigs = Array.isArray(remoteLive?.cascadeModelConfigs)
+        ? remoteLive.cascadeModelConfigs.map(sanitizeCascadeModelConfig).filter(Boolean)
+        : [];
+      const mergedCalls = Object.values(loadPricingLedger(options.agDir ? agDir : undefined).calls || {});
+      const liveGroups = Array.isArray(remoteLive?.modelQuotaGroups) ? remoteLive.modelQuotaGroups : [];
+      const quotaCycleSummary = reconcileAndBuildQuotaCycleSummary({
+        agDir,
+        accountEmail: currentAccountKey,
+        tierName: effectivePlanStatus?.tierName || null,
+        liveGroups,
+        liveFetchSucceeded: true,
+        customSettingsAll,
+        calls: mergedCalls,
+        now: Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now(),
+      });
+      if (!options.agDir && currentAccountKey) {
+        const normRemoteEmail = normalizeEmailKey(currentAccountKey);
+        const remoteCacheEntry = remoteHostUserStatusCache.get(normalizeQuotaHostKey(hostId || 'ssh'));
+        const remoteCachedAt = Number(remoteCacheEntry?.at) || 0;
+        if (
+          cachedHostUserStatus &&
+          normalizeEmailKey(cachedHostUserStatus.email) === normRemoteEmail &&
+          liveGroups.length > 0 &&
+          remoteCachedAt > cachedHostUserStatusAt
+        ) {
+          cachedHostUserStatus = {
+            ...cachedHostUserStatus,
+            modelQuotaGroups: liveGroups,
+          };
+          cachedHostUserStatusAt = remoteCachedAt;
+        }
+        if (
+          quotaCycleSummary &&
+          cachedTokenHistory &&
+          normalizeEmailKey(cachedTokenHistory.planStatus?.email) === normRemoteEmail
+        ) {
+          cachedTokenHistory.quotaCycleSummary = quotaCycleSummary;
+        }
+      }
+      return {
+        ...base,
+        cascadeModelConfigs: compactModelConfigs,
+        modelCapabilitiesById: remoteLive?.availableModelDetails || null,
+        planStatus: effectivePlanStatus,
+        rawPlanStatus: remoteLive,
+        customPlanSettings: currentCustom,
+        remoteTokenSync: remoteSyncMeta,
+        quotaCycleSummary
+      };
+    }
     const emptyRemotePlan = parseUserPlanStatus(null);
     return {
       ...base,
@@ -1188,7 +2041,15 @@ async function collectTokenHistoryAsync(options = {}) {
       planStatus: emptyRemotePlan,
       rawPlanStatus: emptyRemotePlan,
       customPlanSettings: null,
-      quotaCycleSummary: { supported: false, ready: false, reason: 'ssh_remote', scope: 'ssh', groups: [] }
+      remoteTokenSync: remoteSyncMeta,
+      quotaCycleSummary: buildQuotaCycleSummary({
+        accountEmail: null,
+        tierName: null,
+        quotaGroups: [],
+        calls: [],
+        store: loadQuotaCycleStore(agDir),
+        now: Number.isFinite(Number(options.now)) ? Number(options.now) : Date.now(),
+      })
     };
   }
   const hasPendingLocalQuotaRefresh = !options.agDir && pendingQuotaForceRefreshHosts.has('local');
@@ -1400,10 +2261,12 @@ async function collectTokenHistoryAsync(options = {}) {
           if (tot > 0 && dateKey) {
             const eventId = event.callId || event.responseId || event.chatModel?.usage?.responseId || `${job.path}#${event.step_index ?? i}`;
             const modelKey = normalizeModelId(model);
+            const brainConvMatch = String(job.path || '').match(/[\\/]brain[\\/]([^\\/]+)[\\/]/);
+            const transcriptCascadeId = event.cascadeId || (brainConvMatch && brainConvMatch[1]) || path.basename(job.path, '.jsonl');
             const reqObj = {
               callId: eventId,
               source: job.source,
-              cascadeId: event.cascadeId || path.basename(job.path, '.jsonl'),
+              cascadeId: transcriptCascadeId,
               model,
               modelKey,
               inputTokens: inp,
@@ -1476,7 +2339,7 @@ async function collectTokenHistoryAsync(options = {}) {
     ...Object.keys(mergedCli)
   ]);
 
-  const dailyMapAll = {};
+  const localDailyMapAll = {};
   for (const k of Array.from(allDateKeys).sort()) {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(k)) continue;
     registerDate(k);
@@ -1498,7 +2361,7 @@ async function collectTokenHistoryAsync(options = {}) {
     }
 
     const unRec = mergedLegacyUnallocated[k] || { total: 0, input: 0, output: 0, cache: 0, steps: 0 };
-    dailyMapAll[k] = {
+    localDailyMapAll[k] = {
       total: (dRec.total || 0) + (cRec.total || 0) + (unRec.total || 0),
       input: (dRec.input || 0) + (cRec.input || 0) + (unRec.input || 0),
       output: (dRec.output || 0) + (cRec.output || 0) + (unRec.output || 0),
@@ -1507,9 +2370,26 @@ async function collectTokenHistoryAsync(options = {}) {
     };
   }
 
-  // 7. 计算各项聚合统计指标
+  // 6.5 读取并合并 SSH 远端主机已同步的按天用量缓存（独立文件存储，不污染本机 v1/v2 归档与本机周期占比）
   const now = new Date();
   const todayKey = formatLocalDateKey(now);
+  const localEarliestDate = earliestDate || todayKey;
+  const localInstallId = readLocalInstallationId(agDir);
+  const remoteStore = loadRemoteTokenUsageStore(options.agDir ? agDir : undefined);
+  const preLedgerCalls = Object.values(loadPricingLedger(options.agDir ? agDir : undefined).calls || {});
+  const remoteAgg = aggregateRemoteTokenUsage(remoteStore, {
+    localInstallationId: localInstallId,
+    todayKey,
+    ledgerCalls: preLedgerCalls,
+  });
+  const mergedSsh = remoteAgg.dailyMap;
+  if (remoteAgg.earliestDate) registerDate(remoteAgg.earliestDate);
+
+  const dailyMapAll = {};
+  addDailyMapInto(dailyMapAll, localDailyMapAll);
+  addDailyMapInto(dailyMapAll, mergedSsh);
+
+  // 7. 计算各项聚合统计指标
   const monthPrefix = todayKey.slice(0, 7);
   const yearPrefix = todayKey.slice(0, 4);
   if (!earliestDate) earliestDate = todayKey;
@@ -1540,11 +2420,12 @@ async function collectTokenHistoryAsync(options = {}) {
     }
   }
 
-  const totalConversations = Math.max(
+  const localTotalConversations = Math.max(
     legacyV1Archive.maxConversations || 0,
     transcriptJobs.length,
     desktopPbCount + cliPbCount
   );
+  const totalConversations = localTotalConversations + (remoteAgg.conversationsCount || 0);
 
   // 8. 自动识别套餐与用户自定义设置合并（实际读取优先于自定义优先于未知）
   const fetchedLivePlanStatus = await fetchUserStatusFromHost(options);
@@ -1578,36 +2459,33 @@ async function collectTokenHistoryAsync(options = {}) {
   }
   const mergedCalls = Object.values(loadPricingLedger(options.agDir ? agDir : undefined).calls || {});
 
-  // 9. 本机重置周期（周/主额度窗口）自动追踪与拼车对账汇总
-  let quotaCycleSummary = null;
-  try {
-    const cycleNow = Number.isFinite(Number(options.now)) ? Number(options.now) : now.getTime();
-    const cycleStore = loadQuotaCycleStore(agDir);
-    const knownSettingsAccounts = Object.keys(customSettingsAll.accounts || {}).filter(k => k && k !== 'default');
-    const knownCycleAccounts = Object.keys(cycleStore.accounts || {}).filter(Boolean);
-    const multiAccountDetected = new Set([...knownSettingsAccounts, ...knownCycleAccounts]).size > 1;
-    const liveGroups = Array.isArray(livePlanStatus?.modelQuotaGroups) ? livePlanStatus.modelQuotaGroups : [];
-    if (liveFetchSucceeded && currentAccountKey && liveGroups.length > 0) {
-      const recRes = reconcileAccountQuotaCycles(cycleStore, currentAccountKey, liveGroups, {
-        now: cycleNow,
-        multiAccountDetected,
-        calls: mergedCalls
-      });
-      if (recRes.changed) {
-        saveQuotaCycleStore(cycleStore, agDir);
+  // 9. 本机重置周期（周/主额度窗口）自动追踪与拼车对账汇总（包含从本机发起的同账号 SSH 调用）
+  const liveGroups = Array.isArray(livePlanStatus?.modelQuotaGroups) ? livePlanStatus.modelQuotaGroups : [];
+  if (!options.agDir && liveFetchSucceeded && currentAccountKey && liveGroups.length > 0 && cachedHostUserStatusAt > 0) {
+    const normLocalEmail = normalizeEmailKey(currentAccountKey);
+    for (const [k, entry] of remoteHostUserStatusCache.entries()) {
+      if (
+        entry?.data &&
+        normalizeEmailKey(entry.data.email) === normLocalEmail &&
+        (Number(entry.at) || 0) < cachedHostUserStatusAt
+      ) {
+        remoteHostUserStatusCache.set(k, {
+          data: { ...entry.data, modelQuotaGroups: liveGroups },
+          at: cachedHostUserStatusAt,
+        });
       }
     }
-    quotaCycleSummary = buildQuotaCycleSummary({
-      accountEmail: currentAccountKey,
-      tierName: effectivePlanStatus?.tierName || null,
-      quotaGroups: liveGroups,
-      calls: mergedCalls,
-      store: cycleStore,
-      now: cycleNow
-    });
-  } catch {
-    quotaCycleSummary = null;
   }
+  const quotaCycleSummary = reconcileAndBuildQuotaCycleSummary({
+    agDir,
+    accountEmail: currentAccountKey,
+    tierName: effectivePlanStatus?.tierName || null,
+    liveGroups,
+    liveFetchSucceeded: liveFetchSucceeded && options.skipQuotaCycleReconcile !== true,
+    customSettingsAll,
+    calls: mergedCalls,
+    now: Number.isFinite(Number(options.now)) ? Number(options.now) : now.getTime(),
+  });
 
   const speedRecords = mergedCalls
     .filter(c => isValidSpeedSample(c))
@@ -1658,6 +2536,12 @@ async function collectTokenHistoryAsync(options = {}) {
         dirExists: fs.existsSync(agCliDir),
         conversationsCount: cliPbCount,
         transcriptsCount: transcriptJobs.filter(j => j.source === 'cli').length
+      },
+      ssh: {
+        hostsCount: remoteAgg.hosts.length,
+        conversationsCount: remoteAgg.conversationsCount,
+        transcriptsCount: remoteAgg.transcriptsCount,
+        hosts: remoteAgg.hosts
       }
     },
     planStatus: effectivePlanStatus,
@@ -1686,8 +2570,10 @@ async function collectTokenHistoryAsync(options = {}) {
       all: dailyMapAll,
       desktop: mergedDesktop,
       cli: mergedCli,
+      ssh: mergedSsh,
       legacyUnallocated: mergedLegacyUnallocated
-    }
+    },
+    dailyMapByRemoteHost: remoteAgg.dailyMapByHost
   };
 
   // 检查是否已被后续强制并发采集超越：若已过时，放弃写盘与更新全局缓存
@@ -1695,9 +2581,16 @@ async function collectTokenHistoryAsync(options = {}) {
     return out;
   }
 
-  // 持久化保存到 v2 与 v1 归档（仅在数据变化或文件不存在时原子写入，减少高频磁盘 I/O）
+  // 持久化保存到 v2 与 v1 归档（严格仅落盘本机用量，防止 SSH 远端用量混入 legacyUnallocated 导致重复累加）
   try {
-    const archiveSig = `${agDir}|${earliestDate}|${totalConversations}|${grandTotalTokens}|${totalSteps}|${effectivePlanStatus?.tierKey || ''}|${effectivePlanStatus?.tierName || ''}|${effectivePlanStatus?.email || ''}`;
+    let localGrandTotal = 0;
+    let localSteps = 0;
+    for (const v of Object.values(localDailyMapAll)) {
+      if (!v) continue;
+      localGrandTotal += v.total || 0;
+      localSteps += v.steps || 0;
+    }
+    const archiveSig = `${agDir}|${localEarliestDate}|${localTotalConversations}|${localGrandTotal}|${localSteps}|${effectivePlanStatus?.tierKey || ''}|${effectivePlanStatus?.tierName || ''}|${effectivePlanStatus?.email || ''}`;
     const shouldWriteArchive = options.agDir || archiveSig !== collectTokenHistoryAsync._lastArchiveSig || !fs.existsSync(archivePathV2) || !fs.existsSync(archivePathV1);
     if (shouldWriteArchive) {
       collectTokenHistoryAsync._lastArchiveSig = archiveSig;
@@ -1709,20 +2602,25 @@ async function collectTokenHistoryAsync(options = {}) {
       }
       const v2Payload = {
         version: '2.0.0',
-        firstUseDate: earliestDate,
+        firstUseDate: localEarliestDate,
         updatedAt: out.updatedAt,
-        maxConversations: totalConversations,
+        maxConversations: localTotalConversations,
         planStatus: persistedPlanStatus,
-        dailyMapBySource: out.dailyMapBySource
+        dailyMapBySource: {
+          all: localDailyMapAll,
+          desktop: mergedDesktop,
+          cli: mergedCli,
+          legacyUnallocated: mergedLegacyUnallocated
+        }
       };
       safeWriteJsonSync(archivePathV2, v2Payload);
 
-      // 同时写回 v1 格式以保持向下完全兼容
+      // 同时写回 v1 格式以保持向下完全兼容（仅包含本机用量）
       const v1Payload = {
-        firstUseDate: earliestDate,
-        maxConversations: totalConversations,
+        firstUseDate: localEarliestDate,
+        maxConversations: localTotalConversations,
         updatedAt: out.updatedAt,
-        dailyMap: dailyMapAll
+        dailyMap: localDailyMapAll
       };
       safeWriteJsonSync(archivePathV1, v1Payload);
     }
@@ -1731,6 +2629,12 @@ async function collectTokenHistoryAsync(options = {}) {
   if (!options.agDir) {
     cachedTokenHistory = out;
     cachedTokenHistoryAt = Date.now();
+    cachedLocalTokenBase = {
+      agDir,
+      localDailyMapAll,
+      localTotalConversations,
+      localEarliestDate,
+    };
   }
   return out;
   })();
@@ -1762,7 +2666,7 @@ function collectTokenHistory(options = {}) {
     planStatus: parseUserPlanStatus(null),
     summary: { grandTotalTokens: 0, todayTokens: 0, monthTokens: 0, yearTokens: 0, totalConversations: 0, activeDaysCount: 0 },
     dailyMap: {},
-    dailyMapBySource: { all: {}, desktop: {}, cli: {} }
+    dailyMapBySource: { all: {}, desktop: {}, cli: {}, ssh: {} }
   };
 }
 
@@ -1770,27 +2674,37 @@ function resolveQuotaCycleContext(payload = {}, options = {}) {
   const targetDir = typeof options === 'string'
     ? options
     : (options?.agDir || payload?.agDir || null);
+  const isRemoteScope = options?.isRemoteScope === true || payload?.isRemoteScope === true;
   const home = process.env.USERPROFILE || os.homedir();
   const agDir = targetDir || process.env.AG_DIR || path.join(home, '.gemini', 'antigravity');
   const accountEmail = normalizeEmailKey(
-    payload?.accountEmail ||
-    options?.accountEmail ||
-    (!targetDir ? (cachedHostUserStatus?.email || cachedTokenHistory?.planStatus?.email || '') : '')
+    (isRemoteScope
+      ? (options?.accountEmail || payload?.accountEmail)
+      : (payload?.accountEmail || options?.accountEmail)) ||
+    (!targetDir && !isRemoteScope ? (cachedHostUserStatus?.email || cachedTokenHistory?.planStatus?.email || '') : '')
   );
   const tierName =
     payload?.tierName ||
     options?.tierName ||
-    (!targetDir ? (cachedHostUserStatus?.tierName || cachedTokenHistory?.planStatus?.tierName || null) : null);
+    (!targetDir && !isRemoteScope ? (cachedHostUserStatus?.tierName || cachedTokenHistory?.planStatus?.tierName || null) : null);
   const quotaGroups = Array.isArray(options?.quotaGroups)
     ? options.quotaGroups
     : (Array.isArray(payload?.quotaGroups)
         ? payload.quotaGroups
-        : (!targetDir
+        : (!targetDir && !isRemoteScope
             ? (cachedHostUserStatus?.modelQuotaGroups || cachedTokenHistory?.rawPlanStatus?.modelQuotaGroups || [])
             : []));
   const now = Number.isFinite(Number(options?.now)) ? Number(options.now) : Date.now();
   const ledgerCalls = Object.values(loadPricingLedger(targetDir || undefined).calls || {});
-  return { targetDir, agDir, accountEmail, tierName, quotaGroups, now, ledgerCalls };
+  return { targetDir, isRemoteScope, agDir, accountEmail, tierName, quotaGroups, now, ledgerCalls };
+}
+
+function syncCachedLocalQuotaCycleSummary(ctx, summary) {
+  if (ctx.targetDir) return;
+  if (!ctx.isRemoteScope || normalizeEmailKey(cachedTokenHistory?.planStatus?.email) === ctx.accountEmail) {
+    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = summary;
+    cachedTokenHistoryAt = 0;
+  }
 }
 
 function saveQuotaCycleConfig(payload = {}, options = {}) {
@@ -1813,10 +2727,7 @@ function saveQuotaCycleConfig(payload = {}, options = {}) {
     store,
     now: ctx.now
   });
-  if (!ctx.targetDir) {
-    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = summary;
-    cachedTokenHistoryAt = 0;
-  }
+  syncCachedLocalQuotaCycleSummary(ctx, summary);
   return { ok: true, config: upd.config, summary };
 }
 
@@ -1844,10 +2755,7 @@ function resetQuotaCycleManual(payload = {}, options = {}) {
     store,
     now: ctx.now
   });
-  if (!ctx.targetDir) {
-    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = summary;
-    cachedTokenHistoryAt = 0;
-  }
+  syncCachedLocalQuotaCycleSummary(ctx, summary);
   return { ok: true, resetKeys: resetRes.resetKeys, summary };
 }
 
@@ -1896,7 +2804,7 @@ function calibrateQuotaCycleGroup(payload = {}, options = {}) {
     nextRefTokens = Math.round(group.weightedTokens / (pctNum / 100));
   } else {
     if (!group.canCalibrate || !group.suggestedReferenceWeightedTokens) {
-      return { ok: false, error: '本轮需先独立消耗至少 2% 额度且有本机消耗记录后才可一键校准' };
+      return { ok: false, error: '本轮需先累计至少 2% 本机观测降幅且有本机消耗记录后才可一键校准' };
     }
     nextRefTokens = group.suggestedReferenceWeightedTokens;
   }
@@ -1921,15 +2829,13 @@ function calibrateQuotaCycleGroup(payload = {}, options = {}) {
     store,
     now: ctx.now
   });
-  if (!ctx.targetDir) {
-    if (cachedTokenHistory) cachedTokenHistory.quotaCycleSummary = nextSummary;
-    cachedTokenHistoryAt = 0;
-  }
+  syncCachedLocalQuotaCycleSummary(ctx, nextSummary);
   return {
     ok: true,
     groupKey: group.groupKey,
     referenceWeightedTokens: nextRefTokens,
     observedAccountDrop: group.observedAccountDrop,
+    calibrationDrop: group.calibrationDrop,
     summary: nextSummary
   };
 }
@@ -1946,8 +2852,11 @@ module.exports = {
   formatLocalDateKey,
   recordModelCalls,
   markConversationTurnCompleted,
+  scheduleQuotaBaselineRefresh,
   invalidateLocalAccountCaches,
   invalidateRemoteAccountCaches,
+  getCachedRemoteHostUserStatus,
+  getCachedRemoteHostEmail,
   QUOTA_FORCE_REFRESH_MIN_INTERVAL_MS,
   flushPricingLedger,
   loadPricingLedger,
@@ -1968,5 +2877,12 @@ module.exports = {
   savePluginSettings,
   saveQuotaCycleConfig,
   resetQuotaCycleManual,
-  calibrateQuotaCycleGroup
+  calibrateQuotaCycleGroup,
+  getRemoteTokenUsagePath,
+  loadRemoteTokenUsageStore,
+  saveRemoteTokenUsageStore,
+  upsertRemoteHostTokenUsage,
+  aggregateRemoteTokenUsage,
+  waitForRemoteTokenSyncsForTest,
+  resetRemoteTokenSyncCollectorStateForTest,
 };

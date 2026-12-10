@@ -23,6 +23,10 @@ import sys
 PCLNTAB_MAGICS = (0xFFFFFFF1, 0xFFFFFFF0)
 FREE_TIE = bytes.fromhex("667265652d746965")
 FUNC_REGION = "authclient.ValidateAndOnboardAccount"
+REGION_FUNCS = (
+    "authclient.checkFreeTierEligibility",
+    "authclient.ValidateAndOnboardAccount",
+)
 
 
 class PatchError(Exception):
@@ -251,22 +255,41 @@ def build_functions(data, container):
                 if no < 0 or fnm + no >= len(data):
                     continue
                 nm = read_cstr(data, fnm + no, 512)
-                if nm == FUNC_REGION or nm.endswith("/" + FUNC_REGION) or nm.endswith("." + FUNC_REGION):
-                    neo = struct.unpack_from("<I", data, ft + (k + 1) * 8)[0]
-                    found[FUNC_REGION] = {
-                        "name": nm,
-                        "entryoff": eo,
-                        "next_entryoff": neo,
-                        "size": max(0, neo - eo),
-                        "fn_start": go_toff + eo,
-                        "fn_end": go_toff + neo,
-                        "fn_va": go_tva + eo,
-                    }
+                for suf in REGION_FUNCS:
+                    if suf not in found and (nm == suf or nm.endswith("/" + suf) or nm.endswith("." + suf)):
+                        neo = struct.unpack_from("<I", data, ft + (k + 1) * 8)[0]
+                        found[suf] = {
+                            "name": nm,
+                            "entryoff": eo,
+                            "next_entryoff": neo,
+                            "size": max(0, neo - eo),
+                            "fn_start": go_toff + eo,
+                            "fn_end": go_toff + neo,
+                            "fn_va": go_tva + eo,
+                        }
+                if len(found) == len(REGION_FUNCS):
                     break
 
             return found, go_tva, go_toff, source, nfunc
 
     raise PatchError("Go .gopclntab not found")
+
+
+def is_x64_early_return_nil(b, pos, fn_e):
+    if pos is None or pos < 0 or pos >= fn_e:
+        return False
+    lim = min(fn_e, pos + 0x18)
+    has_zero_eax = False
+    for i in range(pos, lim):
+        if b[i] == 0xE8:
+            return False
+        if (i + 1 < lim and b[i] in (0x31, 0x33) and b[i + 1] == 0xC0) or (
+            i + 4 < lim and b[i] == 0xB8 and b[i + 1] == 0 and b[i + 2] == 0 and b[i + 3] == 0 and b[i + 4] == 0
+        ):
+            has_zero_eax = True
+        if b[i] == 0xC3:
+            return has_zero_eax
+    return False
 
 
 def analyze_region_x64(b, fn_s, fn_e):
@@ -341,9 +364,11 @@ def analyze_region_x64(b, fn_s, fn_e):
         elif tail_end + 5 <= fn_e and b[tail_end] == 0xE9:
             imm_brk = tail_end + 5 + struct.unpack_from("<i", b, tail_end + 1)[0]
         is_brk = imm_brk is not None and imm_brk in exits
-        has_body = (not is_brk) and tgt == ltop and any(d > tail_end + 0x10 for d in exits)
+        is_ret = (not is_brk) and is_x64_early_return_nil(b, imm_brk if imm_brk is not None else tail_end, fn_e)
+        is_alw = is_brk or is_ret
+        has_body = (not is_alw) and tgt == ltop and any(d > tail_end + 0x10 for d in exits)
         seen.add(jo)
-        cands.append((jo, st, pbytes, has_body, is_brk))
+        cands.append((jo, st, pbytes, has_body, is_alw))
     inel = [c for c in cands if c[3]]
     alw = [c for c in cands if c[4] and not c[3]]
     if len(inel) != 1 or any(c[1] != "unpatched" for c in alw):
@@ -360,6 +385,25 @@ def analyze_region_a64(b, fn_s, fn_e):
 
     def dec_b(w, o):
         return o + sxt(w & 0x03FFFFFF, 26) * 4 if (w & 0xFC000000) == 0x14000000 else None
+
+    def is_early_return_nil(start_off):
+        if start_off < 0 or start_off + 4 > fn_e:
+            return False
+        pos = start_off
+        jt = dec_b(struct.unpack_from("<I", b, pos)[0], pos)
+        if jt is not None and 0 <= jt and jt + 4 <= fn_e:
+            pos = jt
+        lim = min(fn_e, pos + 0x20)
+        has_zero_x0 = False
+        for off in range(pos, lim - 3, 4):
+            w = struct.unpack_from("<I", b, off)[0]
+            if (w & 0xFC000000) == 0x94000000 or (w & 0xFFFFFC1F) == 0xD63F0000:
+                return False
+            if w in (0xAA1F03E0, 0x2A1F03E0, 0xD2800000, 0x52800000):
+                has_zero_x0 = True
+            if w == 0xD65F03C0:
+                return has_zero_x0
+        return False
 
     cands = []
     for p in range(fn_s, fn_e - 20, 4):
@@ -391,9 +435,11 @@ def analyze_region_a64(b, fn_s, fn_e):
                 exits.append(d)
         if not exits:
             continue
-        has_body = any(d > te for d in exits)
         is_brk = all(d == te for d in exits)
-        cands.append((p + 4, st, t_off, has_body, is_brk))
+        is_ret = (not is_brk) and is_early_return_nil(te)
+        is_alw = is_brk or is_ret
+        has_body = (not is_alw) and any(d > te for d in exits)
+        cands.append((p + 4, st, t_off, has_body, is_alw))
     inel = [c for c in cands if c[3]]
     alw = [c for c in cands if c[4] and not c[3]]
     if len(inel) != 1 or any(c[1] != "unpatched" for c in alw):
@@ -405,22 +451,32 @@ def analyze_region_a64(b, fn_s, fn_e):
 
 
 def patch_region(data, funcs, arch):
-    if FUNC_REGION not in funcs:
-        raise PatchError(f"{FUNC_REGION}: symbol not found")
-    fn = funcs[FUNC_REGION]
-    fn_s = fn["fn_start"]
-    fn_e = min(len(data), fn["fn_end"])
-    hit = analyze_region_a64(data, fn_s, fn_e) if arch == "arm64" else analyze_region_x64(data, fn_s, fn_e)
-    if hit is None:
-        raise PatchError(f"{FUNC_REGION}: present but free-tier branch pattern could not be matched safely")
-    bo, st, pbytes = hit
+    present = [(sym, funcs[sym]) for sym in REGION_FUNCS if sym in funcs]
+    if not present:
+        raise PatchError(f"{' / '.join(REGION_FUNCS)}: symbol not found")
+    hits = []
+    for sym, fn in present:
+        fn_s = fn["fn_start"]
+        fn_e = min(len(data), fn["fn_end"])
+        if fn_e <= fn_s + 24:
+            continue
+        hit = analyze_region_a64(data, fn_s, fn_e) if arch == "arm64" else analyze_region_x64(data, fn_s, fn_e)
+        if hit is not None:
+            hits.append((sym, fn_s, fn_e, hit))
+    if len(hits) == 0:
+        checked = ", ".join(sym for sym, _ in present)
+        raise PatchError(f"{checked}: present but free-tier branch pattern could not be matched safely")
+    if len(hits) > 1:
+        matched = ", ".join(sym for sym, _, _, _ in hits)
+        raise PatchError(f"{matched}: ambiguous free-tier branch match across multiple functions")
+    sym, fn_s, fn_e, (bo, st, pbytes) = hits[0]
     if st == "patched":
-        return False, f"{FUNC_REGION}: already patched (@ file {bo:#x})"
+        return False, f"{sym}: already patched (@ file {bo:#x})"
     data[bo:bo + len(pbytes)] = pbytes
     verify = analyze_region_a64(data, fn_s, fn_e) if arch == "arm64" else analyze_region_x64(data, fn_s, fn_e)
     if verify is None or verify[0] != bo or verify[1] != "patched":
-        raise PatchError(f"{FUNC_REGION}: in-memory verification failed after patching")
-    return True, f"{FUNC_REGION}: patched free-tier branch @ file {bo:#x} ({pbytes.hex(' ')})"
+        raise PatchError(f"{sym}: in-memory verification failed after patching")
+    return True, f"{sym}: patched free-tier branch @ file {bo:#x} ({pbytes.hex(' ')})"
 
 
 def assert_not_official_antigravity(path):
@@ -583,10 +639,13 @@ def main():
     print(f"[i] {src_real}\n[i] format={container['format']} arch={arch} "
           f"go_text_va={go_tva:#x} go_text_off={go_toff:#x} ({go_src}) symbols={total_syms}")
 
-    if FUNC_REGION in funcs:
-        print(f"[i] {FUNC_REGION} -> va={funcs[FUNC_REGION]['fn_va']:#x} off={funcs[FUNC_REGION]['fn_start']:#x}")
-    else:
-        print(f"[i] {FUNC_REGION} -> MISSING")
+    printed_any = False
+    for sym in REGION_FUNCS:
+        if sym in funcs:
+            print(f"[i] {sym} -> va={funcs[sym]['fn_va']:#x} off={funcs[sym]['fn_start']:#x}")
+            printed_any = True
+    if not printed_any:
+        print(f"[i] {' / '.join(REGION_FUNCS)} -> MISSING")
 
     if args.locate:
         return

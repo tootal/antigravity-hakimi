@@ -60,6 +60,7 @@ const {
   findMatchingProfile,
   upsertProfileWithSecret,
   detectRunningAgyCliProcesses,
+  recoverStalePausedSupervisors,
   cleanupAccountLocalResidue,
   executeColdAccountJob,
 } = coldHelper;
@@ -178,6 +179,9 @@ function getAccountsStatus(options = {}) {
   if (unsupported) return unsupported;
 
   const stateDir = resolveStateDir(options);
+  try {
+    recoverStalePausedSupervisors({ ...options, stateDir });
+  } catch {}
   const kc = resolveKeychain(options);
   const registry = loadProfilesRegistry({ stateDir });
 
@@ -302,6 +306,9 @@ function saveCurrentAccount(payload = {}, options = {}) {
   if (unsupported) return unsupported;
 
   const stateDir = resolveStateDir(options);
+  try {
+    recoverStalePausedSupervisors({ ...options, stateDir });
+  } catch {}
   const kc = resolveKeychain(options);
   const registry = loadProfilesRegistry({ stateDir });
 
@@ -430,8 +437,11 @@ function startColdSwitchAccount(payload = {}, options = {}) {
   const unsupported = ensureSupported(options);
   if (unsupported) return unsupported;
 
-  const agyBlocked = checkAgyCliPreFlight(options);
-  if (agyBlocked) return agyBlocked;
+  const autoManageAgy = Boolean(payload?.autoManageAgy === true || options.autoManageAgy === true);
+  if (!autoManageAgy) {
+    const agyBlocked = checkAgyCliPreFlight(options);
+    if (agyBlocked) return agyBlocked;
+  }
 
   const targetId = sanitizeProfileId(payload.targetId || payload.id);
   if (!targetId) {
@@ -439,6 +449,9 @@ function startColdSwitchAccount(payload = {}, options = {}) {
   }
 
   const stateDir = resolveStateDir(options);
+  try {
+    recoverStalePausedSupervisors({ ...options, stateDir });
+  } catch {}
   const kc = resolveKeychain(options);
   const registry = loadProfilesRegistry({ stateDir });
   const targetProfile = registry.profiles.find((p) => p.id === targetId);
@@ -479,6 +492,7 @@ function startColdSwitchAccount(payload = {}, options = {}) {
   const job = {
     action: 'switch',
     targetId,
+    autoManageAgy,
     currentEmail: rawCurrentEmail || currentEmail,
     currentTierName: sanitizeTierName(payload.currentTierName || options.currentTierName || ''),
     appBundlePath,
@@ -516,10 +530,16 @@ function startColdPrepareAddAccount(payload = {}, options = {}) {
   const unsupported = ensureSupported(options);
   if (unsupported) return unsupported;
 
-  const agyBlocked = checkAgyCliPreFlight(options);
-  if (agyBlocked) return agyBlocked;
+  const autoManageAgy = Boolean(payload?.autoManageAgy === true || options.autoManageAgy === true);
+  if (!autoManageAgy) {
+    const agyBlocked = checkAgyCliPreFlight(options);
+    if (agyBlocked) return agyBlocked;
+  }
 
   const stateDir = resolveStateDir(options);
+  try {
+    recoverStalePausedSupervisors({ ...options, stateDir });
+  } catch {}
   let appBundlePath;
   try {
     appBundlePath = resolveTargetAppBundlePath(options);
@@ -537,6 +557,7 @@ function startColdPrepareAddAccount(payload = {}, options = {}) {
 
   const job = {
     action: 'prepare-add',
+    autoManageAgy,
     currentEmail: String(payload.currentEmail || options.currentEmail || '').trim(),
     currentTierName: sanitizeTierName(payload.currentTierName || options.currentTierName || ''),
     appBundlePath,
@@ -603,6 +624,9 @@ function removeAccount(payload = {}, options = {}) {
   if (!targetId) return { ok: false, supported: true, error: '未指定要删除的账号' };
 
   const stateDir = resolveStateDir(options);
+  try {
+    recoverStalePausedSupervisors({ ...options, stateDir });
+  } catch {}
   const kc = resolveKeychain(options);
   const registry = loadProfilesRegistry({ stateDir });
   const exists = registry.profiles.some((p) => p.id === targetId);
@@ -765,6 +789,9 @@ function getRemoteAccountsStatus(options = {}) {
   if (unsupported) return unsupported;
 
   const stateDir = resolveStateDir(options);
+  try {
+    recoverStalePausedSupervisors({ ...options, stateDir });
+  } catch {}
   const kc = resolveKeychain(options);
   const registry = loadProfilesRegistry({ stateDir });
 
@@ -850,6 +877,9 @@ function prepareRemoteSwitchAccountPayload(payload = {}, options = {}) {
   }
 
   const stateDir = resolveStateDir(options);
+  try {
+    recoverStalePausedSupervisors({ ...options, stateDir });
+  } catch {}
   const kc = resolveKeychain(options);
   const registry = loadProfilesRegistry({ stateDir });
   const targetProfile = registry.profiles.find((p) => p.id === targetId);
@@ -925,10 +955,25 @@ function touchProfileLastUsed(targetId, options = {}) {
   const registry = loadProfilesRegistry({ stateDir });
   const idx = registry.profiles.findIndex((p) => p.id === cleanId);
   if (idx < 0) return false;
+  const now = new Date().toISOString();
   registry.profiles[idx] = {
     ...registry.profiles[idx],
-    lastUsedAt: new Date().toISOString(),
+    lastUsedAt: now,
   };
+  const outgoingEmail = normalizeEmail(options.outgoingEmail || '');
+  if (outgoingEmail) {
+    const prev = findMatchingProfile(registry.profiles, { currentEmail: outgoingEmail });
+    if (prev && prev.id !== cleanId) {
+      const prevIdx = registry.profiles.findIndex((p) => p.id === prev.id);
+      if (prevIdx >= 0) {
+        registry.profiles[prevIdx] = {
+          ...registry.profiles[prevIdx],
+          lastUsedAt: now,
+          lastSwitchedOutAt: now,
+        };
+      }
+    }
+  }
   return Boolean(saveProfilesRegistry(registry, { stateDir }).ok);
 }
 

@@ -279,3 +279,86 @@ test('settings card degrades gracefully when host bridge lacks networkSettings A
   assert.equal(elements['network-settings-badge'].textContent, 'mod.readFail');
   assert.equal(elements['network-result'].textContent, 'msg.noHostBridge');
 });
+
+test('window proxy configuration only targets local defaultSession and never overwrites SSH partition sessions', () => {
+  const { shouldConfigureWindowProxySession } = require('../payload/dist/meter-main');
+  const defaultSession = { setProxy: async () => {} };
+  const sshPartitionSession = { setProxy: async () => {} };
+  const localWin = { id: 1 };
+  const sshWin = { id: 2 };
+
+  // Local window on defaultSession receives proxy configuration
+  assert.equal(
+    shouldConfigureWindowProxySession(localWin, { session: defaultSession }, {
+      defaultSession,
+      getRemoteBackendForWindow: () => null
+    }),
+    true
+  );
+
+  // Remote SSH window before registerRemoteWindow runs: getRemoteBackendForWindow is still null,
+  // but its isolated partition session differs from defaultSession and must not be overwritten.
+  assert.equal(
+    shouldConfigureWindowProxySession(sshWin, { session: sshPartitionSession }, {
+      defaultSession,
+      getRemoteBackendForWindow: () => null
+    }),
+    false
+  );
+
+  // Registered Remote SSH window is always skipped
+  assert.equal(
+    shouldConfigureWindowProxySession(sshWin, { session: defaultSession }, {
+      defaultSession,
+      getRemoteBackendForWindow: () => ({ kind: 'ssh', hostId: 'devbox' })
+    }),
+    false
+  );
+
+  // Missing defaultSession fails closed without touching unknown sessions
+  assert.equal(
+    shouldConfigureWindowProxySession(localWin, { session: sshPartitionSession }, {
+      defaultSession: null,
+      getRemoteBackendForWindow: () => null
+    }),
+    false
+  );
+});
+
+test('configureProxySession never overwrites non-default or Remote SSH partition sessions', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hakimi-network-ssh-iso-'));
+  try {
+    const modulePath = path.resolve(__dirname, '../payload/dist/hakimi-network.js');
+    const code = `(async () => {
+      const assert = require('node:assert/strict');
+      const network = require(${JSON.stringify(modulePath)});
+      const defaultCalls = [];
+      const sshCalls = [];
+      const defaultSession = { setProxy: async (cfg) => defaultCalls.push(cfg) };
+      const sshSession = { setProxy: async (cfg) => sshCalls.push(cfg) };
+      const electron = {
+        app: { whenReady: () => Promise.resolve() },
+        session: { defaultSession }
+      };
+      network.saveNetworkSettings({ enabled: true, url: 'http://127.0.0.1:7897' });
+      network.initializeNetwork(electron);
+      await new Promise(setImmediate);
+      assert.equal(defaultCalls.length, 1);
+
+      // Even before registerRemoteWindow runs, an SSH partition session (!== defaultSession) MUST NOT be clobbered
+      await network.configureProxySession(sshSession, electron);
+      assert.equal(sshCalls.length, 0, 'SSH partition session proxy must stay untouched');
+
+      // Explicit defaultSession call still works
+      await network.configureProxySession(defaultSession, electron);
+      assert.equal(defaultCalls.length, 2);
+    })();`;
+    const child = spawnSync(process.execPath, ['-e', code], {
+      env: { ...process.env, AG_METER_STATE_DIR: dir },
+      encoding: 'utf8'
+    });
+    assert.equal(child.status, 0, child.stderr);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

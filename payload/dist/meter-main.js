@@ -4,18 +4,24 @@ const os = require('os');
 const path = require('path');
 let ipcMain = null;
 let app = null;
+let powerMonitor = null;
 try {
   const electron = require('electron');
   if (electron && typeof electron === 'object') {
     ipcMain = electron.ipcMain;
     app = electron.app;
+    powerMonitor = electron.powerMonitor;
   }
 } catch {}
 const {
   collectTokenHistory,
   collectTokenHistoryAsync,
+  fetchUserStatusFromHost,
+  getCachedRemoteHostUserStatus,
+  getCachedRemoteHostEmail,
   recordModelCalls,
   markConversationTurnCompleted,
+  scheduleQuotaBaselineRefresh,
   invalidateLocalAccountCaches,
   invalidateRemoteAccountCaches,
   flushPricingLedger,
@@ -31,6 +37,9 @@ const {
   getRemoteBackendForWindow,
   getRemoteSession,
   createRemoteSessionRequester,
+  syncRemoteHostTokenUsage,
+  getRemoteTokenSyncState,
+  markRemoteHostTokenDirty,
   isRemoteAccountSwitchInFlight,
   readRemoteSwitchResult,
   prepareRemoteHostAccountSwitch,
@@ -283,6 +292,22 @@ async function handleSleepBlockerSettings(event, input) {
   }
 }
 
+async function handleWindowTabsSettings(event, input) {
+  if (!isLocalMainFrameSender(event)) throw new Error('仅允许本机主聊天窗口');
+  if (getRemoteBackendForSender(event.sender)) {
+    return { ok: false, error: '请在本机窗口配置窗口标签页' };
+  }
+  try {
+    const { getWindowTabsSettings, saveWindowTabsSettings } = require('./hakimi-window-tabs');
+    return {
+      ok: true,
+      data: input === undefined ? getWindowTabsSettings() : saveWindowTabsSettings(input),
+    };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
 async function handleRestartHost(event, options = {}) {
   const url = isLocalMainFrameSender(event);
   if (!url) throw new Error('仅允许本机主聊天窗口');
@@ -313,56 +338,11 @@ function registerIpcOnce() {
   if (registered || !ipcMain) return;
   registered = true;
 
-  ipcMain.handle('context-meter:record-calls', async (event, calls) => {
-    const url = isLocalMainFrameSender(event);
-    if (!url) throw new Error('仅允许本机主聊天窗口');
-    try {
-      const remote = getRemoteBackendForSender(event?.sender);
-      const hasFinalCall = Array.isArray(calls) && calls.some(c => c?.status === 'final');
-      const res = recordModelCalls(calls, remote ? { remoteHostId: remote.hostId } : undefined);
-      const changed = Boolean(res && typeof res === 'object' ? (res.ok !== false && res.changed) : res);
-      if (changed && hasFinalCall) {
-        markConversationTurnCompleted(remote ? remote.hostId : 'local');
-      }
-      if (res && typeof res === 'object') {
-        if (res.ok === false) {
-          return { ok: false, error: res.error || '入账失败', changed: false };
-        }
-        return { ok: true, changed: !!res.changed };
-      }
-      return { ok: true, changed: !!res };
-    } catch (e) {
-      return { ok: false, error: e.message, changed: false };
-    }
-  });
+  ipcMain.handle('context-meter:record-calls', (event, calls) => handleRecordCalls(event, calls));
 
-  ipcMain.handle('context-meter:token-history', async (event, force) => {
-    const url = isLocalMainFrameSender(event);
-    if (!url) throw new Error('仅允许本机主聊天窗口');
-    try {
-      const remote = getRemoteBackendForSender(event?.sender);
-      if (remote) {
-        const sessionInfo = getRemoteSession(remote.hostId);
-        if (sessionInfo && sessionInfo.csrfToken) {
-          try {
-            const requester = createRemoteSessionRequester(event.sender, sessionInfo, url.origin);
-            return {
-              ok: true,
-              data: await collectTokenHistoryAsync({
-                force: force === true,
-                remoteUserStatusOptions: {
-                  remoteHostId: remote.hostId,
-                  requestFn: requester.call,
-                },
-              }),
-            };
-          } catch {}
-        }
-      }
-      return { ok: true, data: await collectTokenHistoryAsync({ force: force === true }) };
-    }
-    catch (e) { return { ok: false, error: e.message }; }
-  });
+  ipcMain.handle('context-meter:session-metadata', (event, payload) => handleSessionMetadata(event, payload));
+
+  ipcMain.handle('context-meter:token-history', (event, force) => handleTokenHistory(event, force));
 
   ipcMain.handle('context-meter:get-settings', async (event, options) => {
     const url = isLocalMainFrameSender(event);
@@ -382,6 +362,11 @@ function registerIpcOnce() {
     try {
       const targetWin = resolveTargetWindow(event.sender);
       if (!targetWin || targetWin.isDestroyed?.()) return { ok: false };
+      if (process.platform === 'darwin' && !getRemoteBackendForSender(event.sender)) {
+        try {
+          require('./hakimi-window-tabs').syncNativeThemeFromHost(options);
+        } catch {}
+      }
       if (process.platform === 'win32') {
         try {
           if (typeof targetWin.setMenuBarVisibility === 'function') targetWin.setMenuBarVisibility(false);
@@ -455,10 +440,15 @@ function registerIpcOnce() {
     }
   });
 
-  ipcMain.handle('context-meter:fork-session', handleForkSession);
   ipcMain.handle('context-meter:code-run-cwd', handleCodeBlockCwd);
   ipcMain.handle('context-meter:code-run', handleCodeBlockRun);
   ipcMain.handle('context-meter:code-run-stop', handleCodeBlockRunStop);
+
+  ipcMain.handle('context-meter:file-apps', handleFileAppsList);
+  ipcMain.handle('context-meter:file-reveal', handleFileReveal);
+  ipcMain.handle('context-meter:file-open-with', handleFileOpenWith);
+  ipcMain.handle('context-meter:file-copy', handleFileCopy);
+  ipcMain.handle('context-meter:file-resolve', handleFileResolve);
 
   ipcMain.handle('context-meter:cli-unlock-status', async (event, options) => {
     const url = isLocalMainFrameSender(event);
@@ -488,6 +478,7 @@ function registerIpcOnce() {
 
   ipcMain.handle('context-meter:network-settings', handleNetworkSettings);
   ipcMain.handle('context-meter:sleep-blocker-settings', handleSleepBlockerSettings);
+  ipcMain.handle('context-meter:window-tabs-settings', handleWindowTabsSettings);
 
   ipcMain.on('context-meter:get-chinese-config-sync', (event) => {
     try {
@@ -852,6 +843,26 @@ async function ensureMeterInjected(win, options = {}) {
 
 exports.ensureMeterInjected = ensureMeterInjected;
 
+function shouldConfigureWindowProxySession(win, wc, deps = {}) {
+  const ses = wc?.session;
+  if (!ses || typeof ses.setProxy !== 'function') return false;
+  const getRemote = typeof deps.getRemoteBackendForWindow === 'function'
+    ? deps.getRemoteBackendForWindow
+    : getRemoteBackendForWindow;
+  if (getRemote(win)) return false;
+  let defaultSession = deps.defaultSession;
+  if (defaultSession === undefined) {
+    try {
+      defaultSession = require('electron')?.session?.defaultSession ?? null;
+    } catch {
+      defaultSession = null;
+    }
+  }
+  // 仅对本机 defaultSession 生效：Remote SSH 窗口使用独立 partition，
+  // 且 browser-window-created 早于 registerRemoteWindow 触发，避免覆盖其 SOCKS5 隧道代理。
+  return Boolean(defaultSession && ses === defaultSession);
+}
+
 exports.installContextMeter = function (win) {
   registerIpcOnce();
   if (!win || win.isDestroyed?.()) return;
@@ -939,11 +950,17 @@ exports.installContextMeter = function (win) {
   const bindToWc = (wc) => {
     if (!wc || boundWebContents.has(wc)) return;
     boundWebContents.add(wc);
-    if (!getRemoteBackendForWindow(win) && wc.session) {
+    if (shouldConfigureWindowProxySession(win, wc)) {
       Promise.resolve(require('./hakimi-network').configureProxySession(wc.session)).catch(() => {});
     }
     wc.on('did-finish-load', () => {
       void ensureMeterInjected(win, { force: true });
+      const remote = getRemoteBackendForWindow(win);
+      if (remote) {
+        try { scheduleQuotaBaselineRefresh(remote.hostId); } catch {}
+      } else {
+        triggerLocalQuotaBaselineRefresh();
+      }
     });
     wc.on('dom-ready', () => {
       void ensureMeterInjected(win, { force: false });
@@ -995,6 +1012,15 @@ exports.installContextMeter = function (win) {
     });
   }
 };
+
+function triggerLocalQuotaBaselineRefresh() {
+  if (isAppQuitting) return;
+  try {
+    if (scheduleQuotaBaselineRefresh('local')) {
+      void collectTokenHistoryAsync({ force: false }).catch(() => {});
+    }
+  } catch {}
+}
 
 try {
   if (app && typeof app.on === 'function') {
@@ -1051,8 +1077,33 @@ try {
           exports.installContextMeter(w);
           void ensureMeterInjected(w, { force: true });
         }
+        triggerLocalQuotaBaselineRefresh();
       } catch {}
     });
+    app.on('browser-window-focus', (_event, win) => {
+      try {
+        const remote = win ? getRemoteBackendForWindow(win) : null;
+        if (remote) {
+          scheduleQuotaBaselineRefresh(remote.hostId);
+        } else {
+          triggerLocalQuotaBaselineRefresh();
+        }
+      } catch {}
+    });
+    const bindPowerMonitor = () => {
+      try {
+        const pm = powerMonitor || require('electron')?.powerMonitor;
+        if (pm && typeof pm.on === 'function') {
+          pm.on('resume', triggerLocalQuotaBaselineRefresh);
+          pm.on('unlock-screen', triggerLocalQuotaBaselineRefresh);
+        }
+      } catch {}
+    };
+    if (typeof app.isReady === 'function' && app.isReady()) {
+      bindPowerMonitor();
+    } else if (typeof app.whenReady === 'function') {
+      app.whenReady().then(bindPowerMonitor).catch(() => {});
+    }
     app.on('second-instance', () => {
       try {
         const utils = require('./utils');
@@ -1143,115 +1194,6 @@ function shouldInterceptWindowClose(win, options = {}) {
   } catch {
     // 发生任何异常时绝不默认隐藏，确保安全放行
     return false;
-  }
-}
-
-function buildForkConversationRequest(cascadeId, options = {}) {
-  const opts = options && typeof options === 'object' ? options : {};
-  const rawTarget = Number(opts.targetForkWorkspace);
-  const targetForkWorkspace = [1, 2, 3].includes(rawTarget) ? rawTarget : 1;
-  const rawStep = opts.forkAtStepIndex;
-  const forkAtStepIndex =
-    typeof rawStep === 'number' && Number.isInteger(rawStep) && rawStep >= -1 ? rawStep : -1;
-  return {
-    sourceCascadeId: cascadeId,
-    forkAtStepIndex,
-    targetForkWorkspace,
-  };
-}
-
-function buildForkedConversationTitle(sourceTitle, existingTitles = []) {
-  const raw = typeof sourceTitle === 'string' ? sourceTitle.trim() : '';
-  const prefixRe = /^\[Fork(?:\s+(\d+))?\](?:\s+|$)/i;
-  const base = raw.replace(prefixRe, '').trim();
-  const candidates = [];
-  if (raw) candidates.push(raw);
-  if (Array.isArray(existingTitles)) {
-    for (const item of existingTitles) {
-      if (typeof item === 'string' && item.trim()) candidates.push(item.trim());
-    }
-  }
-  let maxForkNum = 0;
-  for (const title of candidates) {
-    const m = title.match(prefixRe);
-    if (!m) continue;
-    const itemBase = title.slice(m[0].length).trim();
-    if (itemBase !== base) continue;
-    const num = m[1] ? Number(m[1]) : 1;
-    if (Number.isInteger(num) && num > maxForkNum) {
-      maxForkNum = num;
-    }
-  }
-  const nextNum = maxForkNum + 1;
-  const tag = nextNum === 1 ? '[Fork]' : `[Fork ${nextNum}]`;
-  return base ? `${tag} ${base}` : tag;
-}
-
-async function handleForkSession(event, cascadeId, options = {}, deps = {}) {
-  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
-    ? deps.isLocalMainFrameSender
-    : isLocalMainFrameSender;
-  const url = checkSender(event);
-  if (!url) throw new Error('仅允许本机主聊天窗口');
-  if (typeof cascadeId !== 'string' || !/^[a-f\d-]{36}$/i.test(cascadeId)) {
-    return { ok: false, error: '无效会话标识' };
-  }
-  try {
-    let callRpc;
-    if (typeof deps.callRpc === 'function') {
-      callRpc = deps.callRpc;
-    } else {
-      const remote = getRemoteBackendForSender(event?.sender);
-      if (remote) {
-        const sessionInfo = getRemoteSession(remote.hostId);
-        const requester = createRemoteSessionRequester(event.sender, sessionInfo, url.origin);
-        callRpc = requester.call;
-      } else {
-        const { connect } = require('./local-api');
-        const api = await connect();
-        callRpc = api.call;
-      }
-    }
-    const opts = options && typeof options === 'object' ? options : {};
-    const reqBody = buildForkConversationRequest(cascadeId, opts);
-    const res = await callRpc('ForkConversation', reqBody);
-    const newCascadeId = typeof res?.newCascadeId === 'string' ? res.newCascadeId.trim() : '';
-    if (!newCascadeId) {
-      return { ok: false, error: '未返回派生会话标识' };
-    }
-    let sourceTitle = typeof opts.sourceTitle === 'string' ? opts.sourceTitle.trim() : '';
-    const existingTitles = Array.isArray(opts.existingTitles)
-      ? opts.existingTitles.map((t) => String(t || '').trim()).filter(Boolean)
-      : [];
-    if (!sourceTitle) {
-      try {
-        const allTraj = await callRpc('GetAllCascadeTrajectories', {});
-        const summaries = allTraj?.trajectorySummaries || {};
-        const srcSummary = summaries[cascadeId];
-        sourceTitle = String(srcSummary?.annotations?.title || srcSummary?.summary || '').trim();
-        for (const item of Object.values(summaries)) {
-          const t = String(item?.annotations?.title || item?.summary || '').trim();
-          if (t) existingTitles.push(t);
-        }
-      } catch {}
-    }
-    const newTitle = buildForkedConversationTitle(sourceTitle, existingTitles);
-    if (newTitle) {
-      try {
-        await callRpc('UpdateConversationAnnotations', {
-          cascadeIds: [newCascadeId],
-          annotations: { title: newTitle },
-          mergeAnnotations: true,
-        });
-      } catch {}
-    }
-    const newProjectId = typeof res?.newProjectId === 'string' ? res.newProjectId.trim() : '';
-    const warnings = Array.isArray(res?.warnings)
-      ? res.warnings.map((w) => String(w || '').trim()).filter(Boolean)
-      : [];
-    return { ok: true, newCascadeId, newProjectId, newTitle, warnings };
-  } catch (e) {
-    return { ok: false, error: e.message };
   }
 }
 
@@ -1455,7 +1397,12 @@ async function handleAccountsSwitch(event, payload = {}, deps = {}) {
           try { invalidateRemote(remote.hostId); } catch {}
         },
         onSuccess: () => {
-          try { switcherMod.touchProfileLastUsed(prep.targetProfile.id, deps.switcherOptions || {}); } catch {}
+          try {
+            switcherMod.touchProfileLastUsed(prep.targetProfile.id, {
+              ...(deps.switcherOptions || {}),
+              outgoingEmail: probe.signedIn ? probe.email : '',
+            });
+          } catch {}
           try { invalidateRemote(remote.hostId); } catch {}
         },
       });
@@ -1614,7 +1561,59 @@ async function handleCodeBlockRunStop(event, runId, deps = {}) {
   }
 }
 
-async function handleQuotaCycleSaveConfig(event, payload, deps = {}) {
+const remoteEmailLookupFailedAt = new Map();
+const REMOTE_EMAIL_LOOKUP_FAIL_COOLDOWN_MS = 10000;
+
+async function resolveRemoteStatusForHost(event, remote, url, deps = {}, options = {}) {
+  const hostId = String(remote?.hostId || '').trim();
+  if (!hostId) return null;
+  const getCachedStatus = typeof deps.getCachedRemoteHostUserStatus === 'function'
+    ? deps.getCachedRemoteHostUserStatus
+    : getCachedRemoteHostUserStatus;
+  const cached = getCachedStatus(hostId);
+  if (cached && typeof cached.email === 'string' && cached.email.trim()) {
+    return cached;
+  }
+  const now = typeof deps.now === 'function' ? deps.now() : Date.now();
+  if (options.throttleFailures === true) {
+    const failedAt = remoteEmailLookupFailedAt.get(hostId) || 0;
+    if (failedAt > 0 && now - failedAt < REMOTE_EMAIL_LOOKUP_FAIL_COOLDOWN_MS) {
+      return null;
+    }
+  }
+  const getSess = typeof deps.getRemoteSession === 'function'
+    ? deps.getRemoteSession
+    : getRemoteSession;
+  const sessionInfo = getSess(hostId);
+  if (!sessionInfo || !sessionInfo.csrfToken) {
+    return null;
+  }
+  const createReq = typeof deps.createRemoteSessionRequester === 'function'
+    ? deps.createRemoteSessionRequester
+    : createRemoteSessionRequester;
+  const fetchStatus = typeof deps.fetchUserStatusFromHost === 'function'
+    ? deps.fetchUserStatusFromHost
+    : fetchUserStatusFromHost;
+  try {
+    const requester = createReq(event.sender, sessionInfo, url.origin);
+    const fetched = await fetchStatus({
+      remoteHostId: hostId,
+      remoteLabel: remote.label || sessionInfo.label || hostId,
+      requestFn: requester.call,
+    });
+    if (fetched && typeof fetched.email === 'string' && fetched.email.trim()) {
+      remoteEmailLookupFailedAt.delete(hostId);
+      return fetched;
+    }
+    remoteEmailLookupFailedAt.set(hostId, now);
+    return null;
+  } catch {
+    remoteEmailLookupFailedAt.set(hostId, now);
+    return null;
+  }
+}
+
+async function handleRecordCalls(event, calls, deps = {}) {
   const checkSender = typeof deps.isLocalMainFrameSender === 'function'
     ? deps.isLocalMainFrameSender
     : isLocalMainFrameSender;
@@ -1623,38 +1622,201 @@ async function handleQuotaCycleSaveConfig(event, payload, deps = {}) {
   const getRemote = typeof deps.getRemoteBackendForSender === 'function'
     ? deps.getRemoteBackendForSender
     : getRemoteBackendForSender;
-  if (getRemote(event?.sender)) {
-    return { ok: false, supported: false, error: 'SSH 远端窗口暂不支持本机周期对账配置' };
-  }
+  const recordCallsFn = typeof deps.recordModelCalls === 'function'
+    ? deps.recordModelCalls
+    : recordModelCalls;
+  const markTurnFn = typeof deps.markConversationTurnCompleted === 'function'
+    ? deps.markConversationTurnCompleted
+    : markConversationTurnCompleted;
+  const markDirtyFn = typeof deps.markRemoteHostTokenDirty === 'function'
+    ? deps.markRemoteHostTokenDirty
+    : markRemoteHostTokenDirty;
+  const getCachedEmail = typeof deps.getCachedRemoteHostEmail === 'function'
+    ? deps.getCachedRemoteHostEmail
+    : getCachedRemoteHostEmail;
+
   try {
-    const fn = typeof deps.saveQuotaCycleConfig === 'function' ? deps.saveQuotaCycleConfig : saveQuotaCycleConfig;
-    return fn(payload && typeof payload === 'object' ? payload : {});
+    const remote = getRemote(event?.sender);
+    const hasFinalCall = Array.isArray(calls) && calls.some(c => c?.status === 'final');
+    let recordOpts = deps.recordOptions || undefined;
+    if (remote) {
+      let remoteEmail = getCachedEmail(remote.hostId);
+      if (!remoteEmail) {
+        const remoteStatus = await resolveRemoteStatusForHost(event, remote, url, deps, {
+          throttleFailures: !hasFinalCall,
+        });
+        if (remoteStatus && typeof remoteStatus.email === 'string' && remoteStatus.email.trim()) {
+          remoteEmail = remoteStatus.email.trim().toLowerCase();
+        }
+      }
+      recordOpts = {
+        ...(deps.recordOptions || {}),
+        remoteHostId: remote.hostId,
+        remoteLabel: remote.label || remote.hostId,
+        ...(remoteEmail ? { accountEmail: remoteEmail } : {}),
+      };
+    }
+    const res = recordCallsFn(calls, recordOpts);
+    const changed = Boolean(res && typeof res === 'object' ? (res.ok !== false && res.changed) : res);
+    if (changed && hasFinalCall) {
+      markTurnFn(remote ? remote.hostId : 'local');
+      if (remote) {
+        try { markDirtyFn(remote.hostId); } catch {}
+      }
+    }
+    if (res && typeof res === 'object') {
+      if (res.ok === false) {
+        return { ok: false, error: res.error || '入账失败', changed: false };
+      }
+      return { ok: true, changed: !!res.changed };
+    }
+    return { ok: true, changed: !!res };
+  } catch (e) {
+    return { ok: false, error: e.message, changed: false };
+  }
+}
+
+async function handleSessionMetadata(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const req = payload && typeof payload === 'object' ? payload : {};
+  const cascadeId = typeof req.cascadeId === 'string' ? req.cascadeId.trim() : '';
+  if (!/^[a-f\d-]{36}$/i.test(cascadeId)) {
+    return { ok: false, code: 'INVALID_CASCADE_ID', error: '无效会话标识' };
+  }
+  const rawOffset = Number(req.generatorMetadataOffset ?? req.offset ?? 0);
+  const generatorMetadataOffset = Number.isFinite(rawOffset) && rawOffset >= 0 ? Math.floor(rawOffset) : 0;
+
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  const getSess = typeof deps.getRemoteSession === 'function'
+    ? deps.getRemoteSession
+    : getRemoteSession;
+  const createReq = typeof deps.createRemoteSessionRequester === 'function'
+    ? deps.createRemoteSessionRequester
+    : createRemoteSessionRequester;
+
+  try {
+    const remote = getRemote(event?.sender);
+    const rpcBody = {
+      cascadeId,
+      generatorMetadataOffset,
+      includeMessages: false,
+    };
+    if (remote) {
+      const sessionInfo = getSess(remote.hostId);
+      if (!sessionInfo || !sessionInfo.csrfToken) {
+        return { ok: false, code: 'REMOTE_SESSION_NOT_READY', error: 'SSH 远端会话尚未就绪' };
+      }
+      const requester = createReq(event.sender, sessionInfo, url.origin);
+      const data = await requester.call('GetCascadeTrajectoryGeneratorMetadata', rpcBody);
+      return { ok: true, scope: 'ssh', hostId: remote.hostId, data };
+    }
+    const connectFn = typeof deps.connectLocalApi === 'function'
+      ? deps.connectLocalApi
+      : () => require('./local-api').connect();
+    const api = await connectFn();
+    const data = await api.call('GetCascadeTrajectoryGeneratorMetadata', rpcBody);
+    return { ok: true, scope: 'local', data };
+  } catch (e) {
+    return { ok: false, error: e?.message || String(e) };
+  }
+}
+
+async function invokeScopedQuotaCycleMutation(event, payload, deps, defaultFn) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  try {
+    const remote = getRemote(event?.sender);
+    if (remote) {
+      const remoteStatus = await resolveRemoteStatusForHost(event, remote, url, deps);
+      if (!remoteStatus || typeof remoteStatus.email !== 'string' || !remoteStatus.email.trim()) {
+        return { ok: false, error: '当前 SSH 远端未识别到已登录账号' };
+      }
+      const remoteEmail = remoteStatus.email.trim().toLowerCase();
+      const remoteTier = remoteStatus.tierName || null;
+      const remoteGroups = Array.isArray(remoteStatus.modelQuotaGroups) ? remoteStatus.modelQuotaGroups : [];
+      const safePayload = payload && typeof payload === 'object' ? { ...payload } : {};
+      delete safePayload.agDir;
+      safePayload.accountEmail = remoteEmail;
+      safePayload.tierName = remoteTier;
+      safePayload.quotaGroups = remoteGroups;
+      safePayload.isRemoteScope = true;
+      const remoteOpts = {
+        ...(deps.collectorOptions || {}),
+        isRemoteScope: true,
+        accountEmail: remoteEmail,
+        tierName: remoteTier,
+        quotaGroups: remoteGroups,
+      };
+      return defaultFn(safePayload, remoteOpts);
+    }
+    const safeLocal = payload && typeof payload === 'object' ? payload : {};
+    return deps.collectorOptions ? defaultFn(safeLocal, deps.collectorOptions) : defaultFn(safeLocal);
   } catch (e) {
     return { ok: false, error: e.message };
   }
+}
+
+async function handleQuotaCycleSaveConfig(event, payload, deps = {}) {
+  const fn = typeof deps.saveQuotaCycleConfig === 'function' ? deps.saveQuotaCycleConfig : saveQuotaCycleConfig;
+  return invokeScopedQuotaCycleMutation(event, payload, deps, fn);
 }
 
 async function handleQuotaCycleReset(event, payload, deps = {}) {
-  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
-    ? deps.isLocalMainFrameSender
-    : isLocalMainFrameSender;
-  const url = checkSender(event);
-  if (!url) throw new Error('仅允许本机主聊天窗口');
-  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
-    ? deps.getRemoteBackendForSender
-    : getRemoteBackendForSender;
-  if (getRemote(event?.sender)) {
-    return { ok: false, supported: false, error: 'SSH 远端窗口暂不支持重置本机周期统计' };
-  }
-  try {
-    const fn = typeof deps.resetQuotaCycleManual === 'function' ? deps.resetQuotaCycleManual : resetQuotaCycleManual;
-    return fn(payload && typeof payload === 'object' ? payload : {});
-  } catch (e) {
-    return { ok: false, error: e.message };
-  }
+  const fn = typeof deps.resetQuotaCycleManual === 'function' ? deps.resetQuotaCycleManual : resetQuotaCycleManual;
+  return invokeScopedQuotaCycleMutation(event, payload, deps, fn);
 }
 
 async function handleQuotaCycleCalibrate(event, payload, deps = {}) {
+  const fn = typeof deps.calibrateQuotaCycleGroup === 'function' ? deps.calibrateQuotaCycleGroup : calibrateQuotaCycleGroup;
+  return invokeScopedQuotaCycleMutation(event, payload, deps, fn);
+}
+
+async function resolveCwdForFileAction(req = {}, deps = {}, fileActions) {
+  const rawInput = typeof req.uri === 'string' && req.uri.trim()
+    ? req.uri.trim()
+    : (typeof req.path === 'string' ? req.path.trim() : '');
+  if (!rawInput || !fileActions.isRelativeInput(rawInput)) {
+    return typeof req.cwd === 'string' ? req.cwd.trim() : '';
+  }
+  try {
+    const runner = deps.runner || require('./meter-shell-runner');
+    const callRpc = await resolveLocalRpcCallerForCodeRun(deps);
+    const cwdRes = await runner.resolveConversationCwd({
+      cascadeId: req.cascadeId,
+      workspaceUriHint: req.workspaceUriHint,
+      cwd: req.cwd,
+      callRpc,
+      homeDir: deps.homeDir,
+    });
+    return cwdRes && cwdRes.ok && typeof cwdRes.cwd === 'string' ? cwdRes.cwd : '';
+  } catch {
+    return '';
+  }
+}
+
+function getElectronShellSafe(deps = {}) {
+  if (deps.electronShell !== undefined) return deps.electronShell;
+  try {
+    const electron = require('electron');
+    return electron && electron.shell ? electron.shell : null;
+  } catch {
+    return null;
+  }
+}
+
+async function handleFileAppsList(event, deps = {}) {
   const checkSender = typeof deps.isLocalMainFrameSender === 'function'
     ? deps.isLocalMainFrameSender
     : isLocalMainFrameSender;
@@ -1664,36 +1826,241 @@ async function handleQuotaCycleCalibrate(event, payload, deps = {}) {
     ? deps.getRemoteBackendForSender
     : getRemoteBackendForSender;
   if (getRemote(event?.sender)) {
-    return { ok: false, supported: false, error: 'SSH 远端窗口暂不支持本机周期基准校准' };
+    return { ok: false, supported: false, apps: [], error: 'Remote SSH 窗口暂不支持本地文件操作' };
   }
   try {
-    const fn = typeof deps.calibrateQuotaCycleGroup === 'function' ? deps.calibrateQuotaCycleGroup : calibrateQuotaCycleGroup;
-    return fn(payload && typeof payload === 'object' ? payload : {});
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const discovered = fileActions.discoverOpenWithApps(deps.discoverOptions || {});
+    return {
+      ok: true,
+      supported: true,
+      apps: fileActions.toPublicAppList(discovered),
+    };
+  } catch (e) {
+    return { ok: false, supported: true, apps: [], error: e.message };
+  }
+}
+
+async function handleFileResolve(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持本地文件操作' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const req = payload && typeof payload === 'object' ? payload : { uri: String(payload || '') };
+    const rawInput = typeof req.uri === 'string' && req.uri.trim() ? req.uri.trim() : String(req.path || '').trim();
+    const cwd = await resolveCwdForFileAction(req, deps, fileActions);
+    const parsed = fileActions.parseFileTarget(rawInput, {
+      ...(deps.fileOptions || {}),
+      homeDir: deps.homeDir || deps.fileOptions?.homeDir,
+      cwd,
+    });
+    if (!parsed.ok) {
+      return { ok: false, supported: true, reason: parsed.reason, error: '无效的本地文件路径' };
+    }
+    const inspected = fileActions.inspectFileTarget(parsed.localPath, deps.fileOptions?.fs);
+    return {
+      ok: true,
+      supported: true,
+      targetPath: parsed.localPath,
+      exists: inspected.exists,
+      isDirectory: inspected.isDirectory,
+      status: inspected.status,
+      line: parsed.line,
+      column: parsed.column,
+    };
+  } catch (e) {
+    return { ok: false, supported: true, error: e.message };
+  }
+}
+
+async function handleFileReveal(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持在本地 Finder 中显示' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const req = payload && typeof payload === 'object' ? payload : { uri: String(payload || '') };
+    const rawInput = typeof req.uri === 'string' && req.uri.trim() ? req.uri.trim() : String(req.path || '').trim();
+    const cwd = await resolveCwdForFileAction(req, deps, fileActions);
+    const res = fileActions.revealLocalFile(rawInput, {
+      ...(deps.fileOptions || {}),
+      homeDir: deps.homeDir || deps.fileOptions?.homeDir,
+      cwd,
+      electronShell: getElectronShellSafe(deps),
+    });
+    return { ...res, supported: true };
+  } catch (e) {
+    return { ok: false, supported: true, error: e.message };
+  }
+}
+
+async function handleFileOpenWith(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持用本机应用打开文件' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const req = payload && typeof payload === 'object' ? payload : {};
+    const rawInput = typeof req.uri === 'string' && req.uri.trim() ? req.uri.trim() : String(req.path || '').trim();
+    const cwd = await resolveCwdForFileAction(req, deps, fileActions);
+    const res = fileActions.openFileWithApp(rawInput, req.appId, {
+      ...(deps.fileOptions || {}),
+      homeDir: deps.homeDir || deps.fileOptions?.homeDir,
+      cwd,
+      line: req.line,
+      column: req.column,
+      electronShell: getElectronShellSafe(deps),
+    });
+    return { ...res, supported: true };
+  } catch (e) {
+    return { ok: false, supported: true, error: e.message };
+  }
+}
+
+async function handleFileCopy(event, payload = {}, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  if (getRemote(event?.sender)) {
+    return { ok: false, supported: false, error: 'Remote SSH 窗口暂不支持复制本地文件对象' };
+  }
+  try {
+    const fileActions = deps.fileActions || require('./meter-file-actions');
+    const req = payload && typeof payload === 'object' ? payload : { uri: String(payload || '') };
+    const rawInput = typeof req.uri === 'string' && req.uri.trim() ? req.uri.trim() : String(req.path || '').trim();
+    const cwd = await resolveCwdForFileAction(req, deps, fileActions);
+    const res = await fileActions.copyLocalFileToClipboard(rawInput, {
+      ...(deps.fileOptions || {}),
+      homeDir: deps.homeDir || deps.fileOptions?.homeDir,
+      cwd,
+    });
+    return { ...res, supported: true };
+  } catch (e) {
+    return { ok: false, supported: true, error: e.message };
+  }
+}
+
+async function handleTokenHistory(event, force, deps = {}) {
+  const checkSender = typeof deps.isLocalMainFrameSender === 'function'
+    ? deps.isLocalMainFrameSender
+    : isLocalMainFrameSender;
+  const url = checkSender(event);
+  if (!url) throw new Error('仅允许本机主聊天窗口');
+  const getRemote = typeof deps.getRemoteBackendForSender === 'function'
+    ? deps.getRemoteBackendForSender
+    : getRemoteBackendForSender;
+  const getSess = typeof deps.getRemoteSession === 'function'
+    ? deps.getRemoteSession
+    : getRemoteSession;
+  const createReq = typeof deps.createRemoteSessionRequester === 'function'
+    ? deps.createRemoteSessionRequester
+    : createRemoteSessionRequester;
+  const syncRemoteTokens = typeof deps.syncRemoteHostTokenUsage === 'function'
+    ? deps.syncRemoteHostTokenUsage
+    : syncRemoteHostTokenUsage;
+  const getSyncState = typeof deps.getRemoteTokenSyncState === 'function'
+    ? deps.getRemoteTokenSyncState
+    : getRemoteTokenSyncState;
+  const collectHistory = typeof deps.collectTokenHistoryAsync === 'function'
+    ? deps.collectTokenHistoryAsync
+    : collectTokenHistoryAsync;
+
+  try {
+    const remote = getRemote(event?.sender);
+    if (remote) {
+      const sessionInfo = getSess(remote.hostId);
+      if (sessionInfo && sessionInfo.csrfToken) {
+        try {
+          const requester = createReq(event.sender, sessionInfo, url.origin);
+          return {
+            ok: true,
+            data: await collectHistory({
+              ...(deps.collectorOptions || {}),
+              force: force === true,
+              remoteUserStatusOptions: {
+                remoteHostId: remote.hostId,
+                remoteLabel: remote.label || sessionInfo.label || remote.hostId,
+                requestFn: requester.call,
+              },
+              remoteTokenSyncFn: (opts) => syncRemoteTokens(remote.hostId, {
+                force: opts?.force === true,
+                sessionInfo,
+              }),
+              getRemoteTokenSyncStateFn: (hid) => getSyncState(hid),
+            }),
+          };
+        } catch {}
+      }
+    }
+    return {
+      ok: true,
+      data: await collectHistory({
+        ...(deps.collectorOptions || {}),
+        force: force === true,
+      }),
+    };
   } catch (e) {
     return { ok: false, error: e.message };
   }
 }
 
+exports.handleRecordCalls = handleRecordCalls;
+exports.handleSessionMetadata = handleSessionMetadata;
+exports.handleTokenHistory = handleTokenHistory;
 exports.handleModulesStatus = handleModulesStatus;
 exports.handleNetworkSettings = handleNetworkSettings;
 exports.handleSleepBlockerSettings = handleSleepBlockerSettings;
+exports.handleWindowTabsSettings = handleWindowTabsSettings;
 exports.handleToggleModule = handleToggleModule;
 exports.handleRestartHost = handleRestartHost;
 exports.probeRemoteAccountIdentity = probeRemoteAccountIdentity;
 exports.handleAccountsStatus = handleAccountsStatus;
 exports.handleAccountsSwitch = handleAccountsSwitch;
-exports.buildForkConversationRequest = buildForkConversationRequest;
-exports.buildForkedConversationTitle = buildForkedConversationTitle;
-exports.handleForkSession = handleForkSession;
 exports.handleCodeBlockCwd = handleCodeBlockCwd;
 exports.handleCodeBlockRun = handleCodeBlockRun;
 exports.handleCodeBlockRunStop = handleCodeBlockRunStop;
+exports.handleFileAppsList = handleFileAppsList;
+exports.handleFileResolve = handleFileResolve;
+exports.handleFileReveal = handleFileReveal;
+exports.handleFileOpenWith = handleFileOpenWith;
+exports.handleFileCopy = handleFileCopy;
 exports.handleQuotaCycleSaveConfig = handleQuotaCycleSaveConfig;
 exports.handleQuotaCycleReset = handleQuotaCycleReset;
 exports.handleQuotaCycleCalibrate = handleQuotaCycleCalibrate;
 exports.setAppQuitting = setAppQuitting;
 exports.getAppQuitting = getAppQuitting;
 exports.shouldInterceptWindowClose = shouldInterceptWindowClose;
+exports.shouldConfigureWindowProxySession = shouldConfigureWindowProxySession;
 exports.isHostRunInBackgroundEnabled = isHostRunInBackgroundEnabled;
 exports.getWindowWebContents = getWindowWebContents;
 exports.getMeterSource = getMeterSource;

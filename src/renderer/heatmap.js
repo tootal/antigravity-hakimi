@@ -66,7 +66,7 @@
           const r = cell.getBoundingClientRect();
           heatPop.style.left = `${r.left + r.width / 2}px`;
           heatPop.style.top = `${r.top - 6}px`;
-          heatPop.style.opacity = '1';
+          showHeatPopover();
         };
 
         cell.addEventListener('mouseenter', showPop);
@@ -142,7 +142,7 @@
         const r = col.getBoundingClientRect();
         heatPop.style.left = `${r.left + r.width / 2}px`;
         heatPop.style.top = `${r.top - 6}px`;
-        heatPop.style.opacity = '1';
+        showHeatPopover();
       };
 
       col.addEventListener('mouseenter', showPop);
@@ -254,7 +254,7 @@
       heatPopDet.style.display = 'block';
       heatPop.style.left = `${e.clientX}px`;
       heatPop.style.top = `${r.top + (height - (pt.val / max) * (height - 12)) - 6}px`;
-      heatPop.style.opacity = '1';
+      showHeatPopover();
     };
     cvs.onmouseleave = hidePopover;
 
@@ -374,7 +374,7 @@
         const r = cell.getBoundingClientRect();
         heatPop.style.left = `${r.left + r.width / 2}px`;
         heatPop.style.top = `${r.top - 6}px`;
-        heatPop.style.opacity = '1';
+        showHeatPopover();
       };
 
       cell.addEventListener('mouseenter', showPop);
@@ -541,7 +541,7 @@
         const r = g.getBoundingClientRect ? g.getBoundingClientRect() : { left: cx, top: cy, width: radius * 2 };
         heatPop.style.left = `${r.left + (r.width || 0) / 2}px`;
         heatPop.style.top = `${r.top - 6}px`;
-        heatPop.style.opacity = '1';
+        showHeatPopover();
       };
 
       g.addEventListener('mouseenter', showPop);

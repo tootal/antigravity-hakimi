@@ -72,31 +72,6 @@
     'topbar.quick.compactTitle': { 'zh-CN': 'Compact 压缩上下文', 'zh-TW': 'Compact 壓縮上下文', en: 'Compact Context' },
     'topbar.quick.compactDesc': { 'zh-CN': '向当前会话发送 /compact，清理历史冗余释放空间', 'zh-TW': '向目前對話發送 /compact，清理歷史冗餘釋放空間', en: 'Send /compact to summarize chat history and free space' },
     'topbar.quick.compactBusyDesc': { 'zh-CN': '正在向当前会话发送 /compact 指令…', 'zh-TW': '正在向目前對話發送 /compact 指令…', en: 'Sending /compact command to active chat…' },
-    'msg.fork.tipHistorical': {
-      'zh-CN': '从此处派生分支（Shift+点击 / 右键：新 Worktree）',
-      'zh-TW': '從此處派生分支（Shift+點擊 / 右鍵：新 Worktree）',
-      en: 'Fork from here (Shift+click / Right-click: New Worktree)'
-    },
-    'msg.fork.tipLatest': {
-      'zh-CN': '派生会话分支（Shift+点击 / 右键：新 Worktree）',
-      'zh-TW': '派生工作階段分支（Shift+點擊 / 右鍵：新 Worktree）',
-      en: 'Fork conversation (Shift+click / Right-click: New Worktree)'
-    },
-    'msg.fork.busy': { 'zh-CN': '正在从此处派生分支…', 'zh-TW': '正在從此處派生分支…', en: 'Forking from here…' },
-    'msg.fork.busyWorktree': { 'zh-CN': '正在新建 Worktree 并派生分支…', 'zh-TW': '正在新建 Worktree 並派生分支…', en: 'Creating Worktree for forked conversation…' },
-    'msg.fork.runningDisabled': { 'zh-CN': '会话运行中，请等待本轮结束后再 Fork', 'zh-TW': '工作階段執行中，請等待本輪結束後再 Fork', en: 'Conversation is running; wait for the turn to finish' },
-    'msg.fork.done': { 'zh-CN': '✔ 已派生分支，正在切换…', 'zh-TW': '✔ 已派生分支，正在切換…', en: '✔ Forked conversation, switching…' },
-    'msg.fork.doneHistorical': { 'zh-CN': '✔ 已从该轮派生分支，正在切换…', 'zh-TW': '✔ 已從該輪派生分支，正在切換…', en: '✔ Forked from this turn, switching…' },
-    'msg.fork.doneWorktree': { 'zh-CN': '✔ 已在新 Worktree 派生分支，正在切换…', 'zh-TW': '✔ 已在新 Worktree 派生分支，正在切換…', en: '✔ Forked in new Worktree, switching…' },
-    'msg.fork.doneWithWarn': { 'zh-CN': '✔ 已派生分支（{warn}）', 'zh-TW': '✔ 已派生分支（{warn}）', en: '✔ Forked conversation ({warn})' },
-    'msg.fork.fail': { 'zh-CN': '✖ Fork 失败：{err}', 'zh-TW': '✖ Fork 失敗：{err}', en: '✖ Fork failed: {err}' },
-    'msg.fork.clearedDisabled': { 'zh-CN': '该轮已为节省空间被清理，无法从此节点派生', 'zh-TW': '該輪已為節省空間被清理，無法從此節點派生', en: 'This turn was cleared to save space and cannot be forked' },
-    'msg.fork.noStepIndex': { 'zh-CN': '暂未解析到该历史轮次的步骤索引', 'zh-TW': '暫未解析到該歷史輪次的步驟索引', en: 'Could not resolve step index for this historical turn' },
-    'msg.fork.menuCurrentTitle': { 'zh-CN': '当前工作区派生', 'zh-TW': '目前工作區派生', en: 'Fork in Current Workspace' },
-    'msg.fork.menuCurrentDescHist': { 'zh-CN': '仅回溯对话上下文，工作区文件保持现状', 'zh-TW': '僅回溯對話上下文，工作區檔案維持現狀', en: 'Rewinds conversation only; workspace files stay as they are' },
-    'msg.fork.menuCurrentDescLatest': { 'zh-CN': '沿用当前工作区继续分支，不复制文件', 'zh-TW': '沿用目前工作區繼續分支，不複製檔案', en: 'Keeps working in this workspace without copying files' },
-    'msg.fork.menuWorktreeTitle': { 'zh-CN': '新建 Worktree 派生', 'zh-TW': '新建 Worktree 派生', en: 'Fork in New Worktree' },
-    'msg.fork.menuWorktreeDesc': { 'zh-CN': '基于 Git Worktree 创建独立副本（未提交改动留在原处）', 'zh-TW': '基於 Git Worktree 建立獨立副本（未提交改動留在原處）', en: 'Creates an isolated Git worktree (uncommitted changes stay behind)' },
     'codeRun.run': { 'zh-CN': '运行', 'zh-TW': '執行', en: 'Run' },
     'codeRun.stop': { 'zh-CN': '停止', 'zh-TW': '停止', en: 'Stop' },
     'codeRun.rerun': { 'zh-CN': '重跑', 'zh-TW': '重跑', en: 'Rerun' },
@@ -361,6 +336,24 @@
     'sleepBlocker.statusNativeOff': { 'zh-CN': '原生「保持电脑处于唤醒状态」当前未开启；开启后将自动按此策略生效。', 'zh-TW': '原生「保持電腦處於喚醒狀態」目前未開啟；開啟後將自動按此策略生效。', en: 'Native "Keep computer awake" is currently off; this policy will apply automatically once enabled.' },
     'sleepBlocker.statusUnpatched': { 'zh-CN': '主程序防休眠钩子尚未注入，请重新构建 哈基米.app 后生效。', 'zh-TW': '主程式防休眠鉤子尚未注入，請重新建置 哈基米.app 後生效。', en: 'Main-process sleep blocker hook is not installed; rebuild 哈基米.app to activate.' },
 
+    'windowTabs.title': { 'zh-CN': '🗂️ 窗口标签页（macOS）', 'zh-TW': '🗂️ 視窗分頁（macOS）', en: '🗂️ Window Tabs (macOS)' },
+    'windowTabs.aria': { 'zh-CN': '窗口标签页模式', 'zh-TW': '視窗分頁模式', en: 'Window tabbing mode' },
+    'windowTabs.desc': { 'zh-CN': '使用 macOS 系统原生窗口标签页自动合并多个 SSH 窗口，支持 Ctrl+Tab 切换、拖出拆分为独立窗口与单标签关闭断连；启用标签页的窗口将使用系统原生标题栏以承载标签条。', 'zh-TW': '使用 macOS 系統原生視窗分頁自動合併多個 SSH 視窗，支援 Ctrl+Tab 切換、拖出拆分為獨立視窗與單分頁關閉斷線；啟用分頁的視窗將使用系統原生標題列以承載分頁列。', en: 'Groups multiple SSH windows into native macOS window tabs with Ctrl+Tab switching, drag-to-detach, and per-tab disconnect. Tabbed windows use the native macOS title bar to host the tab strip.' },
+    'windowTabs.mode.sshOnly': { 'zh-CN': '仅合并 SSH', 'zh-TW': '僅合併 SSH', en: 'SSH only' },
+    'windowTabs.mode.all': { 'zh-CN': '本地 + SSH', 'zh-TW': '本機 + SSH', en: 'Local + SSH' },
+    'windowTabs.mode.off': { 'zh-CN': '关闭', 'zh-TW': '關閉', en: 'Off' },
+    'windowTabs.badgeSshOnly': { 'zh-CN': '仅合并 SSH', 'zh-TW': '僅合併 SSH', en: 'SSH tabs' },
+    'windowTabs.badgeAll': { 'zh-CN': '全部合并', 'zh-TW': '全部合併', en: 'All tabbed' },
+    'windowTabs.badgeOff': { 'zh-CN': '独立窗口', 'zh-TW': '獨立視窗', en: 'Separate' },
+    'windowTabs.badgePending': { 'zh-CN': '待重启生效', 'zh-TW': '待重啟生效', en: 'Restart required' },
+    'windowTabs.statusSshOnly': { 'zh-CN': '本地窗口保持无边框外观；新打开的多台 SSH 窗口会自动合并进同一个 SSH 标签页窗口。', 'zh-TW': '本機視窗維持無邊框外觀；新開啟的多台 SSH 視窗會自動合併至同一個 SSH 分頁視窗。', en: 'Local window stays borderless; newly opened SSH hosts auto-merge into one shared SSH tabbed window.' },
+    'windowTabs.statusAll': { 'zh-CN': '本地窗口与所有 SSH 窗口统一合并为单个原生标签页窗口（通过原生标题栏承载标签条）。', 'zh-TW': '本機視窗與所有 SSH 視窗統一合併為單一原生分頁視窗（透過原生標題列承載分頁列）。', en: 'Local and all SSH windows merge into a single native tabbed window.' },
+    'windowTabs.statusOff': { 'zh-CN': '已关闭原生标签页合并，每台 SSH 主机恢复为独立窗口。', 'zh-TW': '已關閉原生分頁合併，每台 SSH 主機恢復為獨立視窗。', en: 'Native window tabbing is off; each SSH host opens in its own window.' },
+    'windowTabs.statusRestartRequired': { 'zh-CN': '已保存；当前已打开窗口的标题栏样式需重启客户端后完全生效。', 'zh-TW': '已儲存；目前開啟中視窗的標題列樣式需重啟用戶端後完全生效。', en: 'Saved. Restart the app so already-open windows switch title bar style.' },
+    'windowTabs.statusUnpatched': { 'zh-CN': '主程序窗口标签页钩子尚未注入，请重新构建 哈基米.app 后生效。', 'zh-TW': '主程式視窗分頁鉤子尚未注入，請重新建置 哈基米.app 後生效。', en: 'Main-process window-tabs hook is not installed; rebuild 哈基米.app to activate.' },
+    'windowTabs.alwaysShowTabBar': { 'zh-CN': '单窗口常驻显示标签栏', 'zh-TW': '單視窗常駐顯示分頁列', en: 'Always show tab bar in single window' },
+    'windowTabs.alwaysShowTabBarSub': { 'zh-CN': '无需先连接 SSH，打开即可点击标签栏右侧「+」新建本地标签页（即时生效）', 'zh-TW': '無需先連線 SSH，開啟即可點擊分頁列右側「+」新建本機分頁（即時生效）', en: 'Shows the native tab bar with the "+" button even with one tab so you can open new local tabs without SSH (applies immediately)' },
+
     // 齿轮设置页
     'settings.back': { 'zh-CN': '‹ 返回', 'zh-TW': '‹ 返回', en: '‹ Back' },
     'settings.title': { 'zh-CN': '设置（语言、网络代理与外观）', 'zh-TW': '設定（語言、網路代理與外觀）', en: 'Settings (Language, Proxy & Appearance)' },
@@ -401,10 +394,19 @@
 
     // Token 面板 & 颜色选择器 & 更新浮层
     'tokens.title': { 'zh-CN': '本机已记录用量', 'zh-TW': '本機已記錄用量', en: 'Local Recorded Usage' },
+    'tokens.titleWithSsh': { 'zh-CN': '已记录用量', 'zh-TW': '已記錄用量', en: 'Recorded Usage' },
     'tokens.sourceLabel': { 'zh-CN': '来源:', 'zh-TW': '來源:', en: 'Source:' },
     'tokens.src.all': { 'zh-CN': '全部', 'zh-TW': '全部', en: 'All' },
     'tokens.src.desktop': { 'zh-CN': '桌面端', 'zh-TW': '桌面端', en: 'Desktop' },
     'tokens.src.cli': { 'zh-CN': 'CLI', 'zh-TW': 'CLI', en: 'CLI' },
+    'tokens.src.ssh': { 'zh-CN': 'SSH', 'zh-TW': 'SSH', en: 'SSH' },
+    'tokens.ssh.syncedHost': { 'zh-CN': 'SSH: {host} · 已同步', 'zh-TW': 'SSH: {host} · 已同步', en: 'SSH: {host} · Synced' },
+    'tokens.ssh.syncedMulti': { 'zh-CN': 'SSH: {count} 台主机已同步', 'zh-TW': 'SSH: {count} 台主機已同步', en: 'SSH: {count} hosts synced' },
+    'tokens.ssh.syncing': { 'zh-CN': 'SSH: 正在后台同步…', 'zh-TW': 'SSH: 正在背景同步…', en: 'SSH: Syncing in background…' },
+    'tokens.ssh.authRequired': { 'zh-CN': 'SSH 用量同步需免密密钥或复用连接', 'zh-TW': 'SSH 用量同步需免密金鑰或復用連線', en: 'SSH usage sync requires key auth or ControlMaster' },
+    'tokens.ssh.pythonMissing': { 'zh-CN': '远端缺少 python3，暂无法同步 SSH 用量', 'zh-TW': '遠端缺少 python3，暫無法同步 SSH 用量', en: 'Remote python3 missing; SSH usage sync unavailable' },
+    'tokens.ssh.syncFailed': { 'zh-CN': 'SSH 远端用量同步失败', 'zh-TW': 'SSH 遠端用量同步失敗', en: 'SSH remote usage sync failed' },
+    'tokens.ssh.hostTip': { 'zh-CN': '{host}: {tokens} Tokens（{convs} 会话）', 'zh-TW': '{host}: {tokens} Tokens（{convs} 會話）', en: '{host}: {tokens} Tokens ({convs} sessions)' },
     'tokens.card.total': { 'zh-CN': '累计处理 Token', 'zh-TW': '累計處理 Token', en: 'Total Tokens' },
     'tokens.card.includeCache': { 'zh-CN': '含缓存读取', 'zh-TW': '含快取讀取', en: 'Incl. cache reads' },
     'tokens.card.today': { 'zh-CN': '今日使用', 'zh-TW': '今日使用', en: 'Today' },
@@ -746,20 +748,47 @@
       'accounts.pill.unsaved': { 'zh-CN': '未保存', 'zh-TW': '未儲存', en: 'Unsaved' },
       'accounts.pill.current': { 'zh-CN': '当前', 'zh-TW': '目前', en: 'Active' },
       'accounts.vaultMissing': { 'zh-CN': '钥匙串快照缺失', 'zh-TW': '鑰匙圈快照遺失', en: 'Snapshot missing' },
+      'accounts.switchedOutAt': { 'zh-CN': '上次切出 {time}', 'zh-TW': '上次切出 {time}', en: 'Last out {time}' },
+      'accounts.switchedOutAtRel': { 'zh-CN': '上次切出 {time} · {rel}', 'zh-TW': '上次切出 {time} · {rel}', en: 'Last out {time} · {rel}' },
+      'accounts.switchedOutTitle': { 'zh-CN': '上次切出时间：{time}', 'zh-TW': '上次切出時間：{time}', en: 'Last switched out: {time}' },
+      'accounts.rel.justNow': { 'zh-CN': '刚刚', 'zh-TW': '剛剛', en: 'just now' },
+      'accounts.rel.minsAgo': { 'zh-CN': '{n}分钟前', 'zh-TW': '{n}分鐘前', en: '{n}m ago' },
+      'accounts.rel.hoursAgo': { 'zh-CN': '{n}小时前', 'zh-TW': '{n}小時前', en: '{n}h ago' },
+      'accounts.rel.daysAgo': { 'zh-CN': '{n}天前', 'zh-TW': '{n}天前', en: '{n}d ago' },
       'accounts.emptyHint': {
         'zh-CN': '尚未保存任何账号快照。点击上方「保存当前」备份当前登录态，再点「+ 添加新账号」即可在多号间一键冷切。',
         'zh-TW': '尚未儲存任何帳號快照。點擊上方「儲存目前」備份目前登入態，再點「+ 新增帳號」即可在多號間一鍵冷切。',
         en: 'No snapshots saved yet. Click "Save current" to back up this session, then "+ Add account" to enable cold switching.'
       },
+      'accounts.agyAutoToggle': {
+        'zh-CN': '切号时自动挂起守护进程并重拉后台 agy',
+        'zh-TW': '切號時自動掛起守護行程並重拉背景 agy',
+        en: 'Auto-pause daemons & restart background agy on switch'
+      },
+      'accounts.agyAutoReadyBanner': {
+        'zh-CN': '检测到后台 agy 运行中（PID：{pids}）。已开启自动接管：冷切换时会自动挂起守护进程、结束旧 agy，换完凭据后恢复守护进程以新号重拉（终端手开的 agy 会安全退出）。',
+        'zh-TW': '偵測到背景 agy 執行中（PID：{pids}）。已開啟自動接管：冷切換時會自動掛起守護行程、結束舊 agy，換完憑證後恢復守護行程以新號重拉（終端手開的 agy 會安全結束）。',
+        en: 'Background agy detected (PID: {pids}). Auto-handoff enabled: pauses daemons, stops old agy, swaps Keychain, then resumes daemons on the new account (manual terminal agy exits cleanly).'
+      },
+      'accounts.agyAutoReadyShort': {
+        'zh-CN': '已开启切号自动重启 agy（PID：{pids}）',
+        'zh-TW': '已開啟切號自動重啟 agy（PID：{pids}）',
+        en: 'Auto-restart agy enabled (PID: {pids})'
+      },
       'accounts.agyBlockedBanner': {
-        'zh-CN': '检测到终端正在运行 agy CLI（PID: {pids}）。为避免并发抢写钥匙串，请先退出 agy 后点右上角刷新再切号。',
-        'zh-TW': '偵測到終端正在執行 agy CLI（PID: {pids}）。為避免並行搶寫鑰匙圈，請先結束 agy 後點右上角重新整理再切號。',
-        en: 'agy CLI is currently running (PID: {pids}). Exit agy and refresh before switching to avoid Keychain contention.'
+        'zh-CN': '检测到终端正在运行 agy CLI（PID：{pids}）。请勾选上方自动接管，或先手动退出 agy 后点右上角刷新再切号。',
+        'zh-TW': '偵測到終端正在執行 agy CLI（PID：{pids}）。請勾選上方自動接管，或先手動結束 agy 後點右上角重新整理再切號。',
+        en: 'agy CLI is currently running (PID: {pids}). Enable auto-handoff above, or exit agy and refresh before switching.'
       },
       'accounts.agyBlockedShort': {
-        'zh-CN': '检测到 agy CLI 运行中（PID: {pids}），请先退出后再切号',
-        'zh-TW': '偵測到 agy CLI 執行中（PID: {pids}），請先結束後再切號',
-        en: 'agy CLI running (PID: {pids}); exit it before switching'
+        'zh-CN': '检测到 agy CLI 运行中（PID：{pids}），请开启自动接管或先退出后再切号',
+        'zh-TW': '偵測到 agy CLI 執行中（PID：{pids}），請開啟自動接管或先結束後再切號',
+        en: 'agy CLI running (PID: {pids}); enable auto-handoff or exit it before switching'
+      },
+      'accounts.msg.switchedWithAgy': {
+        'zh-CN': '已无串号冷切换至：{name}（已自动清理 {stopped} 个旧 agy 并恢复 {resumed} 个守护进程）',
+        'zh-TW': '已無串號冷切換至：{name}（已自動清理 {stopped} 個舊 agy 並恢復 {resumed} 個守護行程）',
+        en: 'Cold-switched to: {name} (stopped {stopped} old agy, resumed {resumed} daemons)'
       },
       'accounts.msg.saved': { 'zh-CN': '已备份当前账号快照：{name}', 'zh-TW': '已備份目前帳號快照：{name}', en: 'Saved snapshot: {name}' },
       'accounts.msg.coldSwitching': { 'zh-CN': '正在安全关闭并冷切换至「{name}」，客户端将在数秒后自动重开…', 'zh-TW': '正在安全關閉並冷切換至「{name}」，用戶端將於數秒後自動重開…', en: 'Safely closing to cold-switch to "{name}"; relaunching shortly…' },
@@ -1200,11 +1229,22 @@
       'settings.convActions.archiveSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的归档图标，避免点击或悬停时误触归档', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的封存圖示，避免點擊或懸停時誤觸封存', en: 'Hide the inline Archive icon on sidebar conversation rows to avoid accidental archiving' },
       'settings.convActions.pinTitle': { 'zh-CN': '显示置顶按钮', 'zh-TW': '顯示置頂按鈕', en: 'Show Pin Button' },
       'settings.convActions.pinSub': { 'zh-CN': '关闭后隐藏侧边栏会话行外露的置顶图标，界面更清爽', 'zh-TW': '關閉後隱藏側邊欄工作階段列外露的置頂圖示，介面更清爽', en: 'Hide the inline Pin icon on sidebar conversation rows for a cleaner sidebar' },
+
+      // Side Question 完成未读提示与直达
+      'sq.unread.single': { 'zh-CN': '旁路提问已完成', 'zh-TW': '旁路提問已完成', en: 'Side question finished' },
+      'sq.unread.singleWithTitle': { 'zh-CN': '旁路提问已完成：{title}', 'zh-TW': '旁路提問已完成：{title}', en: 'Side question finished: {title}' },
+      'sq.unread.multiple': { 'zh-CN': '{count} 个旁路提问已完成', 'zh-TW': '{count} 個旁路提問已完成', en: '{count} side questions finished' },
+      'sq.unread.jumpSingle': { 'zh-CN': '旁路提问已完成（点击直达）', 'zh-TW': '旁路提問已完成（點擊直達）', en: 'Side question finished (click to open)' },
+      'sq.unread.jumpSingleWithTitle': { 'zh-CN': '旁路提问已完成：{title}（点击直达）', 'zh-TW': '旁路提問已完成：{title}（點擊直達）', en: 'Side question finished: {title} (click to open)' },
+      'sq.unread.jumpMultiple': { 'zh-CN': '{count} 个旁路提问已完成（点击直达最新）', 'zh-TW': '{count} 個旁路提問已完成（點擊直達最新）', en: '{count} side questions finished (click to open latest)' },
+      'sq.running.single': { 'zh-CN': '旁路提问运行中', 'zh-TW': '旁路提問執行中', en: 'Side question running' },
+      'sq.running.singleWithTitle': { 'zh-CN': '旁路提问运行中：{title}', 'zh-TW': '旁路提問執行中：{title}', en: 'Side question running: {title}' },
+      'sq.running.multiple': { 'zh-CN': '{count} 个旁路提问运行中', 'zh-TW': '{count} 個旁路提問執行中', en: '{count} side questions running' },
       'settings.quotaShare.title': { 'zh-CN': '🚗 拼车本机占比', 'zh-TW': '🚗 拼車本機佔比', en: '🚗 Shared-Account Local Share' },
       'settings.quotaShare.badgeOff': { 'zh-CN': '已关闭', 'zh-TW': '已關閉', en: 'Off' },
       'settings.quotaShare.badgeOn': { 'zh-CN': '已开启', 'zh-TW': '已開啟', en: 'On' },
       'settings.quotaShare.toggleTitle': { 'zh-CN': '显示本轮本机占比与预警', 'zh-TW': '顯示本輪本機佔比與預警', en: 'Show Local Cycle Share & Alerts' },
-      'settings.quotaShare.toggleSub': { 'zh-CN': '默认关闭；多人拼车时开启，可在左下角额度卡片与 Token 面板查看本机占比、设置预警并一键复制', 'zh-TW': '預設關閉；多人拼車時開啟，可在左下角額度卡片與 Token 面板檢視本機佔比、設定預警並一鍵複製', en: 'Off by default. Enable when sharing an account to track this machine\'s cycle share, alerts, and quick copy.' },
+      'settings.quotaShare.toggleSub': { 'zh-CN': '默认关闭；多人拼车时开启，可在左下角额度卡片与 Token 面板查看本机占比（含从本机发起的同账号 Remote SSH 用量）、设置预警并一键复制', 'zh-TW': '預設關閉；多人拼車時開啟，可在左下角額度卡片與 Token 面板檢視本機佔比（含從本機發起的同帳號 Remote SSH 用量）、設定預警並一鍵複製', en: 'Off by default. Enable when sharing an account to track this machine\'s cycle share (including same-account Remote SSH usage from this machine), alerts, and quick copy.' },
 
       // 本轮重置周期本机占比与拼车预警
       'qc.title': { 'zh-CN': '📊 本轮本机占比', 'zh-TW': '📊 本輪本機佔比', en: '📊 Local Cycle Share' },
@@ -1215,7 +1255,7 @@
       'qc.btn.resetAll': { 'zh-CN': '重新计时', 'zh-TW': '重新計時', en: 'Reset' },
       'qc.btn.resetConfirm': { 'zh-CN': '确认重置?', 'zh-TW': '確認重置?', en: 'Confirm?' },
       'qc.btn.calibrate': { 'zh-CN': '一键校准', 'zh-TW': '一鍵校準', en: 'Calibrate' },
-      'qc.btn.calibrateTip': { 'zh-CN': '本轮若由你独立使用，点击按当前降幅 ({drop}%) 锁定精准比例', 'zh-TW': '本輪若由你獨立使用，點擊依目前降幅 ({drop}%) 鎖定精準比例', en: 'Lock ratio using the observed {drop}% drop (for solo usage)' },
+      'qc.btn.calibrateTip': { 'zh-CN': '按当前观测到的本机降幅 ({drop}%) 锁定精准比例', 'zh-TW': '依目前觀測到的本機降幅 ({drop}%) 鎖定精準比例', en: 'Lock ratio using the observed local {drop}% drop' },
       'qc.btn.clearCal': { 'zh-CN': '自动', 'zh-TW': '自動', en: 'Auto' },
       'qc.btn.clearCalTip': { 'zh-CN': '切回自动观测模式', 'zh-TW': '切回自動觀測模式', en: 'Switch back to automatic tracking' },
       'qc.btn.resetGroupTip': { 'zh-CN': '重新开始该配额池本轮计时', 'zh-TW': '重新開始該配額池本輪計時', en: 'Restart local cycle counter for this pool' },
@@ -1250,7 +1290,25 @@
       'qc.card.label': { 'zh-CN': '本机', 'zh-TW': '本機', en: 'Local' },
       'qc.card.labelOver': { 'zh-CN': '⚠ 本机', 'zh-TW': '⚠ 本機', en: '⚠ Local' },
       'qc.card.pctText': { 'zh-CN': '约 {pct}', 'zh-TW': '約 {pct}', en: '~{pct}' },
-      'qc.card.tip': { 'zh-CN': '本轮本机约用 {local} / 账号总 {total}（{source}，起自 {start}）· 点击复制或设置预警', 'zh-TW': '本輪本機約用 {local} / 帳號總 {total}（{source}，起自 {start}）· 點擊複製或設定預警', en: 'Local ~{local} / Account {total} ({source}, since {start}) · Click to copy or configure alert' }
+      'qc.card.tip': { 'zh-CN': '本轮本机约用 {local} / 账号总 {total}（{source}，起自 {start}）· 点击复制或设置预警', 'zh-TW': '本輪本機約用 {local} / 帳號總 {total}（{source}，起自 {start}）· 點擊複製或設定預警', en: 'Local ~{local} / Account {total} ({source}, since {start}) · Click to copy or configure alert' },
+
+      // 文件路径右键定位与打开方式菜单
+      'fileMenu.revealInFinder': { 'zh-CN': '在 Finder 中显示', 'zh-TW': '在 Finder 中顯示', en: 'Reveal in Finder' },
+      'fileMenu.openWith': { 'zh-CN': '打开方式', 'zh-TW': '打開方式', en: 'Open With' },
+      'fileMenu.defaultApp': { 'zh-CN': '系统默认应用', 'zh-TW': '系統預設應用程式', en: 'Default App' },
+      'fileMenu.finder': { 'zh-CN': 'Finder', 'zh-TW': 'Finder', en: 'Finder' },
+      'fileMenu.copyPath': { 'zh-CN': '复制路径', 'zh-TW': '複製路徑', en: 'Copy Path' },
+      'fileMenu.copyFile': { 'zh-CN': '复制文件', 'zh-TW': '複製檔案', en: 'Copy File' },
+      'fileMenu.detectingApps': { 'zh-CN': '正在探测本机应用…', 'zh-TW': '正在偵測本機應用程式…', en: 'Detecting installed apps…' },
+      'fileMenu.noApps': { 'zh-CN': '未检测到可用应用', 'zh-TW': '未偵測到可用應用程式', en: 'No compatible apps found' },
+      'fileMenu.openInTerminalTip': { 'zh-CN': '在终端打开所在目录', 'zh-TW': '在終端機開啟所在目錄', en: 'Open containing folder in terminal' },
+      'fileMenu.copiedPath': { 'zh-CN': '已复制路径', 'zh-TW': '已複製路徑', en: 'Path copied' },
+      'fileMenu.copyPathFailed': { 'zh-CN': '复制路径失败', 'zh-TW': '複製路徑失敗', en: 'Failed to copy path' },
+      'fileMenu.copiedFile': { 'zh-CN': '已复制文件到剪贴板', 'zh-TW': '已複製檔案至剪貼簿', en: 'File copied to clipboard' },
+      'fileMenu.copyFileFailed': { 'zh-CN': '复制文件失败', 'zh-TW': '複製檔案失敗', en: 'Failed to copy file' },
+      'fileMenu.parentOpened': { 'zh-CN': '原文件已移除，已打开所在目录', 'zh-TW': '原檔案已移除，已開啟所在目錄', en: 'File removed; opened parent folder' },
+      'fileMenu.revealFailed': { 'zh-CN': '在 Finder 中显示失败', 'zh-TW': '在 Finder 中顯示失敗', en: 'Failed to reveal in Finder' },
+      'fileMenu.openFailed': { 'zh-CN': '打开文件失败', 'zh-TW': '開啟檔案失敗', en: 'Failed to open file' }
   };
 
   function t(key, vars = null) {

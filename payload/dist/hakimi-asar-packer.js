@@ -14,6 +14,7 @@ const {
   assertNotOfficialAntigravityApp,
   readAsarHeader,
   computeAsarHeaderSha256,
+  collectUnpackedFiles,
   builtinAsar,
 } = require('./asar-engine');
 
@@ -22,6 +23,8 @@ const {
   validateSyntax,
   generateMeterUtilsCode,
   generateSleepBlockerUtilsCode,
+  generateWindowTabsOptionsUtilsCode,
+  generateWindowTabsAttachUtilsCode,
   generateMeterPreloadCode,
   generateMarkdownPreloadCode,
   generateChinesePreloadCode,
@@ -56,6 +59,7 @@ const PAYLOAD_FILES = [
   'hakimi-icon-manager.js',
   'hakimi-network.js',
   'hakimi-power-save.js',
+  'hakimi-window-tabs.js',
   'hakimi-upgrade-helper.js',
   'hakimi-updater.js',
   'local-api.js',
@@ -65,6 +69,7 @@ const PAYLOAD_FILES = [
   'meter-collector.js',
   'meter-core.js',
   'meter-enhance.js',
+  'meter-file-actions.js',
   'meter-main.js',
   'meter-quota-cycle.js',
   'meter-region-unlock.js',
@@ -226,10 +231,20 @@ function packHakimiAsar(rawOpts = {}) {
       (m) => m + hooks.storageFallback,
       'createWindow'
     );
+    const hasWindowOptionsLayout =
+      utils.includes('const windowOptions = {') && /^ {4}let win;(?=\r?$)/m.test(utils);
+    if (hasWindowOptionsLayout) {
+      utils = replaceUniqueRegex(
+        utils,
+        /^ {4}let win;(?=\r?$)/m,
+        (m) => `${generateWindowTabsOptionsUtilsCode()}${m}`,
+        'createWindow windowOptions'
+      );
+    }
     utils = replaceUniqueRegex(
       utils,
       WINDOW_LOAD_ANCHOR_RE,
-      (m) => `${hooks.windowLoadHook}${m}`,
+      (m) => `${hooks.windowLoadHook}${hasWindowOptionsLayout ? generateWindowTabsAttachUtilsCode() : ''}${m}`,
       'win.loadURL/loadHubWindowUrl'
     );
     utils = replaceUniqueExact(
@@ -360,9 +375,10 @@ function packHakimiAsar(rawOpts = {}) {
       fs.chmodSync(destIconPng, 0o644);
     }
 
-    // 4. Repack ASAR while preserving metadata without duplicating .unpacked
+    // 4. Repack ASAR while dynamically preserving source unpacked entries without duplicating .unpacked
+    const unpackedFiles = collectUnpackedFiles(srcAsar);
     builtinAsar.createPackageWithOptions(workDir, destAsar, {
-      unpackDir: '**/chrome-devtools-mcp',
+      unpack: (rel) => unpackedFiles.has(rel),
       skipUnpackedWrite: true,
     });
 

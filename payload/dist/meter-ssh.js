@@ -11,14 +11,18 @@
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const {
+  REGION_FUNC_CANDIDATES,
   sha256Buffer,
   readCString,
   scanGopclntabBySuffix,
   analyzeArm64RegionInRange,
+  selectRegionUnlockCandidate,
 } = require('./binary-utils');
 
 const TARGET_REGION_FUNC = 'authclient.ValidateAndOnboardAccount';
+const TARGET_REGION_FUNCS = REGION_FUNC_CANDIDATES;
 const FREE_TIE_BYTES = Buffer.from('667265652d746965', 'hex'); // "free-tie" LE
 
 // ============================================================================
@@ -208,6 +212,30 @@ function decodeX64JneOrJmp(buf, off, fnEnd) {
   return null;
 }
 
+function isX64EarlyReturnNil(buf, pos, fnEnd) {
+  if (!Number.isInteger(pos) || pos < 0 || pos >= fnEnd) return false;
+  const limit = Math.min(fnEnd, pos + 0x18);
+  let hasZeroEax = false;
+  for (let i = pos; i < limit; i++) {
+    if (buf[i] === 0xe8) return false; // call rel32
+    if (
+      (i + 1 < limit && (buf[i] === 0x31 || buf[i] === 0x33) && buf[i + 1] === 0xc0) ||
+      (i + 4 < limit &&
+        buf[i] === 0xb8 &&
+        buf[i + 1] === 0x00 &&
+        buf[i + 2] === 0x00 &&
+        buf[i + 3] === 0x00 &&
+        buf[i + 4] === 0x00)
+    ) {
+      hasZeroEax = true;
+    }
+    if (buf[i] === 0xc3) {
+      return hasZeroEax;
+    }
+  }
+  return false;
+}
+
 function analyzeX64RegionInRange(buf, fnStart, fnEnd, fnName) {
   const hasFreeTieConst = buf.indexOf(FREE_TIE_BYTES, fnStart) >= fnStart && buf.indexOf(FREE_TIE_BYTES, fnStart) < fnEnd;
   const candidates = [];
@@ -289,8 +317,12 @@ function analyzeX64RegionInRange(buf, fnStart, fnEnd, fnName) {
 
     const isBreakOnly =
       immediateBreakTarget !== null && loopExits.some((e) => e.dest === immediateBreakTarget);
-    const hasMatchBody =
+    const isEarlyReturn =
       !isBreakOnly &&
+      isX64EarlyReturnNil(buf, immediateBreakTarget !== null ? immediateBreakTarget : tailEnd, fnEnd);
+    const isAllowedExit = isBreakOnly || isEarlyReturn;
+    const hasMatchBody =
+      !isAllowedExit &&
       br.target === loopTop &&
       loopExits.some((e) => e.dest > tailEnd + 0x10);
 
@@ -306,17 +338,19 @@ function analyzeX64RegionInRange(buf, fnStart, fnEnd, fnName) {
       tailEnd,
       hasMatchBody,
       isBreakOnly,
+      isEarlyReturn,
+      isAllowedExit,
     });
   }
 
   const ineligible = candidates.filter((c) => c.hasMatchBody);
-  const allowed = candidates.filter((c) => c.isBreakOnly && !c.hasMatchBody);
+  const allowed = candidates.filter((c) => c.isAllowedExit && !c.hasMatchBody);
 
   if (ineligible.length === 0) {
     return { ok: false, status: 'pattern_missing', code: 'PATTERN_NOT_FOUND', fnName, hasFreeTieConst, allowedTiersCount: allowed.length, error: '未找到 x86-64 free-tier 地区限制分支' };
   }
   if (ineligible.length > 1) {
-    return { ok: false, status: 'ambiguous', code: 'AMBIGUOUS_MATCH', fnName, error: `在 ValidateAndOnboardAccount 中命中 ${ineligible.length} 处 x86-64 候选分支` };
+    return { ok: false, status: 'ambiguous', code: 'AMBIGUOUS_MATCH', fnName, error: `在 ${fnName || 'ValidateAndOnboardAccount'} 中命中 ${ineligible.length} 处 x86-64 候选分支` };
   }
   if (allowed.some((c) => c.state !== 'unpatched')) {
     return { ok: false, status: 'corrupted_allowed_tiers', code: 'ALLOWED_TIERS_MODIFIED', fnName, error: '检测到 allowedTiers 循环被意外修改' };
@@ -350,23 +384,32 @@ function analyzeElfRegionUnlock(filePathOrBuf) {
   } catch (e) {
     return { ok: false, status: 'unsupported', code: 'INVALID_ELF', sha256, error: e.message };
   }
-  const goInfo = findElfGoFunctions(buf, elf, [TARGET_REGION_FUNC]);
+  const goInfo = findElfGoFunctions(buf, elf, TARGET_REGION_FUNCS);
   if (!goInfo.foundPcln) {
     return { ok: false, status: 'pclntab_missing', code: 'PCLNTAB_NOT_FOUND', sha256, error: '找不到 Go .gopclntab 符号表' };
   }
-  const fn = goInfo.funcs[TARGET_REGION_FUNC];
-  if (!fn) {
-    return { ok: false, status: 'symbol_missing', code: 'SYMBOL_NOT_FOUND', sha256, error: `找不到 ${TARGET_REGION_FUNC}` };
+  const candidateFns = TARGET_REGION_FUNCS
+    .filter((suffix) => Boolean(goInfo.funcs[suffix]))
+    .map((suffix) => ({ suffix, fn: goInfo.funcs[suffix] }));
+  if (candidateFns.length === 0) {
+    return { ok: false, status: 'symbol_missing', code: 'SYMBOL_NOT_FOUND', sha256, error: `找不到 ${TARGET_REGION_FUNCS.join(' / ')}` };
   }
-  const fnStart = Math.max(elf.textOff, fn.fnStart);
-  const fnEnd = Math.min(buf.length, fn.fnEnd);
-  if (fnEnd <= fnStart + 24) {
-    return { ok: false, status: 'pattern_missing', code: 'FUNCTION_TOO_SMALL', fnName: fn.name, sha256, error: '函数体过短' };
-  }
-  const res =
-    elf.arch === 'arm64'
-      ? analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name)
-      : analyzeX64RegionInRange(buf, fnStart, fnEnd, fn.name);
+  const candidateResults = candidateFns.map(({ suffix, fn }) => {
+    const fnStart = Math.max(elf.textOff, fn.fnStart);
+    const fnEnd = Math.min(buf.length, fn.fnEnd);
+    if (fnEnd <= fnStart + 24) {
+      return {
+        suffix,
+        result: { ok: false, status: 'pattern_missing', code: 'FUNCTION_TOO_SMALL', fnName: fn.name, error: '函数体过短' },
+      };
+    }
+    const res =
+      elf.arch === 'arm64'
+        ? analyzeArm64RegionInRange(buf, fnStart, fnEnd, fn.name)
+        : analyzeX64RegionInRange(buf, fnStart, fnEnd, fn.name);
+    return { suffix, result: res };
+  });
+  const res = selectRegionUnlockCandidate(candidateResults);
   return { ...res, format: 'ELF64', goTextSource: goInfo.goTextSource, sha256 };
 }
 
@@ -475,7 +518,7 @@ def find_go_funcs(b, arch, text_sec, rela_sec, secs, targets):
             tstart = struct.unpack_from("<Q", b, i + 24)[0]
             fn_off = struct.unpack_from("<Q", b, i + 32)[0]
             pcln_off = struct.unpack_from("<Q", b, i + 64)[0]
-            if not (1 <= nfunc < 500000):
+            if not (1 <= nfunc < 5000000):
                 continue
             ft = i + pcln_off
             fnm = i + fn_off
@@ -534,6 +577,22 @@ def find_go_funcs(b, arch, text_sec, rela_sec, secs, targets):
                         found[suf] = (nm, eo, neo, go_toff + eo, go_toff + neo, go_tva + eo)
             return found
     return None
+
+def is_x64_early_ret_nil(b, pos, fn_e):
+    if pos is None or pos < 0 or pos >= fn_e:
+        return False
+    lim = min(fn_e, pos + 0x18)
+    has_zero = False
+    for i in range(pos, lim):
+        if b[i] == 0xe8:
+            return False
+        if (i + 1 < lim and b[i] in (0x31, 0x33) and b[i+1] == 0xc0) or (
+            i + 4 < lim and b[i] == 0xb8 and b[i+1] == 0 and b[i+2] == 0 and b[i+3] == 0 and b[i+4] == 0
+        ):
+            has_zero = True
+        if b[i] == 0xc3:
+            return has_zero
+    return False
 
 def analyze_region_x64(b, fn_s, fn_e):
     cands = []
@@ -607,9 +666,11 @@ def analyze_region_x64(b, fn_s, fn_e):
         elif tail_end + 5 <= fn_e and b[tail_end] == 0xe9:
             imm_brk = tail_end + 5 + struct.unpack_from("<i", b, tail_end + 1)[0]
         is_brk = imm_brk is not None and imm_brk in exits
-        has_body = (not is_brk) and tgt == ltop and any(d > tail_end + 0x10 for d in exits)
+        is_ret = (not is_brk) and is_x64_early_ret_nil(b, imm_brk if imm_brk is not None else tail_end, fn_e)
+        is_alw = is_brk or is_ret
+        has_body = (not is_alw) and tgt == ltop and any(d > tail_end + 0x10 for d in exits)
         seen.add(jo)
-        cands.append((jo, st, pbytes, has_body, is_brk))
+        cands.append((jo, st, pbytes, has_body, is_alw))
     inel = [c for c in cands if c[3]]
     alw = [c for c in cands if c[4] and not c[3]]
     if len(inel) != 1 or any(c[1] != "unpatched" for c in alw):
@@ -623,6 +684,24 @@ def analyze_region_a64(b, fn_s, fn_e):
         return o + sxt((w >> 5) & 0x7ffff, 19) * 4 if (w & 0xff000010) == 0x54000000 else None
     def dec_b(w, o):
         return o + sxt(w & 0x03ffffff, 26) * 4 if (w & 0xfc000000) == 0x14000000 else None
+    def is_early_ret_nil(start_off):
+        if start_off < 0 or start_off + 4 > fn_e:
+            return False
+        pos = start_off
+        jt = dec_b(struct.unpack_from("<I", b, pos)[0], pos)
+        if jt is not None and 0 <= jt and jt + 4 <= fn_e:
+            pos = jt
+        lim = min(fn_e, pos + 0x20)
+        has_zero = False
+        for off in range(pos, lim - 3, 4):
+            w = struct.unpack_from("<I", b, off)[0]
+            if (w & 0xfc000000) == 0x94000000 or (w & 0xfffffc1f) == 0xd63f0000:
+                return False
+            if w in (0xaa1f03e0, 0x2a1f03e0, 0xd2800000, 0x52800000):
+                has_zero = True
+            if w == 0xd65f03c0:
+                return has_zero
+        return False
     cands = []
     for p in range(fn_s, fn_e - 20, 4):
         w0, w1 = struct.unpack_from("<II", b, p)
@@ -653,9 +732,11 @@ def analyze_region_a64(b, fn_s, fn_e):
                 exits.append(d)
         if not exits:
             continue
-        has_body = any(d > te for d in exits)
         is_brk = all(d == te for d in exits)
-        cands.append((p + 4, st, T, has_body, is_brk))
+        is_ret = (not is_brk) and is_early_ret_nil(te)
+        is_alw = is_brk or is_ret
+        has_body = (not is_alw) and any(d > te for d in exits)
+        cands.append((p + 4, st, T, has_body, is_alw))
     inel = [c for c in cands if c[3]]
     alw = [c for c in cands if c[4] and not c[3]]
     if len(inel) != 1 or any(c[1] != "unpatched" for c in alw):
@@ -673,16 +754,24 @@ def main():
     with open(bin_path, "rb") as f:
         data = bytearray(f.read())
     arch, tsec, rsec, secs = parse_elf64(data)
-    targets = ["authclient.ValidateAndOnboardAccount"]
+    targets = ["authclient.checkFreeTierEligibility", "authclient.ValidateAndOnboardAccount"]
     funcs = find_go_funcs(data, arch, tsec, rsec, secs, targets)
-    if not funcs:
+    if funcs is None:
         raise RuntimeError("gopclntab not found")
-    fn_reg = funcs.get(targets[0])
-    if not fn_reg:
-        raise RuntimeError("ValidateAndOnboardAccount not found")
-    reg_hit = analyze_region_a64(data, fn_reg[3], min(len(data), fn_reg[4])) if arch == "arm64" else analyze_region_x64(data, fn_reg[3], min(len(data), fn_reg[4]))
-    if not reg_hit:
-        raise RuntimeError("region free-tier branch not found")
+    present = [(t, funcs[t]) for t in targets if t in funcs]
+    if not present:
+        raise RuntimeError("ValidateAndOnboardAccount / checkFreeTierEligibility not found")
+    hits = []
+    for t, fn_reg in present:
+        fn_s, fn_e = fn_reg[3], min(len(data), fn_reg[4])
+        if fn_e <= fn_s + 24:
+            continue
+        h = analyze_region_a64(data, fn_s, fn_e) if arch == "arm64" else analyze_region_x64(data, fn_s, fn_e)
+        if h:
+            hits.append((t, h))
+    if len(hits) != 1:
+        raise RuntimeError("region free-tier branch not found" if not hits else "ambiguous free-tier branch match")
+    _matched_fn, reg_hit = hits[0]
     reg_off, reg_st, reg_bytes = reg_hit
     changed = False
     if not analyze_only and reg_st == "unpatched":
@@ -730,12 +819,43 @@ hakimi_agy_pid=
 
 hakimi_remote_agy_cli_running() {
   hakimi_agy_pid=
-  hakimi_proc_root="\${HAKIMI_TEST_PROC_ROOT:-/proc}"
-  for hakimi_p in "$hakimi_proc_root"/[0-9]*; do
-    [ -r "$hakimi_p/cmdline" ] || continue
-    hakimi_pid=\${hakimi_p##*/}
+  if [ -n "\${HAKIMI_TEST_PROC_ROOT:-}" ] || [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_proc_root="\${HAKIMI_TEST_PROC_ROOT:-/proc}"
+    for hakimi_p in "$hakimi_proc_root"/[0-9]*; do
+      [ -r "$hakimi_p/cmdline" ] || continue
+      hakimi_pid=\${hakimi_p##*/}
+      [ "$hakimi_pid" != "$$" ] || continue
+      hakimi_cmd=$({ tr '\\000' ' ' <"$hakimi_p/cmdline"; } 2>/dev/null) || continue
+      [ -n "$hakimi_cmd" ] || continue
+      hakimi_argv0=\${hakimi_cmd%% *}
+      case \${hakimi_argv0##*/} in
+        agy)
+          hakimi_agy_pid=$hakimi_pid
+          return 0
+          ;;
+      esac
+      case " $hakimi_cmd " in
+        *" --app_data_dir antigravity-cli "*|*" --app_data_dir=antigravity-cli "*)
+          hakimi_agy_pid=$hakimi_pid
+          return 0
+          ;;
+      esac
+    done
+    return 1
+  fi
+  # macOS BSD ps fallback when /proc is absent
+  hakimi_ps_out=$(ps -eo pid=,args= 2>/dev/null </dev/null) || return 1
+  hakimi_old_ifs=$IFS
+  IFS='
+'
+  for hakimi_line in $hakimi_ps_out; do
+    IFS=$hakimi_old_ifs
+    hakimi_trimmed=\${hakimi_line#"\${hakimi_line%%[! ]*}"}
+    hakimi_pid=\${hakimi_trimmed%% *}
+    case $hakimi_pid in ''|*[!0-9]*) continue ;; esac
     [ "$hakimi_pid" != "$$" ] || continue
-    hakimi_cmd=$({ tr '\\000' ' ' <"$hakimi_p/cmdline"; } 2>/dev/null) || continue
+    hakimi_cmd=\${hakimi_trimmed#"$hakimi_pid"}
+    hakimi_cmd=\${hakimi_cmd#"\${hakimi_cmd%%[! ]*}"}
     [ -n "$hakimi_cmd" ] || continue
     hakimi_argv0=\${hakimi_cmd%% *}
     case \${hakimi_argv0##*/} in
@@ -751,10 +871,18 @@ hakimi_remote_agy_cli_running() {
         ;;
     esac
   done
+  IFS=$hakimi_old_ifs
   return 1
 }
 
 hakimi_check_remote_agy_cli() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ] && command -v hakimi_darwin_read_hub_disc >/dev/null 2>&1; then
+    if hakimi_darwin_read_hub_disc; then
+      hakimi_tok_b64=''
+      unset hakimi_tok_b64
+      agy_fail UNKNOWN "HAKIMI_REMOTE_DARWIN_DESKTOP_NO_SWAP:$agy_dpid"
+    fi
+  fi
   if hakimi_remote_agy_cli_running; then
     hakimi_tok_b64=''
     unset hakimi_tok_b64
@@ -785,6 +913,9 @@ hakimi_write_remote_token() {
        mv -f "$hakimi_tok_tmp" "$hakimi_tok_file" 2>>"$hakimi_log"; then
       hakimi_xdg_cfg="\${XDG_CONFIG_HOME:-$HOME/.config}"
       rm -f "$hakimi_xdg_cfg/Antigravity/credential-user-scope" 2>/dev/null || true
+      if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+        rm -f "$HOME/Library/Application Support/Antigravity/credential-user-scope" 2>/dev/null || true
+      fi
       rm -f "$hakimi_gem_dir/cache/antigravity-keyring-unavailable" 2>/dev/null || true
       printf '[hakimi-account] swapped remote token (fp=%s)\\n' "$hakimi_tok_fp" >>"$hakimi_log" 2>&1
       hakimi_tok_b64=''
@@ -800,6 +931,10 @@ hakimi_write_remote_token() {
 
 agy_start() {
   hakimi_write_remote_token
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    hakimi_darwin_prefer_hub=0
+    hakimi_darwin_mode='ssh'
+  fi
   AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1
   export AGY_CLI_FORCE_FILE_TOKEN_STORAGE
   hakimi_orig_agy_start
@@ -807,12 +942,417 @@ agy_start() {
 `;
 }
 
+function buildDarwinRemoteSupportShell(origFns = {}, options = {}) {
+  const hasSwap = Boolean(options && options.swap);
+  const blocks = [];
+
+  blocks.push(`
+# --- Hakimi Remote SSH macOS (Darwin) Target Support ---
+hakimi_is_darwin=0
+hakimi_darwin_mode=''
+hakimi_darwin_bin=''
+hakimi_darwin_hub_disc=''
+hakimi_darwin_prefer_hub=1
+
+hakimi_proc_cmdline() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    ps -p "$1" -o args= 2>/dev/null </dev/null
+    return $?
+  fi
+  tr '\\000' ' ' <"/proc/$1/cmdline" 2>/dev/null
+}
+
+hakimi_darwin_bin_ok() {
+  [ "\${agy_binchk:-1}" = 1 ] || return 0
+  [ -f "$1" ] && [ -x "$1" ] || return 1
+  hakimi_m=$(od -An -tu1 -N4 "$1" 2>/dev/null </dev/null) || return 1
+  set -- $hakimi_m
+  [ "$#" -eq 4 ] || return 1
+  case "$1.$2.$3.$4" in
+    207.250.237.254|254.237.250.207|202.254.186.190|190.186.254.202|202.254.186.191|191.186.254.202) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+hakimi_darwin_find_bin() {
+  hakimi_darwin_bin=''
+  if [ -n "\${agy_serverpath:-}" ]; then
+    hakimi_darwin_bin=$agy_serverpath
+    return 0
+  fi
+  if [ -n "\${HAKIMI_DARWIN_LS_CANDIDATES:-}" ]; then
+    hakimi_old_ifs=$IFS
+    IFS=':'
+    for hakimi_cand in $HAKIMI_DARWIN_LS_CANDIDATES; do
+      IFS=$hakimi_old_ifs
+      if [ -n "$hakimi_cand" ] && [ -f "$hakimi_cand" ] && [ -x "$hakimi_cand" ] && hakimi_darwin_bin_ok "$hakimi_cand"; then
+        hakimi_darwin_bin=$hakimi_cand
+        return 0
+      fi
+    done
+    IFS=$hakimi_old_ifs
+    return 1
+  fi
+  for hakimi_cand in \
+    "/Applications/哈基米.app/Contents/Resources/bin/language_server" \
+    "$HOME/Applications/哈基米.app/Contents/Resources/bin/language_server" \
+    "/Applications/Antigravity.app/Contents/Resources/bin/language_server" \
+    "$HOME/Applications/Antigravity.app/Contents/Resources/bin/language_server"; do
+    if [ -f "$hakimi_cand" ] && [ -x "$hakimi_cand" ] && hakimi_darwin_bin_ok "$hakimi_cand"; then
+      hakimi_darwin_bin=$hakimi_cand
+      return 0
+    fi
+  done
+  return 1
+}
+
+hakimi_darwin_is_hub_pid() {
+  case $1 in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  hakimi_hc=$(hakimi_proc_cmdline "$1") || { kill -0 "$1" 2>/dev/null && return 2; return 1; }
+  case " $hakimi_hc " in *language_server*) ;; *) return 1 ;; esac
+  case " $hakimi_hc " in
+    *" --app_data_dir \${agy_appdir} "*|*" --app_data_dir=\${agy_appdir} "*) ;;
+    *) return 1 ;;
+  esac
+  case " $hakimi_hc " in
+    *" --subclient_type hub "*|*" --subclient_type=hub "*) ;;
+    *) return 1 ;;
+  esac
+  case " $hakimi_hc " in
+    *" --app_data_dir antigravity-cli "*|*" --app_data_dir=antigravity-cli "*) return 1 ;;
+  esac
+  if [ -n "\${agy_wsid:-}" ]; then
+    case " $hakimi_hc " in
+      *" --workspace_id \${agy_wsid} "*|*" --workspace_id=\${agy_wsid} "*) return 1 ;;
+    esac
+  fi
+  return 0
+}
+
+hakimi_darwin_healthz_ok() {
+  if [ "\${HAKIMI_TEST_SKIP_HEALTHZ:-0}" = 1 ]; then
+    return 0
+  fi
+  case \${1:-} in ''|0|*[!0-9]*) return 1 ;; esac
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsS --noproxy '*' --max-time 2 "http://127.0.0.1:$1/healthz" >/dev/null 2>&1 </dev/null
+    return $?
+  fi
+  if command -v nc >/dev/null 2>&1; then
+    nc -z -w 2 127.0.0.1 "$1" >/dev/null 2>&1 </dev/null
+    return $?
+  fi
+  return 0
+}
+
+hakimi_darwin_read_hub_disc() {
+  [ -d "\${agy_daemon:-}" ] || return 1
+  hakimi_best_mt=-1
+  hakimi_best_j=''
+  hakimi_best_p=''
+  hakimi_best_v=''
+  hakimi_best_t=''
+  hakimi_best_f=''
+  for hakimi_hf in "$agy_daemon"/hub_*.json; do
+    [ -f "$hakimi_hf" ] && [ -O "$hakimi_hf" ] || continue
+    hakimi_j=$({ tr -d '\\r\\n' <"$hakimi_hf"; } 2>/dev/null) || continue
+    hakimi_j=\${hakimi_j%"\${hakimi_j##*[! ]}"}
+    case $hakimi_j in '{'*'}') ;; *) continue ;; esac
+    case $hakimi_j in *'"csrfToken"'*) ;; *) continue ;; esac
+    agy_jnum "$hakimi_j" pid || continue
+    hakimi_jp=$agy_v
+    agy_jstr "$hakimi_j" lsVersion || continue
+    hakimi_jv=$agy_v
+    agy_jstr "$hakimi_j" csrfToken || agy_v=
+    hakimi_jt=$agy_v
+    agy_jnum "$hakimi_j" httpPort || agy_v=0
+    hakimi_hp=$agy_v
+    hakimi_darwin_is_hub_pid "$hakimi_jp" || continue
+    hakimi_darwin_healthz_ok "$hakimi_hp" || continue
+    case $hakimi_j in
+      *'"lspPort"'*) ;;
+      *) hakimi_j="\${hakimi_j%\\}},\\"lspPort\\":0}" ;;
+    esac
+    hakimi_mt=$(stat -f %m "$hakimi_hf" 2>/dev/null </dev/null) || hakimi_mt=0
+    case $hakimi_mt in ''|*[!0-9]*) hakimi_mt=0 ;; esac
+    if [ "$hakimi_mt" -ge "$hakimi_best_mt" ]; then
+      hakimi_best_mt=$hakimi_mt
+      hakimi_best_j=$hakimi_j
+      hakimi_best_p=$hakimi_jp
+      hakimi_best_v=$hakimi_jv
+      hakimi_best_t=$hakimi_jt
+      hakimi_best_f=$hakimi_hf
+    fi
+  done
+  [ -n "$hakimi_best_j" ] || return 1
+  agy_json=$hakimi_best_j
+  agy_dpid=$hakimi_best_p
+  agy_dver=$hakimi_best_v
+  agy_dtok=$hakimi_best_t
+  hakimi_darwin_mode='desktop'
+  hakimi_darwin_hub_disc=$hakimi_best_f
+  return 0
+}
+`);
+
+  if (origFns.agy_probe) {
+    blocks.push(`
+agy_probe() {
+  hakimi_probe_os=$(uname -s 2>/dev/null) || hakimi_probe_os=
+  if [ "$hakimi_probe_os" != Darwin ]; then
+    hakimi_orig_agy_probe
+    return $?
+  fi
+  agy_os=Darwin
+  hakimi_is_darwin=1
+  agy_march=$(uname -m 2>/dev/null) || agy_march=
+  agy_safe "\${agy_os:-unknown}"
+  agy_p_os=$agy_s
+  agy_safe "\${agy_march:-unknown}"
+  agy_p_arch=$agy_s
+  case $agy_march in
+    arm64|aarch64) agy_arch=arm64 ;;
+    x86_64|amd64) agy_arch=x64 ;;
+    *) agy_fail UNSUPPORTED_HOST "unsupported CPU architecture: $agy_p_arch (x86_64 or arm64 is required)" ;;
+  esac
+  command -v awk >/dev/null 2>&1 ||
+    agy_fail UNSUPPORTED_HOST 'awk is required'
+}
+`);
+  }
+
+  if (origFns.agy_paths) {
+    blocks.push(`
+agy_paths() {
+  hakimi_orig_agy_paths
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    if hakimi_darwin_find_bin; then
+      agy_bin=$hakimi_darwin_bin
+    fi
+  fi
+}
+`);
+  }
+
+  if (origFns.agy_read_disc) {
+    blocks.push(`
+agy_read_disc() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ] && [ "\${hakimi_darwin_prefer_hub:-1}" = 1 ]; then
+    if hakimi_darwin_read_hub_disc; then
+      return 0
+    fi
+    hakimi_darwin_mode='ssh'
+    hakimi_darwin_hub_disc=''
+  fi
+  hakimi_orig_agy_read_disc
+}
+`);
+  }
+
+  if (origFns.agy_is_ls_pid) {
+    blocks.push(`
+agy_is_ls_pid() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_is_ls_pid "$1"
+    return $?
+  fi
+  if [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+    hakimi_darwin_is_hub_pid "$1"
+    return $?
+  fi
+  case $1 in ''|*[!0-9]*) return 1 ;; esac
+  kill -0 "$1" 2>/dev/null || return 1
+  agy_c=$(hakimi_proc_cmdline "$1") ||
+    { kill -0 "$1" 2>/dev/null && return 2; return 1; }
+  case " $agy_c " in *" --workspace_id \${agy_wsid} "*|*" --workspace_id=\${agy_wsid} "*) ;; *) return 1 ;; esac
+  case " $agy_c " in *" --app_data_dir \${agy_appdir} "*|*" --app_data_dir=\${agy_appdir} "*) return 0 ;; esac
+  return 1
+}
+`);
+  }
+
+  if (origFns.agy_holder) {
+    blocks.push(`
+agy_holder() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_holder "$1"
+    return $?
+  fi
+  hakimi_hp_pid=$1
+  agy_pg=
+  agy_h=
+  hakimi_ps_h=$(ps -p "$hakimi_hp_pid" -o pgid=,lstart= 2>/dev/null </dev/null) || hakimi_ps_h=
+  if [ -n "$hakimi_ps_h" ]; then
+    set -- $hakimi_ps_h
+    agy_pg=\${1:-}
+    [ "$#" -gt 0 ] && shift
+    agy_h="$agy_host $hakimi_hp_pid $*"
+  else
+    agy_h="$agy_host $hakimi_hp_pid "
+  fi
+}
+`);
+  }
+
+  if (origFns.agy_record_age) {
+    blocks.push(`
+agy_record_age() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_record_age "$1"
+    return $?
+  fi
+  agy_hage=
+  agy_hmt=$(stat -f %m "$1" 2>/dev/null </dev/null) || return 1
+  agy_now=$(date +%s 2>/dev/null) || return 1
+  case $agy_hmt$agy_now in ''|*[!0-9]*) return 1 ;; esac
+  agy_a=$((agy_now - agy_hmt))
+  if [ "$agy_a" -ge 172800 ]; then
+    agy_hage=", recorded $((agy_a / 86400)) days ago"
+  elif [ "$agy_a" -ge 7200 ]; then
+    agy_hage=", recorded $((agy_a / 3600)) hours ago"
+  elif [ "$agy_a" -ge 0 ]; then
+    agy_hage=", recorded $((agy_a / 60)) minutes ago"
+  fi
+}
+`);
+  }
+
+  if (origFns.agy_spawn_keeper) {
+    blocks.push(`
+agy_spawn_keeper() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    return 0
+  fi
+  hakimi_orig_agy_spawn_keeper "$@"
+}
+`);
+  }
+
+  if (origFns.agy_token_via) {
+    blocks.push(`
+agy_token_via() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_token_via
+    return $?
+  fi
+  agy_tokvia=none
+  [ -n "$agy_tok" ] || return 0
+  agy_tokvia=argv
+  if LC_ALL=C grep -q -F ANTIGRAVITY_SERVER_CSRF_TOKEN "$agy_bin" </dev/null >/dev/null 2>&1; then
+    agy_tokvia=env
+  fi
+}
+`);
+  }
+
+  if (origFns.agy_attached) {
+    blocks.push(`
+agy_attached() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_attached
+    return $?
+  fi
+  agy_emit STATUS attached
+  hakimi_exe=$(ps -p "$agy_dpid" -o comm= 2>/dev/null </dev/null) || hakimi_exe=
+  [ -n "$hakimi_exe" ] || hakimi_exe=\${hakimi_darwin_bin:-$agy_bin}
+  if [ -n "$hakimi_exe" ] && [ -r "$hakimi_exe" ] &&
+     LC_ALL=C grep -q -F ANTIGRAVITY_SERVER_CSRF_TOKEN "$hakimi_exe" </dev/null >/dev/null 2>&1; then
+    agy_uiboot=1
+  elif [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+    agy_uiboot=1
+  fi
+  if [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+    agy_log=/dev/null
+    return 0
+  fi
+  agy_record_host "$agy_dpid"
+  case \${agy_dver:-} in
+    ''|*[!A-Za-z0-9._-]*) ;;
+    *) agy_log=$agy_datadir/ls-$agy_dver.log ;;
+  esac
+  agy_mark_log
+}
+`);
+  }
+
+  if (origFns.agy_attach_or_start) {
+    blocks.push(`
+agy_attach_or_start() {
+  if [ "\${hakimi_is_darwin:-0}" != 1 ]; then
+    hakimi_orig_agy_attach_or_start
+    return $?
+  fi
+  agy_read_disc_settled
+  if agy_is_ls_pid "$agy_dpid"; then
+    if [ -z "$agy_rep_pid" ] || [ "$agy_dpid" != "$agy_rep_pid" ] ||
+       [ "$agy_dver" != "$agy_rep_ver" ]; then
+      agy_attached
+      return 0
+    fi
+    if [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+      agy_fail LS_START_FAILED "cannot remotely replace running macOS desktop app server (pid $agy_dpid); please update or restart 哈基米.app on the remote Mac"
+    fi
+    agy_prepare
+    agy_emit STATUS replacing
+    agy_stop "$agy_dpid" alone
+  else
+    agy_prepare
+  fi
+  agy_start
+}
+`);
+  }
+
+  if (origFns.agy_stream) {
+    blocks.push(`
+agy_stream() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ] && [ "\${hakimi_darwin_mode:-}" = 'desktop' ]; then
+    trap - HUP INT PIPE TERM
+    [ "$agy_hb" -ge "$agy_tick" ] || agy_tick=$agy_hb
+    agy_t=0
+    while sleep "$agy_tick"; do
+      agy_t=$((agy_t + agy_tick))
+      if [ "$agy_t" -lt "$agy_hb" ]; then
+        kill -0 "$agy_dpid" 2>/dev/null || break
+      else
+        agy_t=0
+        agy_is_ls_pid "$agy_dpid" || break
+        printf '\\n' 2>/dev/null || break
+      fi
+    done
+    agy_is_ls_pid "$agy_dpid"
+    [ $? = 1 ] || return 2
+    return 0
+  fi
+  hakimi_orig_agy_stream
+}
+`);
+  }
+
+  if (origFns.agy_start && !hasSwap) {
+    blocks.push(`
+agy_start() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    hakimi_darwin_prefer_hub=0
+    hakimi_darwin_mode='ssh'
+  fi
+  hakimi_orig_agy_start
+}
+`);
+  }
+
+  return blocks.join('\n');
+}
+
 function buildRemoteBootstrapHookShell(options = {}) {
   const spec = 'v2|region=1';
   const pyB64 = Buffer.from(getRemotePythonPatcherSource(), 'utf8').toString('base64');
   const swap = options && options.swap ? options.swap : null;
+  const origFns = options && options.origFns && typeof options.origFns === 'object' ? options.origFns : {};
   const swapCheckLine = swap ? '\n  hakimi_check_remote_agy_cli' : '';
   const swapBlock = swap ? buildRemoteAccountSwapHookShell(swap) : '';
+  const darwinBlock = buildDarwinRemoteSupportShell(origFns, { swap });
 
   // POSIX sh compatible (dash/bash/ash), strict `set -u` safe, ZERO writes to stdout!
   return `
@@ -841,6 +1381,7 @@ hakimi_skip_matches() {
 
 hakimi_patch_bin() {
   hakimi_target=$1
+  [ "\${hakimi_is_darwin:-0}" != 1 ] || return 0
   [ -z "\${agy_serverpath:-}" ] || return 0
   [ -f "$hakimi_target" ] || return 0
   if hakimi_stamp_matches "$hakimi_target"; then
@@ -872,6 +1413,7 @@ hakimi_patch_bin() {
 }
 
 hakimi_maybe_replace_unpatched() {
+  [ "\${hakimi_is_darwin:-0}" != 1 ] || return 0
   [ -z "\${agy_serverpath:-}" ] || return 0
   [ -z "\${agy_rep_pid:-}" ] || return 0
   [ "\${agy_attach_only:-0}" != 1 ] || return 0
@@ -892,7 +1434,9 @@ hakimi_maybe_replace_unpatched() {
 
 agy_check_paths() {
   set -- "$agy_root" "$agy_root/bin" "$agy_datadir" "$agy_daemon" "$agy_disc"
-  [ -n "$agy_serverpath" ] || set -- "$@" "$agy_bindir" "$agy_bin"
+  if [ "\${hakimi_is_darwin:-0}" != 1 ] && [ -z "$agy_serverpath" ]; then
+    set -- "$@" "$agy_bindir" "$agy_bin"
+  fi
   for agy_f do
     [ -e "$agy_f" ] || continue
     [ -O "$agy_f" ] ||
@@ -902,6 +1446,22 @@ agy_check_paths() {
 }
 
 agy_prepare() {
+  if [ "\${hakimi_is_darwin:-0}" = 1 ]; then
+    if [ -n "$agy_serverpath" ]; then
+      agy_bin=$agy_serverpath
+    elif [ -n "\${hakimi_darwin_bin:-}" ]; then
+      agy_bin=$hakimi_darwin_bin
+    elif hakimi_darwin_find_bin; then
+      agy_bin=$hakimi_darwin_bin
+    else
+      agy_fail INSTALL_FAILED "remote macOS language_server not found; install /Applications/哈基米.app on the target MacBook"
+    fi
+    [ -e "$agy_bin" ] ||
+      agy_fail INSTALL_FAILED "$agy_bin does not exist"
+    [ -f "$agy_bin" ] && [ -x "$agy_bin" ] && hakimi_darwin_bin_ok "$agy_bin" ||
+      agy_fail INSTALL_FAILED "$agy_bin is not an executable macOS Mach-O language_server"
+    return 0
+  fi
   if [ -n "$agy_serverpath" ]; then
     agy_check_server_path
   else
@@ -911,8 +1471,24 @@ agy_prepare() {
     hakimi_patch_bin "$agy_bin" || true
   fi
 }
+${darwinBlock}
 ${swapBlock}`;
 }
+
+const DARWIN_WRAPPABLE_FNS = [
+  'agy_probe',
+  'agy_paths',
+  'agy_read_disc',
+  'agy_is_ls_pid',
+  'agy_holder',
+  'agy_record_age',
+  'agy_spawn_keeper',
+  'agy_token_via',
+  'agy_attached',
+  'agy_attach_or_start',
+  'agy_stream',
+  'agy_start',
+];
 
 function decorateBootstrapScript(script, params = null) {
   if (typeof script !== 'string' || !script) return script;
@@ -924,14 +1500,20 @@ function decorateBootstrapScript(script, params = null) {
   if (!swap && script.includes('hakimi_patch_bin()')) return script;
 
   let baseScript = script;
-  if (swap) {
-    if (!/\nagy_start\(\)\s*\{/.test(baseScript)) {
-      throw new Error('bootstrapScript 缺少 agy_start() 锚点，已中止远端账号切换');
-    }
-    baseScript = baseScript.replace(/\nagy_start\(\)\s*\{/, '\nhakimi_orig_agy_start() {');
+  if (swap && !/\nagy_start\(\)\s*\{/.test(baseScript)) {
+    throw new Error('bootstrapScript 缺少 agy_start() 锚点，已中止远端账号切换');
   }
 
-  const hookShell = buildRemoteBootstrapHookShell({ swap });
+  const origFns = {};
+  for (const fn of DARWIN_WRAPPABLE_FNS) {
+    const re = new RegExp(`\\n${fn}\\(\\)\\s*\\{`);
+    if (re.test(baseScript)) {
+      baseScript = baseScript.replace(re, `\nhakimi_orig_${fn}() {`);
+      origFns[fn] = true;
+    }
+  }
+
+  const hookShell = buildRemoteBootstrapHookShell({ swap, origFns });
   const anchor = '\nagy_main; exit $?';
   const idx = baseScript.lastIndexOf(anchor);
   if (idx >= 0) {
@@ -949,6 +1531,54 @@ const remoteSessionRuntime = new Map();
 const pendingRemoteAccountSwaps = new Map();
 const remoteAccountSwitchInFlight = new Set();
 const remoteLastSwitchResults = new Map();
+const inFlightRemoteTokenSyncs = new Map();
+const remoteTokenSyncState = new Map();
+const remoteTokenSyncGeneration = new Map();
+const activeRemoteTokenSyncChildren = new Map();
+const remoteTokenDirtyAt = new Map();
+
+function terminateChildSafely(child) {
+  if (!child || typeof child.kill !== 'function') return;
+  try { child.kill('SIGTERM'); } catch {}
+  let killTimer = setTimeout(() => {
+    killTimer = null;
+    try { child.kill('SIGKILL'); } catch {}
+  }, 1500);
+  if (typeof killTimer.unref === 'function') killTimer.unref();
+  const clearKill = () => {
+    if (killTimer) {
+      clearTimeout(killTimer);
+      killTimer = null;
+    }
+  };
+  if (typeof child.once === 'function') {
+    child.once('close', clearKill);
+    child.once('exit', clearKill);
+  }
+}
+
+function bumpRemoteTokenSyncGeneration(key) {
+  const nextGen = (remoteTokenSyncGeneration.get(key) || 0) + 1;
+  remoteTokenSyncGeneration.set(key, nextGen);
+  const active = activeRemoteTokenSyncChildren.get(key);
+  if (active) {
+    activeRemoteTokenSyncChildren.delete(key);
+    terminateChildSafely(active.child);
+  }
+  inFlightRemoteTokenSyncs.delete(key);
+  remoteTokenSyncState.delete(key);
+  remoteTokenDirtyAt.delete(key);
+  return nextGen;
+}
+
+const REMOTE_TOKEN_SYNC_TTL_MS = 180000;
+const REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS = 15000;
+const REMOTE_TOKEN_DIRTY_MIN_INTERVAL_MS = 15000;
+const REMOTE_TOKEN_FAILURE_BACKOFF_MS = 300000;
+const REMOTE_TOKEN_SYNC_TIMEOUT_MS = 20000;
+const REMOTE_TOKEN_MAX_STDOUT_BYTES = 4 * 1024 * 1024;
+const REMOTE_TOKEN_MAX_STDERR_BYTES = 16 * 1024;
+const REMOTE_TOKEN_JSON_SENTINEL = 'HAKIMI_REMOTE_TOKEN_JSON:';
 
 function purgeExpiredRemoteAccountSwaps(now = Date.now()) {
   for (const [id, item] of pendingRemoteAccountSwaps.entries()) {
@@ -1061,9 +1691,20 @@ function recordRemoteSession(entry, sshSession, manager = null) {
     const key = String(hostId);
     const origin = normalizeHttpsLoopbackOrigin(sshSession.url);
     const csrfToken = String(sshSession?.discovery?.csrfToken || '').trim();
+    const destination = entry?.destination !== undefined && entry?.destination !== null
+      ? entry.destination
+      : null;
+    const rawTarget = (typeof destination === 'string' && destination.trim())
+      ? destination
+      : (entry?.sshTarget || entry?.host || entry?.sshHost || entry?.target || entry?.label || '');
+    const sshTarget = typeof rawTarget === 'string' ? rawTarget.trim() : '';
+    const configFile = typeof entry?.configFile === 'string' && entry.configFile.trim() ? entry.configFile.trim() : null;
     const info = {
       hostId: key,
       label: String(entry?.label || hostId),
+      destination,
+      sshTarget,
+      configFile,
       origin,
       csrfToken,
       pid: Number(sshSession?.discovery?.pid || 0) || null,
@@ -1077,6 +1718,7 @@ function recordRemoteSession(entry, sshSession, manager = null) {
       manager: manager || prevRuntime?.manager || null,
       entry: entry || prevRuntime?.entry || null,
     });
+    bumpRemoteTokenSyncGeneration(key);
     return info;
   } catch {
     return null;
@@ -1088,6 +1730,7 @@ function forgetRemoteSession(hostId) {
   const key = String(hostId);
   remoteSessionRuntime.delete(key);
   remoteAccountSwitchInFlight.delete(key);
+  bumpRemoteTokenSyncGeneration(key);
   for (const [swapId, item] of pendingRemoteAccountSwaps.entries()) {
     if (item?.hostId === key) pendingRemoteAccountSwaps.delete(swapId);
   }
@@ -1116,6 +1759,14 @@ function getRemoteEntryForHost(hostId) {
 
 function parseRemoteAccountSwitchError(err) {
   const raw = String(err?.message || err || '').trim();
+  const darwinDesktopMatch = raw.match(/HAKIMI_REMOTE_DARWIN_DESKTOP_NO_SWAP:(\d+)/);
+  if (darwinDesktopMatch) {
+    return {
+      code: 'REMOTE_DARWIN_DESKTOP_NO_SWAP',
+      recoverableReattach: true,
+      message: `远端 Mac 正在运行桌面版 哈基米.app（PID: ${darwinDesktopMatch[1]}），不支持从远端强行切换其 macOS 钥匙串账号，请在远端 Mac 上直接切换`,
+    };
+  }
   const agyMatch = raw.match(/HAKIMI_REMOTE_AGY_CLI_RUNNING:(\d+)/);
   if (agyMatch) {
     return {
@@ -1149,7 +1800,12 @@ function parseRemoteAccountSwitchError(err) {
 
 function resolveRemoteSwitchErrorDetail(err, label) {
   const parsed = parseRemoteAccountSwitchError(err);
-  if (parsed.code === 'REMOTE_AGY_CLI_RUNNING' || parsed.code === 'REMOTE_SWAP_WRITE_FAILED' || parsed.code === 'CANCELLED') {
+  if (
+    parsed.code === 'REMOTE_DARWIN_DESKTOP_NO_SWAP' ||
+    parsed.code === 'REMOTE_AGY_CLI_RUNNING' ||
+    parsed.code === 'REMOTE_SWAP_WRITE_FAILED' ||
+    parsed.code === 'CANCELLED'
+  ) {
     return parsed.message;
   }
   try {
@@ -1400,6 +2056,875 @@ function createRemoteSessionRequester(sender, sessionInfo, expectedOrigin = null
   };
 }
 
+// ============================================================================
+// 4. Remote SSH Read-Only Transcript Daily Token Aggregator (Non-Interactive)
+// ============================================================================
+
+function getRemoteTokenUsagePythonSource() {
+  return `import json, os, re, socket, sys
+from datetime import datetime, timedelta, timezone
+
+SKIP_DIRS = {"steps", "scratch", "media", "artifacts", "node_modules", ".git", "__pycache__"}
+COMPANION_EXTS = ("-wal", "-shm", "-journal", ".tmp", ".lock", ".bak")
+ISO_RE = re.compile(r"^(\\d{4})-(\\d{2})-(\\d{2})[T ](\\d{2}):(\\d{2}):(\\d{2})(?:\\.\\d+)?(Z|[+-]\\d{2}:?\\d{2})?$")
+SENTINEL = "${REMOTE_TOKEN_JSON_SENTINEL}"
+
+def parse_args(argv):
+    tz_offset_min = 0
+    home_override = None
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--tz-offset-min" and i + 1 < len(argv):
+            try:
+                v = int(argv[i + 1])
+                if -840 <= v <= 840:
+                    tz_offset_min = v
+            except Exception:
+                pass
+            i += 2
+        elif argv[i] == "--home" and i + 1 < len(argv):
+            home_override = argv[i + 1]
+            i += 2
+        else:
+            i += 1
+    return tz_offset_min, home_override
+
+def ts_to_client_date(ts, tz_offset_min):
+    try:
+        if not ts or ts <= 946684800:
+            return None
+        dt = datetime.fromtimestamp(ts, timezone.utc) + timedelta(minutes=tz_offset_min)
+        return dt.strftime("%Y-%m-%d")
+    except Exception:
+        return None
+
+def iso_to_client_date(raw, tz_offset_min):
+    if not isinstance(raw, str):
+        return None
+    m = ISO_RE.match(raw.strip())
+    if not m:
+        return None
+    y, mo, d, h, mi, s, tz = m.groups()
+    try:
+        dt = datetime(int(y), int(mo), int(d), int(h), int(mi), int(s))
+        if tz:
+            if tz == "Z":
+                off = 0
+            else:
+                sign = 1 if tz[0] == "+" else -1
+                clean = tz[1:].replace(":", "")
+                off = sign * (int(clean[:2]) * 60 + int(clean[2:4]))
+            dt = dt - timedelta(minutes=off) + timedelta(minutes=tz_offset_min)
+        return dt.strftime("%Y-%m-%d")
+    except Exception:
+        return None
+
+def count_conversations(conv_dir, tz_offset_min):
+    count = 0
+    earliest = None
+    if not os.path.isdir(conv_dir):
+        return count, earliest
+    try:
+        names = os.listdir(conv_dir)
+    except OSError:
+        return count, earliest
+    for name in names:
+        low = name.lower()
+        if low.endswith(COMPANION_EXTS):
+            continue
+        if not (low.endswith(".pb") or low.endswith(".db")):
+            continue
+        p = os.path.join(conv_dir, name)
+        try:
+            st = os.stat(p)
+            if not os.path.isfile(p):
+                continue
+            count += 1
+            bt = getattr(st, "st_birthtime", 0) or 0
+            ts = min(bt, st.st_mtime) if bt > 946684800 else st.st_mtime
+            dk = ts_to_client_date(ts, tz_offset_min)
+            if dk and (earliest is None or dk < earliest):
+                earliest = dk
+        except OSError:
+            pass
+    return count, earliest
+
+def find_transcripts(brain_dir):
+    out = []
+    if not os.path.isdir(brain_dir):
+        return out
+    visited = set()
+    def walk(cur, depth):
+        if depth > 4:
+            return
+        try:
+            rp = os.path.realpath(cur)
+        except OSError:
+            return
+        if rp in visited:
+            return
+        visited.add(rp)
+        try:
+            entries = list(os.scandir(cur))
+        except OSError:
+            return
+        for e in entries:
+            if e.name in SKIP_DIRS:
+                continue
+            p = e.path
+            try:
+                is_dir = e.is_dir(follow_symlinks=True)
+            except OSError:
+                continue
+            if is_dir:
+                if depth == 0:
+                    std_p = os.path.join(p, ".system_generated", "logs", "transcript.jsonl")
+                    dir_p = os.path.join(p, "transcript.jsonl")
+                    matched = False
+                    if os.path.isfile(std_p):
+                        out.append(std_p)
+                        matched = True
+                    if os.path.isfile(dir_p):
+                        out.append(dir_p)
+                        matched = True
+                    if matched:
+                        continue
+                walk(p, depth + 1)
+            elif e.name == "transcript.jsonl":
+                try:
+                    if os.path.isfile(p):
+                        out.append(p)
+                except OSError:
+                    pass
+    walk(brain_dir, 0)
+    return out
+
+def to_nonneg_int(val):
+    if val is None or val == "":
+        return 0
+    try:
+        n = int(val)
+        return n if n > 0 else 0
+    except Exception:
+        try:
+            n = int(float(val))
+            return n if n > 0 else 0
+        except Exception:
+            return 0
+
+def scan_source(ag_dir, tz_offset_min):
+    dir_exists = os.path.isdir(ag_dir)
+    convs, earliest = count_conversations(os.path.join(ag_dir, "conversations"), tz_offset_min)
+    files = find_transcripts(os.path.join(ag_dir, "brain"))
+    daily = {}
+    seen = set()
+    for fp in files:
+        try:
+            with open(fp, "rb") as fh:
+                for idx, raw in enumerate(fh):
+                    if b"tokens" not in raw and b"usage" not in raw:
+                        continue
+                    try:
+                        ev = json.loads(raw.decode("utf-8", "replace"))
+                    except Exception:
+                        continue
+                    if not isinstance(ev, dict):
+                        continue
+                    dk = iso_to_client_date(ev.get("created_at"), tz_offset_min)
+                    if not dk:
+                        continue
+                    if earliest is None or dk < earliest:
+                        earliest = dk
+                    inp = outp = cap = 0
+                    cm = ev.get("chatModel")
+                    u = cm.get("usage") if isinstance(cm, dict) else None
+                    if ev.get("input_tokens") is not None or ev.get("output_tokens") is not None or ev.get("cache_read_tokens") is not None:
+                        inp = to_nonneg_int(ev.get("input_tokens"))
+                        outp = to_nonneg_int(ev.get("output_tokens"))
+                        cap = to_nonneg_int(ev.get("cache_read_tokens"))
+                    elif isinstance(u, dict):
+                        inp = to_nonneg_int(u.get("inputTokens"))
+                        outp = to_nonneg_int(u.get("outputTokens"))
+                        cap = to_nonneg_int(u.get("cacheReadTokens"))
+                    tot = inp + outp + cap
+                    if tot <= 0:
+                        continue
+                    step_idx = ev.get("step_index")
+                    if step_idx is None:
+                        step_idx = idx
+                    resp_id = u.get("responseId") if isinstance(u, dict) else None
+                    eid = ev.get("callId") or ev.get("responseId") or resp_id or ("%s#%s" % (fp, step_idx))
+                    if eid in seen:
+                        continue
+                    seen.add(eid)
+                    rec = daily.get(dk)
+                    if rec is None:
+                        rec = {"total": 0, "input": 0, "output": 0, "cache": 0, "steps": 0}
+                        daily[dk] = rec
+                    rec["total"] += tot
+                    rec["input"] += inp
+                    rec["output"] += outp
+                    rec["cache"] += cap
+                    rec["steps"] += 1
+        except OSError:
+            pass
+    return {
+        "dirExists": dir_exists,
+        "conversationsCount": convs,
+        "transcriptsCount": len(files),
+        "earliestDate": earliest,
+        "dailyMap": daily,
+    }
+
+def main():
+    tz_offset_min, home_override = parse_args(sys.argv[1:])
+    home = os.path.abspath(home_override) if home_override else os.path.expanduser("~")
+    ag_dir = os.path.join(home, ".gemini", "antigravity")
+    cli_dir = os.path.join(home, ".gemini", "antigravity-cli")
+    install_id = None
+    id_file = os.path.join(ag_dir, "installation_id")
+    if os.path.isfile(id_file):
+        try:
+            with open(id_file, "r", encoding="utf-8", errors="replace") as f:
+                val = f.read(128).strip()
+                if val:
+                    install_id = val
+        except OSError:
+            pass
+    try:
+        hostname = socket.gethostname() or None
+    except Exception:
+        hostname = None
+    payload = {
+        "ok": True,
+        "schemaVersion": "1.0.0",
+        "hostname": hostname,
+        "installationId": install_id,
+        "desktop": scan_source(ag_dir, tz_offset_min),
+        "cli": scan_source(cli_dir, tz_offset_min),
+    }
+    sys.stdout.write(SENTINEL + json.dumps(payload, separators=(",", ":")) + "\\n")
+
+if __name__ == "__main__":
+    main()
+`;
+}
+
+function parseValidSshPort(raw) {
+  if (raw === null || raw === undefined || raw === '') return null;
+  const str = String(raw).trim();
+  if (!/^\d+$/.test(str)) return NaN;
+  const n = Number(str);
+  return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : NaN;
+}
+
+function stripIpv6Brackets(host) {
+  const s = String(host || '').trim();
+  if (s.startsWith('[') && s.endsWith(']') && s.length > 2) {
+    return s.slice(1, -1);
+  }
+  return s;
+}
+
+function isSafeSshToken(val) {
+  if (typeof val !== 'string') return false;
+  const s = val.trim();
+  if (!s || s.startsWith('-') || /[\s\0\r\n]/.test(s)) return false;
+  return true;
+}
+
+function parseSshDestinationFallback(rawDest) {
+  if (rawDest && typeof rawDest === 'object' && !Array.isArray(rawDest)) {
+    const rawHost = stripIpv6Brackets(rawDest.host || rawDest.hostname || '');
+    const rawUser = rawDest.user || rawDest.username ? String(rawDest.user || rawDest.username).trim() : '';
+    const port = parseValidSshPort(rawDest.port);
+    if (Number.isNaN(port) || !isSafeSshToken(rawHost) || /[\\/]/.test(rawHost)) {
+      return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+    }
+    if (rawUser && (!isSafeSshToken(rawUser) || /[\\/]/.test(rawUser))) {
+      return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端用户名' };
+    }
+    const target = rawUser ? `${rawUser}@${rawHost}` : rawHost;
+    return { ok: true, target, port };
+  }
+
+  const raw = String(rawDest || '').trim();
+  if (!raw || /[\s\0\r\n]/.test(raw)) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+  }
+
+  let user = '';
+  let host = '';
+  let port = null;
+
+  if (/^ssh:\/\//i.test(raw)) {
+    try {
+      const u = new URL(raw);
+      if (u.protocol !== 'ssh:') {
+        return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端协议' };
+      }
+      if ((u.pathname && u.pathname !== '/') || u.search || u.hash || u.password) {
+        return { ok: false, code: 'INVALID_TARGET', error: '不支持带路径或查询参数的 SSH 目标' };
+      }
+      user = u.username ? decodeURIComponent(u.username) : '';
+      host = stripIpv6Brackets(u.hostname);
+      port = parseValidSshPort(u.port);
+    } catch {
+      return { ok: false, code: 'INVALID_TARGET', error: '无法解析 ssh:// 远端主机地址' };
+    }
+  } else {
+    const atIdx = raw.lastIndexOf('@');
+    let hostPart = raw;
+    if (atIdx >= 0) {
+      user = raw.slice(0, atIdx);
+      hostPart = raw.slice(atIdx + 1);
+      if (!user) {
+        return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端用户名' };
+      }
+    }
+    const bracketMatch = hostPart.match(/^\[([^\]]+)\](?::([^:]+))?$/);
+    if (bracketMatch) {
+      host = bracketMatch[1];
+      port = parseValidSshPort(bracketMatch[2]);
+    } else {
+      const colonCount = (hostPart.match(/:/g) || []).length;
+      if (colonCount === 1) {
+        const idx = hostPart.lastIndexOf(':');
+        host = hostPart.slice(0, idx);
+        port = parseValidSshPort(hostPart.slice(idx + 1));
+      } else {
+        host = hostPart;
+      }
+    }
+  }
+
+  if (Number.isNaN(port) || !isSafeSshToken(host) || /[\\/]/.test(host)) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+  }
+  if (user && (!isSafeSshToken(user) || /[\\/]/.test(user))) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端用户名' };
+  }
+  const target = user ? `${user}@${host}` : host;
+  if (!isSafeSshToken(target)) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+  }
+  return { ok: true, target, port };
+}
+
+function resolveRemoteSshTarget(sessionInfo, options = {}) {
+  const hasDest = sessionInfo && sessionInfo.destination !== undefined && sessionInfo.destination !== null && sessionInfo.destination !== '';
+  const rawDest = hasDest
+    ? sessionInfo.destination
+    : (sessionInfo?.sshTarget || sessionInfo?.label || '');
+  if (!rawDest || (typeof rawDest === 'string' && !rawDest.trim())) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+  }
+
+  let sshDestMod = options.sshDestination || null;
+  if (!sshDestMod) {
+    try {
+      sshDestMod = require('./remote/sshDestination');
+    } catch {}
+  }
+
+  if (sshDestMod && typeof sshDestMod.toSshTarget === 'function') {
+    try {
+      const res = sshDestMod.toSshTarget(rawDest);
+      if (Array.isArray(res) && res.length > 0) {
+        let port = null;
+        let target = '';
+        for (let i = 0; i < res.length; i++) {
+          const tok = String(res[i] || '').trim();
+          if (tok === '-p' && i + 1 < res.length) {
+            port = parseValidSshPort(res[++i]);
+          } else if (tok === '--') {
+            continue;
+          } else if (!target) {
+            target = tok;
+          } else {
+            return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 远端主机目标' };
+          }
+        }
+        const normalizedTarget = target.includes('@')
+          ? (() => {
+              const idx = target.lastIndexOf('@');
+              return `${target.slice(0, idx)}@${stripIpv6Brackets(target.slice(idx + 1))}`;
+            })()
+          : stripIpv6Brackets(target);
+        if (!Number.isNaN(port) && isSafeSshToken(normalizedTarget)) {
+          return { ok: true, target: normalizedTarget, port };
+        }
+      } else if (res && typeof res === 'object') {
+        let port = parseValidSshPort(
+          res.port !== undefined ? res.port : (typeof rawDest === 'object' ? rawDest.port : null)
+        );
+        const optList = Array.isArray(res.options)
+          ? res.options
+          : (Array.isArray(res.args) ? res.args : null);
+        if (port === null && optList) {
+          const pIdx = optList.indexOf('-p');
+          if (pIdx >= 0 && pIdx + 1 < optList.length) {
+            port = parseValidSshPort(optList[pIdx + 1]);
+          }
+        }
+        const rawTarget = typeof res.target === 'string' && res.target.trim()
+          ? res.target.trim()
+          : (typeof res.sshTarget === 'string' && res.sshTarget.trim()
+              ? res.sshTarget.trim()
+              : (typeof res.destination === 'string' && res.destination.trim()
+                  ? res.destination.trim()
+                  : (res.host
+                      ? `${res.user ? `${String(res.user).trim()}@` : ''}${stripIpv6Brackets(res.host)}`
+                      : '')));
+        const normalizedTarget = rawTarget.includes('@')
+          ? (() => {
+              const idx = rawTarget.lastIndexOf('@');
+              return `${rawTarget.slice(0, idx)}@${stripIpv6Brackets(rawTarget.slice(idx + 1))}`;
+            })()
+          : stripIpv6Brackets(rawTarget);
+        if (!Number.isNaN(port) && isSafeSshToken(normalizedTarget)) {
+          return { ok: true, target: normalizedTarget, port };
+        }
+      } else if (typeof res === 'string' && res.trim()) {
+        const s = res.trim();
+        if (/^ssh:\/\//i.test(s) || /^\[[^\]]+\](?::\d+)?$/.test(s) || /^[^@:]+@\[[^\]]+\](?::\d+)?$/.test(s)) {
+          return parseSshDestinationFallback(s);
+        }
+        let port = typeof rawDest === 'object' ? parseValidSshPort(rawDest.port) : null;
+        if (port === null && typeof rawDest === 'string') {
+          const fb = parseSshDestinationFallback(rawDest);
+          if (fb.ok && fb.port && fb.target === s) {
+            port = fb.port;
+          }
+        }
+        if (!Number.isNaN(port) && isSafeSshToken(s)) {
+          return { ok: true, target: s, port };
+        }
+      }
+    } catch {}
+  }
+
+  return parseSshDestinationFallback(rawDest);
+}
+
+function buildRemoteTokenSyncSshArgs(sessionInfo, options = {}) {
+  const resolved = resolveRemoteSshTarget(sessionInfo, options);
+  if (!resolved.ok) {
+    return resolved;
+  }
+  const rawConfigFile = typeof sessionInfo?.configFile === 'string' ? sessionInfo.configFile.trim() : '';
+  if (rawConfigFile && (/[\0\r\n]/.test(rawConfigFile) || !path.isAbsolute(rawConfigFile))) {
+    return { ok: false, code: 'INVALID_TARGET', error: '无效的 SSH 配置文件路径' };
+  }
+  const rawOffset = Number.isFinite(Number(options.tzOffsetMin))
+    ? Math.trunc(Number(options.tzOffsetMin))
+    : -new Date().getTimezoneOffset();
+  const tzOffsetMin = Math.max(-840, Math.min(840, rawOffset));
+
+  const args = [
+    '-T',
+    '-o', 'BatchMode=yes',
+    '-o', 'ConnectTimeout=8',
+    '-o', 'ServerAliveInterval=10',
+    '-o', 'ServerAliveCountMax=2',
+    '-o', 'ClearAllForwardings=yes',
+    '-o', 'ForwardAgent=no',
+    '-o', 'ForwardX11=no',
+    '-o', 'ForwardX11Trusted=no',
+    '-o', 'RemoteCommand=none',
+    '-o', 'ControlMaster=no',
+    '-o', 'ControlPersist=no',
+  ];
+  if (resolved.port) {
+    args.push('-p', String(resolved.port));
+  }
+  if (rawConfigFile) {
+    args.push('-F', rawConfigFile);
+  }
+  const remoteCmd = `sh -c 'for py in /opt/homebrew/bin/python3 "$(command -v python3 2>/dev/null || true)" /usr/local/bin/python3 /usr/bin/python3; do [ -n "$py" ] && [ -x "$py" ] && "$py" -c "import sys" </dev/null >/dev/null 2>&1 && exec "$py" - --tz-offset-min ${tzOffsetMin}; done; exit 127'`;
+  args.push('--', resolved.target, remoteCmd);
+  return {
+    ok: true,
+    target: resolved.target,
+    port: resolved.port || null,
+    configFile: rawConfigFile || null,
+    tzOffsetMin,
+    args,
+  };
+}
+
+function sanitizeRemoteSyncDetail(stderr) {
+  return String(stderr || '')
+    .replace(/\x1b\[[0-9;]*[a-zA-Z]/g, '')
+    .replace(/(bearer\s+|token[=:]\s*)\S+/gi, '$1[REDACTED]')
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+function classifyRemoteTokenSyncError(exitCode, stderr, timedOut = false) {
+  const rawErr = String(stderr || '').trim();
+  const detail = sanitizeRemoteSyncDetail(rawErr) || null;
+  if (timedOut) {
+    return { code: 'TIMEOUT', message: 'SSH 同步远端历史用量超时', detail };
+  }
+  if (exitCode === 127) {
+    return { code: 'PYTHON3_MISSING', message: '远端主机未安装 python3，无法聚合历史用量', detail };
+  }
+  if (/permission denied|publickey|password|authentication|passphrase|host key verification failed|batchmode/i.test(rawErr)) {
+    return {
+      code: 'AUTH_REQUIRED',
+      message: 'SSH 远端用量同步需免密密钥或已复用连接（BatchMode 认证失败）',
+      detail,
+    };
+  }
+  return {
+    code: 'SSH_FAILED',
+    message: detail || `SSH 同步远端用量失败（退出码 ${exitCode ?? 'unknown'}）`,
+    detail,
+  };
+}
+
+function parseRemoteTokenUsageOutput(stdout) {
+  const text = String(stdout || '');
+  const lines = text.split(/\r?\n/);
+  let jsonLine = null;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i];
+    const idx = line.indexOf(REMOTE_TOKEN_JSON_SENTINEL);
+    if (idx >= 0) {
+      jsonLine = line.slice(idx + REMOTE_TOKEN_JSON_SENTINEL.length).trim();
+      break;
+    }
+  }
+  if (!jsonLine) {
+    return { ok: false, code: 'INVALID_PAYLOAD', error: '远端未返回有效的用量聚合数据' };
+  }
+  try {
+    const parsed = JSON.parse(jsonLine);
+    if (!parsed || typeof parsed !== 'object' || parsed.ok !== true) {
+      return { ok: false, code: 'INVALID_PAYLOAD', error: '远端用量聚合返回异常状态' };
+    }
+    return { ok: true, data: parsed };
+  } catch {
+    return { ok: false, code: 'INVALID_PAYLOAD', error: '解析远端用量聚合 JSON 失败' };
+  }
+}
+
+function getRemoteTokenSyncState(hostId) {
+  if (!hostId) return null;
+  const key = String(hostId);
+  const st = remoteTokenSyncState.get(key);
+  const inFlight = inFlightRemoteTokenSyncs.has(key);
+  if (!st && !inFlight) return null;
+  return {
+    ...(st || {
+      hostId: key,
+      label: remoteSessions.get(key)?.label || key,
+      lastSuccessAt: 0,
+      syncedAt: null,
+      lastErrorAt: 0,
+      lastErrorCode: null,
+      lastError: null,
+      lastErrorDetail: null,
+    }),
+    inFlight,
+  };
+}
+
+function markRemoteHostTokenDirty(hostId, now = Date.now()) {
+  if (!hostId) return false;
+  const key = String(hostId).trim();
+  if (!key) return false;
+  const ts = Number.isFinite(Number(now)) ? Number(now) : Date.now();
+  const prevTs = remoteTokenDirtyAt.get(key) || 0;
+  remoteTokenDirtyAt.set(key, Math.max(prevTs, ts));
+  return true;
+}
+
+function resetRemoteTokenSyncStateForTest() {
+  for (const [, active] of activeRemoteTokenSyncChildren.entries()) {
+    terminateChildSafely(active.child);
+  }
+  activeRemoteTokenSyncChildren.clear();
+  inFlightRemoteTokenSyncs.clear();
+  remoteTokenSyncState.clear();
+  remoteTokenSyncGeneration.clear();
+  remoteTokenDirtyAt.clear();
+}
+
+async function resolveRemoteTokenSyncEnv(key, options = {}) {
+  let merged;
+  if (options.env && typeof options.env === 'object') {
+    merged = { ...options.env };
+  } else {
+    merged = { ...process.env };
+    const manager = options.manager || getRemoteManagerForHost(key);
+    const entry = options.entry || getRemoteEntryForHost(key);
+    if (manager?.inputs && typeof manager.inputs.loginShellEnv === 'function') {
+      try {
+        const shellEnv = await manager.inputs.loginShellEnv();
+        if (shellEnv && typeof shellEnv === 'object' && !Array.isArray(shellEnv)) {
+          Object.assign(merged, shellEnv);
+        }
+      } catch {}
+    }
+    const connEnv = entry?.connection?.opts?.env;
+    if (connEnv && typeof connEnv === 'object' && !Array.isArray(connEnv)) {
+      Object.assign(merged, connEnv);
+    }
+  }
+  delete merged.SSH_ASKPASS;
+  merged.SSH_ASKPASS_REQUIRE = 'never';
+  merged.LC_ALL = 'C';
+  return merged;
+}
+
+async function syncRemoteHostTokenUsage(hostId, options = {}) {
+  const key = String(hostId || '').trim();
+  if (!key) {
+    return { ok: false, code: 'NO_HOST', error: '未指定 SSH 远端主机标识' };
+  }
+  const sessionInfo = options.sessionInfo || getRemoteSession(key);
+  if (!sessionInfo) {
+    return { ok: false, hostId: key, code: 'NO_SESSION', error: 'SSH 远端会话未就绪' };
+  }
+  const label = String(sessionInfo.label || key);
+  const now = typeof options.now === 'number' ? options.now : Date.now();
+  const force = options.force === true;
+  const prev = remoteTokenSyncState.get(key) || null;
+  const dirtyAt = remoteTokenDirtyAt.get(key) || 0;
+  const hasNewRemoteTurn = dirtyAt > (prev?.lastSuccessAt || 0);
+
+  if (!options.skipCooldown && prev) {
+    if (prev.lastErrorAt > prev.lastSuccessAt) {
+      const minErrorGap = force ? REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS : REMOTE_TOKEN_FAILURE_BACKOFF_MS;
+      if (now - prev.lastErrorAt < minErrorGap) {
+        return {
+          ok: false,
+          skipped: true,
+          hostId: key,
+          label,
+          code: prev.lastErrorCode || 'SSH_FAILED',
+          error: prev.lastError || 'SSH 同步远端用量暂不可用',
+          detail: prev.lastErrorDetail || null,
+        };
+      }
+    } else if (prev.lastSuccessAt > 0) {
+      const minSuccessGap = force
+        ? REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS
+        : (hasNewRemoteTurn ? REMOTE_TOKEN_DIRTY_MIN_INTERVAL_MS : REMOTE_TOKEN_SYNC_TTL_MS);
+      if (now - prev.lastSuccessAt < minSuccessGap) {
+        return {
+          ok: true,
+          skipped: true,
+          reason: hasNewRemoteTurn ? 'dirty_cooldown' : 'fresh',
+          hostId: key,
+          label,
+          syncedAt: prev.syncedAt || null,
+        };
+      }
+    }
+  }
+
+  const existing = inFlightRemoteTokenSyncs.get(key);
+  if (existing) {
+    return existing;
+  }
+
+  const argRes = buildRemoteTokenSyncSshArgs(sessionInfo, options);
+  if (!argRes.ok) {
+    const failState = {
+      hostId: key,
+      label,
+      lastSuccessAt: prev?.lastSuccessAt || 0,
+      syncedAt: prev?.syncedAt || null,
+      lastErrorAt: now,
+      lastErrorCode: argRes.code,
+      lastError: argRes.error,
+      lastErrorDetail: null,
+    };
+    remoteTokenSyncState.set(key, failState);
+    return { ok: false, hostId: key, label, code: argRes.code, error: argRes.error, detail: null };
+  }
+
+  const myGen = remoteTokenSyncGeneration.get(key) || 0;
+  const spawnImpl = typeof options.spawn === 'function' ? options.spawn : spawn;
+  const timeoutMs = Number(options.timeoutMs) > 0 ? Number(options.timeoutMs) : REMOTE_TOKEN_SYNC_TIMEOUT_MS;
+  const pySource = getRemoteTokenUsagePythonSource();
+
+  const runPromise = (async () => {
+    const childEnv = await resolveRemoteTokenSyncEnv(key, options);
+    if ((remoteTokenSyncGeneration.get(key) || 0) !== myGen) {
+      return {
+        ok: false,
+        cancelled: true,
+        hostId: key,
+        label,
+        code: 'SESSION_CHANGED',
+        error: '远端 SSH 会话已变更，已取消旧同步',
+      };
+    }
+
+    const envSshBin = typeof childEnv.ANTIGRAVITY_SSH_BIN === 'string' && childEnv.ANTIGRAVITY_SSH_BIN.trim()
+      ? childEnv.ANTIGRAVITY_SSH_BIN.trim()
+      : '';
+    const sshBin = (typeof options.sshBin === 'string' && options.sshBin.trim())
+      ? options.sshBin.trim()
+      : (envSshBin || 'ssh');
+
+    return new Promise((resolve) => {
+      let settled = false;
+      let timedOut = false;
+      let stdoutBytes = 0;
+      let stderrBytes = 0;
+      const stdoutChunks = [];
+      const stderrChunks = [];
+      let timeoutTimer = null;
+      let child = null;
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timeoutTimer) {
+          clearTimeout(timeoutTimer);
+          timeoutTimer = null;
+        }
+        const active = activeRemoteTokenSyncChildren.get(key);
+        if (active && (!child || active.child === child)) {
+          activeRemoteTokenSyncChildren.delete(key);
+        }
+        if ((remoteTokenSyncGeneration.get(key) || 0) !== myGen) {
+          resolve({
+            ok: false,
+            cancelled: true,
+            hostId: key,
+            label,
+            code: 'SESSION_CHANGED',
+            error: '远端 SSH 会话已断开或重连，忽略过期同步结果',
+          });
+          return;
+        }
+        const doneAt = typeof options.now === 'number' ? options.now : Date.now();
+        if (result.ok) {
+          const syncedAt = new Date(doneAt).toISOString();
+          if ((remoteTokenDirtyAt.get(key) || 0) <= now) {
+            remoteTokenDirtyAt.delete(key);
+          }
+          remoteTokenSyncState.set(key, {
+            hostId: key,
+            label,
+            lastSuccessAt: doneAt,
+            syncedAt,
+            lastErrorAt: 0,
+            lastErrorCode: null,
+            lastError: null,
+            lastErrorDetail: null,
+          });
+          resolve({ ...result, hostId: key, label, syncedAt });
+        } else {
+          remoteTokenSyncState.set(key, {
+            hostId: key,
+            label,
+            lastSuccessAt: prev?.lastSuccessAt || 0,
+            syncedAt: prev?.syncedAt || null,
+            lastErrorAt: doneAt,
+            lastErrorCode: result.code || 'SSH_FAILED',
+            lastError: result.error || 'SSH 同步远端用量失败',
+            lastErrorDetail: result.detail || null,
+          });
+          resolve({ ...result, hostId: key, label });
+        }
+      };
+
+      try {
+        child = spawnImpl(sshBin, argRes.args, {
+          stdio: ['pipe', 'pipe', 'pipe'],
+          env: childEnv,
+        });
+      } catch (err) {
+        finish({ ok: false, code: 'SPAWN_FAILED', error: err?.message || String(err) });
+        return;
+      }
+
+      activeRemoteTokenSyncChildren.set(key, { child, gen: myGen });
+
+      timeoutTimer = setTimeout(() => {
+        if (settled) return;
+        timedOut = true;
+        terminateChildSafely(child);
+      }, timeoutMs);
+      if (typeof timeoutTimer.unref === 'function') timeoutTimer.unref();
+
+      if (child.stdout) {
+        child.stdout.on('data', (chunk) => {
+          if (settled) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+          if (stdoutBytes + buf.length > REMOTE_TOKEN_MAX_STDOUT_BYTES) {
+            terminateChildSafely(child);
+            finish({ ok: false, code: 'OUTPUT_TOO_LARGE', error: '远端用量同步输出超出上限' });
+            return;
+          }
+          stdoutBytes += buf.length;
+          stdoutChunks.push(buf);
+        });
+      }
+
+      if (child.stderr) {
+        child.stderr.on('data', (chunk) => {
+          if (settled || stderrBytes >= REMOTE_TOKEN_MAX_STDERR_BYTES) return;
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+          const keep = buf.subarray(0, Math.max(0, REMOTE_TOKEN_MAX_STDERR_BYTES - stderrBytes));
+          stderrBytes += keep.length;
+          stderrChunks.push(keep);
+        });
+      }
+
+      child.on('error', (err) => {
+        finish({ ok: false, code: 'SPAWN_FAILED', error: err?.message || String(err) });
+      });
+
+      child.on('close', (code) => {
+        if (settled) return;
+        const stdout = Buffer.concat(stdoutChunks).toString('utf8');
+        const stderr = Buffer.concat(stderrChunks).toString('utf8');
+        if (timedOut || code !== 0) {
+          const classified = classifyRemoteTokenSyncError(code, stderr, timedOut);
+          finish({
+            ok: false,
+            code: classified.code,
+            error: classified.message,
+            detail: classified.detail || null,
+          });
+          return;
+        }
+        const parsed = parseRemoteTokenUsageOutput(stdout);
+        if (!parsed.ok) {
+          finish({ ok: false, code: parsed.code, error: parsed.error });
+          return;
+        }
+        finish({ ok: true, data: parsed.data });
+      });
+
+      if (child.stdin) {
+        child.stdin.on('error', () => {});
+        try {
+          child.stdin.end(pySource);
+        } catch {}
+      }
+    });
+  })();
+
+  const tracked = runPromise.finally(() => {
+    if (inFlightRemoteTokenSyncs.get(key) === tracked) {
+      inFlightRemoteTokenSyncs.delete(key);
+    }
+  });
+  inFlightRemoteTokenSyncs.set(key, tracked);
+  return tracked;
+}
+
 module.exports = {
   TARGET_REGION_FUNC,
   parseElf64,
@@ -1409,6 +2934,18 @@ module.exports = {
   patchElfBuffer,
   patchElfBinaryFile,
   getRemotePythonPatcherSource,
+  getRemoteTokenUsagePythonSource,
+  buildRemoteTokenSyncSshArgs,
+  parseRemoteTokenUsageOutput,
+  classifyRemoteTokenSyncError,
+  syncRemoteHostTokenUsage,
+  markRemoteHostTokenDirty,
+  getRemoteTokenSyncState,
+  resetRemoteTokenSyncStateForTest,
+  REMOTE_TOKEN_SYNC_TTL_MS,
+  REMOTE_TOKEN_FORCE_MIN_INTERVAL_MS,
+  REMOTE_TOKEN_DIRTY_MIN_INTERVAL_MS,
+  REMOTE_TOKEN_FAILURE_BACKOFF_MS,
   buildRemoteAccountSwapHookShell,
   buildRemoteBootstrapHookShell,
   decorateBootstrapScript,
