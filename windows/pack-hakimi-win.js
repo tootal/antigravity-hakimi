@@ -15,7 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const { builtinAsar, computeAsarHeaderSha256, readAsarHeader } = require('../payload/dist/asar-engine');
+const { builtinAsar, computeAsarHeaderSha256, readAsarHeader, collectUnpackedFiles } = require('../payload/dist/asar-engine');
 const installer = require('../payload/dist/modular-installer');
 const { TAGS } = installer;
 const { PAYLOAD_FILES } = require('../payload/dist/hakimi-asar-packer');
@@ -65,7 +65,26 @@ function injectUtils(utilsSource) {
 
   const hooks = installer.generateMeterUtilsCode();
   utils = replaceUniqueRegex(utils, /function createWindow\([^)]*\)\s*\{/, (m) => m + hooks.storageFallback, 'createWindow');
-  utils = replaceUniqueRegex(utils, installer.WINDOW_LOAD_ANCHOR_RE, (m) => `${hooks.windowLoadHook}${m}`, 'win.loadURL');
+
+  // 窗口标签页能力：仅当源 utils 存在 windowOptions 布局时才注入（与上游打包器一致），
+  // 锚点不匹配则安全跳过，避免在 Windows 结构不同的窗口构造里硬插上下文变量。
+  const hasWindowOptionsLayout =
+    utils.includes('const windowOptions = {') && /^ {4}let win;(?=\r?$)/m.test(utils);
+  if (hasWindowOptionsLayout) {
+    utils = replaceUniqueRegex(
+      utils,
+      /^ {4}let win;(?=\r?$)/m,
+      (m) => `${installer.generateWindowTabsOptionsUtilsCode()}${m}`,
+      'createWindow windowOptions'
+    );
+  }
+
+  utils = replaceUniqueRegex(
+    utils,
+    installer.WINDOW_LOAD_ANCHOR_RE,
+    (m) => `${hooks.windowLoadHook}${hasWindowOptionsLayout ? installer.generateWindowTabsAttachUtilsCode() : ''}${m}`,
+    'win.loadURL'
+  );
   utils = replaceUniqueExact(utils, '        wins[0].focus();', `        wins[0].focus();${hooks.focusHook}`, 'wins[0].focus');
   utils = replaceUniqueExact(
     utils,
@@ -73,6 +92,16 @@ function injectUtils(utilsSource) {
     `        const _mWin = createWindow(\`\${constants_1.WINDOW_ORIGIN}:\${port}/\`);${hooks.createHook}`,
     'showOrCreateWindow'
   );
+
+  // 电源防休眠补丁：源 utils 存在 SleepBlocker 导出时才挂接。
+  if (/\bclass\s+SleepBlocker\b/.test(utils) || utils.includes('exports.SleepBlocker = SleepBlocker;')) {
+    utils = replaceUniqueExact(
+      utils,
+      'exports.SleepBlocker = SleepBlocker;',
+      `exports.SleepBlocker = SleepBlocker;${installer.generateSleepBlockerUtilsCode()}`,
+      'SleepBlocker'
+    );
+  }
 
   if (!installer.validateSyntax(utils, 'dist/utils.js')) {
     throw new Error('注入后的 dist/utils.js 语法校验失败');
@@ -312,22 +341,6 @@ function collectEntries(headerNode, prefix = '', acc = new Map()) {
   return acc;
 }
 
-/** 收集源 asar header 里所有标记为 unpacked 的条目（posix 相对路径）。 */
-function collectSourceUnpacked(asarPath) {
-  const { header } = readAsarHeader(asarPath);
-  const set = new Set();
-  (function walk(node, prefix = '') {
-    if (node && node.files) {
-      for (const [name, child] of Object.entries(node.files)) {
-        walk(child, prefix ? `${prefix}/${name}` : name);
-      }
-      return;
-    }
-    if (node && node.unpacked) set.add(prefix);
-  })(header);
-  return set;
-}
-
 function verifyStructure(srcAsar, destAsar, skipFiles = MUTATED_FILES) {
   const src = collectEntries(readAsarHeader(srcAsar).header);
   const dest = collectEntries(readAsarHeader(destAsar).header);
@@ -395,7 +408,7 @@ function packHakimiWinAsar(opts = {}) {
 
     // 解包标记以源 asar header 为准：官方版本可能在根目录新增 unpacked 文件
     // （如 2.39.0 的 icon.ico），硬编码 glob 会漏掉，重打包后布局校验不通过。
-    const srcUnpacked = collectSourceUnpacked(realSrc);
+    const srcUnpacked = collectUnpackedFiles(realSrc);
     builtinAsar.createPackageWithOptions(workDir, destAsar, {
       unpackDir: '**/chrome-devtools-mcp',
       unpack: (rel) => srcUnpacked.has(rel),
@@ -465,7 +478,7 @@ function packRegionOnly(opts = {}) {
   try {
     builtinAsar.extractAll(realSrc, workDir);
     const region = injectRegionProxy(workDir, ports);
-    const srcUnpacked = collectSourceUnpacked(realSrc);
+    const srcUnpacked = collectUnpackedFiles(realSrc);
     builtinAsar.createPackageWithOptions(workDir, destAsar, {
       unpackDir: '**/chrome-devtools-mcp',
       unpack: (rel) => srcUnpacked.has(rel),
